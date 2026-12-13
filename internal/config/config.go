@@ -1,0 +1,325 @@
+// Package config loads and validates harness configuration.
+//
+// Security rule: secrets are never written inline in the config file. Fields
+// ending in "_env" name an environment variable that holds the secret, and
+// ${VAR} expansion is supported only in the database DSN.
+package config
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+type Config struct {
+	Server    Server           `yaml:"server"`
+	Database  Database         `yaml:"database"`
+	Auth      Auth             `yaml:"auth"`
+	Providers []ProviderConfig `yaml:"providers"`
+	Models    []ModelConfig    `yaml:"models"`
+	Agent     Agent            `yaml:"agent"`
+	Sandbox   Sandbox          `yaml:"sandbox"`
+	Tools     Tools            `yaml:"tools"`
+	RateLimit RateLimit        `yaml:"rate_limit"`
+	Policy    Policy           `yaml:"policy"`
+}
+
+type Server struct {
+	Addr         string `yaml:"addr"`
+	PublicURL    string `yaml:"public_url"`
+	TLSCertFile  string `yaml:"tls_cert_file"`
+	TLSKeyFile   string `yaml:"tls_key_file"`
+	MaxBodyBytes int64  `yaml:"max_body_bytes"`
+	// TrustProxyHeaders enables X-Forwarded-For for client IPs. Only enable
+	// behind a reverse proxy that overwrites the header.
+	TrustProxyHeaders bool `yaml:"trust_proxy_headers"`
+}
+
+type Database struct {
+	Driver string `yaml:"driver"` // sqlite | postgres | mysql
+	DSN    string `yaml:"dsn"`
+}
+
+type OIDCProvider struct {
+	Name            string            `yaml:"name"` // okta | entra | google | any label
+	Issuer          string            `yaml:"issuer"`
+	ClientID        string            `yaml:"client_id"`
+	ClientSecretEnv string            `yaml:"client_secret_env"`
+	Scopes          []string          `yaml:"scopes"`
+	AllowedDomains  []string          `yaml:"allowed_domains"`
+	GroupsClaim     string            `yaml:"groups_claim"`
+	RoleMapping     map[string]string `yaml:"role_mapping"` // group -> role
+	DefaultRole     string            `yaml:"default_role"` // "" = deny users with no mapped group
+}
+
+type Auth struct {
+	OIDC       []OIDCProvider `yaml:"oidc"`
+	SessionTTL time.Duration  `yaml:"session_ttl"`
+	// BootstrapAdminEmails are promoted to admin on first login.
+	BootstrapAdminEmails []string `yaml:"bootstrap_admin_emails"`
+}
+
+type ProviderConfig struct {
+	Name          string        `yaml:"name"`
+	Type          string        `yaml:"type"` // anthropic|openai|ollama|bedrock|vertex|vertex-claude|langchain
+	BaseURL       string        `yaml:"base_url"`
+	APIKeyEnv     string        `yaml:"api_key_env"`
+	Region        string        `yaml:"region"`
+	Project       string        `yaml:"project"`
+	Location      string        `yaml:"location"`
+	ModelProvider string        `yaml:"model_provider"` // langchain only
+	Timeout       time.Duration `yaml:"timeout"`
+	MaxRetries    int           `yaml:"max_retries"`
+}
+
+type ModelConfig struct {
+	Alias         string   `yaml:"alias"`
+	Provider      string   `yaml:"provider"`
+	Model         string   `yaml:"model"`
+	MaxTokens     int      `yaml:"max_tokens"`
+	ContextWindow int      `yaml:"context_window"`
+	AllowedRoles  []string `yaml:"allowed_roles"` // empty = all roles
+}
+
+type Agent struct {
+	MaxIterations      int           `yaml:"max_iterations"`
+	MaxToolOutputBytes int           `yaml:"max_tool_output_bytes"`
+	CompactionRatio    float64       `yaml:"compaction_ratio"` // compact when est. tokens > ratio*context
+	KeepRecentMessages int           `yaml:"keep_recent_messages"`
+	MaxVerifyAttempts  int           `yaml:"max_verify_attempts"`
+	ApprovalTimeout    time.Duration `yaml:"approval_timeout"`
+	RunTimeout         time.Duration `yaml:"run_timeout"`
+	SystemPrompt       string        `yaml:"system_prompt"`
+}
+
+type Sandbox struct {
+	Mode          string        `yaml:"mode"` // docker | local | none
+	Image         string        `yaml:"image"`
+	Memory        string        `yaml:"memory"`
+	CPUs          string        `yaml:"cpus"`
+	PidsLimit     int           `yaml:"pids_limit"`
+	Network       string        `yaml:"network"` // none (default) | bridge
+	Timeout       time.Duration `yaml:"timeout"`
+	WorkspaceRoot string        `yaml:"workspace_root"`
+	Runtime       string        `yaml:"runtime"` // e.g. runsc (gVisor)
+}
+
+type Tools struct {
+	HTTPFetch struct {
+		Enabled      bool     `yaml:"enabled"`
+		AllowedHosts []string `yaml:"allowed_hosts"`
+	} `yaml:"http_fetch"`
+}
+
+type RateLimit struct {
+	RequestsPerMinute int `yaml:"requests_per_minute"`
+	Burst             int `yaml:"burst"`
+	TokensPerDay      int `yaml:"tokens_per_day"`
+	MaxConcurrentRuns int `yaml:"max_concurrent_runs"`
+}
+
+// PolicyRule is evaluated in order; first match wins.
+type PolicyRule struct {
+	Tool     string   `yaml:"tool"`     // tool name or "*"
+	Match    string   `yaml:"match"`    // optional regex over the tool's primary argument
+	Decision string   `yaml:"decision"` // allow | ask | deny
+	Roles    []string `yaml:"roles"`    // empty = all roles
+}
+
+type Policy struct {
+	Rules []PolicyRule `yaml:"rules"`
+	// Default decision when no rule matches.
+	Default string `yaml:"default"`
+}
+
+var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// Load reads, defaults and validates a YAML config file.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(data)
+}
+
+func Parse(data []byte) (*Config, error) {
+	var c Config
+	dec := yaml.NewDecoder(strings.NewReader(string(data)))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	c.applyDefaults()
+	c.Database.DSN = envRef.ReplaceAllStringFunc(c.Database.DSN, func(m string) string {
+		return os.Getenv(envRef.FindStringSubmatch(m)[1])
+	})
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (c *Config) applyDefaults() {
+	def := func(p *int, v int) {
+		if *p == 0 {
+			*p = v
+		}
+	}
+	if c.Server.Addr == "" {
+		c.Server.Addr = "127.0.0.1:8080"
+	}
+	if c.Server.MaxBodyBytes == 0 {
+		c.Server.MaxBodyBytes = 4 << 20
+	}
+	if c.Database.Driver == "" {
+		c.Database.Driver = "sqlite"
+	}
+	if c.Database.DSN == "" && c.Database.Driver == "sqlite" {
+		c.Database.DSN = "file:harness.db"
+	}
+	if c.Auth.SessionTTL == 0 {
+		c.Auth.SessionTTL = 12 * time.Hour
+	}
+	def(&c.Agent.MaxIterations, 50)
+	def(&c.Agent.MaxToolOutputBytes, 64<<10)
+	def(&c.Agent.KeepRecentMessages, 10)
+	def(&c.Agent.MaxVerifyAttempts, 3)
+	if c.Agent.CompactionRatio == 0 {
+		c.Agent.CompactionRatio = 0.75
+	}
+	if c.Agent.ApprovalTimeout == 0 {
+		c.Agent.ApprovalTimeout = 15 * time.Minute
+	}
+	if c.Agent.RunTimeout == 0 {
+		c.Agent.RunTimeout = time.Hour
+	}
+	if c.Sandbox.Mode == "" {
+		c.Sandbox.Mode = "docker"
+	}
+	if c.Sandbox.Image == "" {
+		c.Sandbox.Image = "alpine:3.20"
+	}
+	if c.Sandbox.Memory == "" {
+		c.Sandbox.Memory = "512m"
+	}
+	if c.Sandbox.CPUs == "" {
+		c.Sandbox.CPUs = "1"
+	}
+	def(&c.Sandbox.PidsLimit, 256)
+	if c.Sandbox.Network == "" {
+		c.Sandbox.Network = "none"
+	}
+	if c.Sandbox.Timeout == 0 {
+		c.Sandbox.Timeout = 2 * time.Minute
+	}
+	if c.Sandbox.WorkspaceRoot == "" {
+		c.Sandbox.WorkspaceRoot = "./workspaces"
+	}
+	def(&c.RateLimit.RequestsPerMinute, 120)
+	def(&c.RateLimit.Burst, 30)
+	def(&c.RateLimit.MaxConcurrentRuns, 4)
+	if c.Policy.Default == "" {
+		c.Policy.Default = "ask"
+	}
+	for i := range c.Models {
+		def(&c.Models[i].MaxTokens, 4096)
+		def(&c.Models[i].ContextWindow, 128000)
+	}
+}
+
+var validRoles = map[string]bool{"admin": true, "operator": true, "viewer": true}
+
+// Validate checks semantic constraints.
+func (c *Config) Validate() error {
+	switch c.Database.Driver {
+	case "sqlite", "postgres", "mysql":
+	default:
+		return fmt.Errorf("config: unsupported database driver %q", c.Database.Driver)
+	}
+	switch c.Sandbox.Mode {
+	case "docker", "local", "none":
+	default:
+		return fmt.Errorf("config: sandbox.mode must be docker|local|none")
+	}
+	if c.Sandbox.Network != "none" && c.Sandbox.Network != "bridge" {
+		return fmt.Errorf("config: sandbox.network must be none|bridge")
+	}
+	if (c.Server.TLSCertFile == "") != (c.Server.TLSKeyFile == "") {
+		return fmt.Errorf("config: tls_cert_file and tls_key_file must be set together")
+	}
+	providers := map[string]bool{}
+	for _, p := range c.Providers {
+		if p.Name == "" || p.Type == "" {
+			return fmt.Errorf("config: provider needs name and type")
+		}
+		if providers[p.Name] {
+			return fmt.Errorf("config: duplicate provider %q", p.Name)
+		}
+		providers[p.Name] = true
+	}
+	aliases := map[string]bool{}
+	for _, m := range c.Models {
+		if !providers[m.Provider] {
+			return fmt.Errorf("config: model %q references unknown provider %q", m.Alias, m.Provider)
+		}
+		if aliases[m.Alias] {
+			return fmt.Errorf("config: duplicate model alias %q", m.Alias)
+		}
+		aliases[m.Alias] = true
+		for _, r := range m.AllowedRoles {
+			if !validRoles[r] {
+				return fmt.Errorf("config: model %q: unknown role %q", m.Alias, r)
+			}
+		}
+	}
+	for _, o := range c.Auth.OIDC {
+		if o.Name == "" || o.Issuer == "" || o.ClientID == "" {
+			return fmt.Errorf("config: oidc provider needs name, issuer, client_id")
+		}
+		if !strings.HasPrefix(o.Issuer, "https://") {
+			return fmt.Errorf("config: oidc issuer %q must be https", o.Issuer)
+		}
+		if o.DefaultRole != "" && !validRoles[o.DefaultRole] {
+			return fmt.Errorf("config: oidc %q: unknown default_role %q", o.Name, o.DefaultRole)
+		}
+		for g, r := range o.RoleMapping {
+			if !validRoles[r] {
+				return fmt.Errorf("config: oidc %q: group %q maps to unknown role %q", o.Name, g, r)
+			}
+		}
+	}
+	if len(c.Auth.OIDC) > 0 && c.Server.PublicURL == "" {
+		return fmt.Errorf("config: server.public_url is required for OIDC redirects")
+	}
+	for _, r := range c.Policy.Rules {
+		switch r.Decision {
+		case "allow", "ask", "deny":
+		default:
+			return fmt.Errorf("config: policy rule for %q has invalid decision %q", r.Tool, r.Decision)
+		}
+		if r.Match != "" {
+			if _, err := regexp.Compile(r.Match); err != nil {
+				return fmt.Errorf("config: policy rule for %q: bad regex: %w", r.Tool, err)
+			}
+		}
+	}
+	switch c.Policy.Default {
+	case "allow", "ask", "deny":
+	default:
+		return fmt.Errorf("config: policy.default must be allow|ask|deny")
+	}
+	return nil
+}
+
+// Secret reads an env var named by a *_env field.
+func Secret(envName string) string {
+	if envName == "" {
+		return ""
+	}
+	return os.Getenv(envName)
+}

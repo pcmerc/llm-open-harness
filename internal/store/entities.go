@@ -1,0 +1,624 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// ---------- users ----------
+
+type User struct {
+	ID          string    `json:"id"`
+	Email       string    `json:"email"`
+	Name        string    `json:"name"`
+	Role        string    `json:"role"`
+	Disabled    bool      `json:"disabled"`
+	OIDCIssuer  string    `json:"oidc_issuer,omitempty"`
+	OIDCSubject string    `json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
+	LastLoginAt time.Time `json:"last_login_at"`
+}
+
+const userCols = `id, email, name, role, disabled, oidc_issuer, oidc_subject, created_at, last_login_at`
+
+func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
+	var u User
+	var dis, c, l int64
+	if err := sc.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &dis, &u.OIDCIssuer, &u.OIDCSubject, &c, &l); err != nil {
+		return nil, notFound(err)
+	}
+	u.Disabled, u.CreatedAt, u.LastLoginAt = dis != 0, fromMS(c), fromMS(l)
+	return &u, nil
+}
+
+func (s *Store) CreateUser(ctx context.Context, u *User) error {
+	if u.ID == "" {
+		u.ID = NewID()
+	}
+	u.CreatedAt = time.Now().UTC()
+	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+		u.ID, u.Email, u.Name, u.Role, b2i(u.Disabled), u.OIDCIssuer, u.OIDCSubject, ms(u.CreatedAt), ms(u.LastLoginAt))
+	if isUniqueViolation(err) {
+		return ErrConflict
+	}
+	return err
+}
+
+func (s *Store) GetUser(ctx context.Context, id string) (*User, error) {
+	return scanUser(s.queryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
+}
+
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (*User, error) {
+	return scanUser(s.queryRow(ctx, `SELECT `+userCols+` FROM users WHERE email = ?`, email))
+}
+
+func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
+	rows, err := s.query(ctx, `SELECT `+userCols+` FROM users ORDER BY email`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpdateUser(ctx context.Context, u *User) error {
+	res, err := s.exec(ctx, `UPDATE users SET name=?, role=?, disabled=?, oidc_issuer=?, oidc_subject=?, last_login_at=? WHERE id=?`,
+		u.Name, u.Role, b2i(u.Disabled), u.OIDCIssuer, u.OIDCSubject, ms(u.LastLoginAt), u.ID)
+	return affected(res, err)
+}
+
+func (s *Store) CountUsers(ctx context.Context) (int, error) {
+	var n int
+	err := s.queryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	return n, err
+}
+
+// ---------- tokens (login sessions and API keys) ----------
+
+type Token struct {
+	ID         string    `json:"id"`
+	Hash       string    `json:"-"`
+	UserID     string    `json:"user_id"`
+	Kind       string    `json:"kind"` // session | api_key
+	Name       string    `json:"name"`
+	Prefix     string    `json:"prefix"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	LastUsedAt time.Time `json:"last_used_at"`
+}
+
+const tokenCols = `hash, id, user_id, kind, name, prefix, created_at, expires_at, last_used_at`
+
+func scanToken(sc interface{ Scan(...any) error }) (*Token, error) {
+	var t Token
+	var c, e, l int64
+	if err := sc.Scan(&t.Hash, &t.ID, &t.UserID, &t.Kind, &t.Name, &t.Prefix, &c, &e, &l); err != nil {
+		return nil, notFound(err)
+	}
+	t.CreatedAt, t.ExpiresAt, t.LastUsedAt = fromMS(c), fromMS(e), fromMS(l)
+	return &t, nil
+}
+
+func (s *Store) CreateToken(ctx context.Context, t *Token) error {
+	if t.ID == "" {
+		t.ID = NewID()
+	}
+	t.CreatedAt = time.Now().UTC()
+	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+		t.Hash, t.ID, t.UserID, t.Kind, t.Name, t.Prefix, ms(t.CreatedAt), ms(t.ExpiresAt), 0)
+	return err
+}
+
+func (s *Store) GetTokenByHash(ctx context.Context, hash string) (*Token, error) {
+	return scanToken(s.queryRow(ctx, `SELECT `+tokenCols+` FROM tokens WHERE hash = ?`, hash))
+}
+
+func (s *Store) TouchToken(ctx context.Context, hash string) error {
+	_, err := s.exec(ctx, `UPDATE tokens SET last_used_at=? WHERE hash=?`, now(), hash)
+	return err
+}
+
+func (s *Store) ListTokens(ctx context.Context, userID, kind string) ([]*Token, error) {
+	rows, err := s.query(ctx, `SELECT `+tokenCols+` FROM tokens WHERE user_id=? AND kind=? ORDER BY created_at DESC`, userID, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Token
+	for rows.Next() {
+		t, err := scanToken(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// DeleteToken removes a token owned by userID ("" = any owner, admin use).
+func (s *Store) DeleteToken(ctx context.Context, id, userID string) error {
+	if userID == "" {
+		return affected(s.exec(ctx, `DELETE FROM tokens WHERE id=?`, id))
+	}
+	return affected(s.exec(ctx, `DELETE FROM tokens WHERE id=? AND user_id=?`, id, userID))
+}
+
+func (s *Store) DeleteTokenByHash(ctx context.Context, hash string) error {
+	_, err := s.exec(ctx, `DELETE FROM tokens WHERE hash=?`, hash)
+	return err
+}
+
+// DeleteUserTokens revokes every credential of a user (on disable/role change).
+func (s *Store) DeleteUserTokens(ctx context.Context, userID string) error {
+	_, err := s.exec(ctx, `DELETE FROM tokens WHERE user_id=?`, userID)
+	return err
+}
+
+// ---------- OIDC login state ----------
+
+type OIDCState struct {
+	State, Provider, Nonce, Verifier string
+	CLIPort                          int
+	ExpiresAt                        time.Time
+}
+
+func (s *Store) PutOIDCState(ctx context.Context, st *OIDCState) error {
+	_, _ = s.exec(ctx, `DELETE FROM oidc_states WHERE expires_at < ?`, now())
+	_, err := s.exec(ctx, `INSERT INTO oidc_states (state, provider, nonce, verifier, cli_port, expires_at) VALUES (?,?,?,?,?,?)`,
+		st.State, st.Provider, st.Nonce, st.Verifier, st.CLIPort, ms(st.ExpiresAt))
+	return err
+}
+
+// TakeOIDCState fetches and deletes state atomically (single use).
+func (s *Store) TakeOIDCState(ctx context.Context, state string) (*OIDCState, error) {
+	var st OIDCState
+	var exp int64
+	err := s.queryRow(ctx, `SELECT state, provider, nonce, verifier, cli_port, expires_at FROM oidc_states WHERE state=?`, state).
+		Scan(&st.State, &st.Provider, &st.Nonce, &st.Verifier, &st.CLIPort, &exp)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	res, err := s.exec(ctx, `DELETE FROM oidc_states WHERE state=?`, state)
+	if err := affected(res, err); err != nil {
+		return nil, ErrNotFound // lost a race: someone else consumed it
+	}
+	st.ExpiresAt = fromMS(exp)
+	if time.Now().After(st.ExpiresAt) {
+		return nil, ErrNotFound
+	}
+	return &st, nil
+}
+
+// ---------- agent sessions ----------
+
+type SessionConfig struct {
+	VerifyCommands []string `json:"verify_commands,omitempty"`
+	SystemPrompt   string   `json:"system_prompt,omitempty"`
+	// AutoApprove lists tool names this session auto-allows (still bounded by policy deny rules).
+	AutoApprove []string `json:"auto_approve,omitempty"`
+}
+
+type Session struct {
+	ID           string        `json:"id"`
+	UserID       string        `json:"user_id"`
+	Title        string        `json:"title"`
+	Model        string        `json:"model"`
+	Status       string        `json:"status"` // idle|running|waiting_approval|failed
+	Config       SessionConfig `json:"config"`
+	TokensIn     int64         `json:"tokens_in"`
+	TokensOut    int64         `json:"tokens_out"`
+	LeaseOwner   string        `json:"-"`
+	LeaseExpires time.Time     `json:"-"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+}
+
+const sessionCols = `id, user_id, title, model, status, config, tokens_in, tokens_out, lease_owner, lease_expires, created_at, updated_at`
+
+func scanSession(sc interface{ Scan(...any) error }) (*Session, error) {
+	var x Session
+	var cfg string
+	var le, c, u int64
+	if err := sc.Scan(&x.ID, &x.UserID, &x.Title, &x.Model, &x.Status, &cfg, &x.TokensIn, &x.TokensOut, &x.LeaseOwner, &le, &c, &u); err != nil {
+		return nil, notFound(err)
+	}
+	_ = json.Unmarshal([]byte(cfg), &x.Config)
+	x.LeaseExpires, x.CreatedAt, x.UpdatedAt = fromMS(le), fromMS(c), fromMS(u)
+	return &x, nil
+}
+
+func (s *Store) CreateSession(ctx context.Context, x *Session) error {
+	if x.ID == "" {
+		x.ID = NewID()
+	}
+	x.CreatedAt = time.Now().UTC()
+	x.UpdatedAt = x.CreatedAt
+	if x.Status == "" {
+		x.Status = "idle"
+	}
+	cfg, _ := json.Marshal(x.Config)
+	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		x.ID, x.UserID, x.Title, x.Model, x.Status, string(cfg), 0, 0, "", 0, ms(x.CreatedAt), ms(x.UpdatedAt))
+	return err
+}
+
+func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
+	return scanSession(s.queryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id=?`, id))
+}
+
+// ListSessions lists a user's sessions ("" = all users).
+func (s *Store) ListSessions(ctx context.Context, userID string, limit int) ([]*Session, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var rows *sql.Rows
+	var err error
+	if userID == "" {
+		rows, err = s.query(ctx, `SELECT `+sessionCols+` FROM sessions ORDER BY updated_at DESC LIMIT ?`, limit)
+	} else {
+		rows, err = s.query(ctx, `SELECT `+sessionCols+` FROM sessions WHERE user_id=? ORDER BY updated_at DESC LIMIT ?`, userID, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Session
+	for rows.Next() {
+		x, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteSession(ctx context.Context, id string) error {
+	// Explicit child deletes: MySQL ignores inline REFERENCES clauses.
+	for _, t := range []string{"messages", "events", "approvals"} {
+		if _, err := s.exec(ctx, `DELETE FROM `+t+` WHERE session_id=?`, id); err != nil {
+			return err
+		}
+	}
+	return affected(s.exec(ctx, `DELETE FROM sessions WHERE id=?`, id))
+}
+
+func (s *Store) SetSessionStatus(ctx context.Context, id, status string) error {
+	_, err := s.exec(ctx, `UPDATE sessions SET status=?, updated_at=? WHERE id=?`, status, now(), id)
+	return err
+}
+
+func (s *Store) AddSessionUsage(ctx context.Context, id string, in, out int) error {
+	_, err := s.exec(ctx, `UPDATE sessions SET tokens_in=tokens_in+?, tokens_out=tokens_out+?, updated_at=? WHERE id=?`, in, out, now(), id)
+	return err
+}
+
+// AcquireLease claims exclusive run rights on a session for owner. It
+// succeeds if unleased, expired, or already held by owner. This is what lets
+// many server replicas share one database safely.
+func (s *Store) AcquireLease(ctx context.Context, id, owner string, ttl time.Duration) (bool, error) {
+	n := now()
+	res, err := s.exec(ctx, `UPDATE sessions SET lease_owner=?, lease_expires=? WHERE id=? AND (lease_owner='' OR lease_expires < ? OR lease_owner=?)`,
+		owner, n+ttl.Milliseconds(), id, n, owner)
+	if err != nil {
+		return false, err
+	}
+	c, err := res.RowsAffected()
+	return c == 1, err
+}
+
+func (s *Store) ReleaseLease(ctx context.Context, id, owner string) error {
+	_, err := s.exec(ctx, `UPDATE sessions SET lease_owner='', lease_expires=0 WHERE id=? AND lease_owner=?`, id, owner)
+	return err
+}
+
+// ---------- messages ----------
+
+type StoredMessage struct {
+	Seq       int64           `json:"seq"`
+	Role      string          `json:"role"`
+	Content   json.RawMessage `json:"content"`
+	Compacted bool            `json:"compacted"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+func (s *Store) AppendMessage(ctx context.Context, sessionID, role string, content json.RawMessage) (int64, error) {
+	var seq int64
+	if err := s.queryRow(ctx, `SELECT COALESCE(MAX(seq), 0) FROM messages WHERE session_id=?`, sessionID).Scan(&seq); err != nil {
+		return 0, err
+	}
+	seq++
+	_, err := s.exec(ctx, `INSERT INTO messages (session_id, seq, role, content, compacted, created_at) VALUES (?,?,?,?,0,?)`,
+		sessionID, seq, role, string(content), now())
+	return seq, err
+}
+
+// ListMessages returns messages; activeOnly skips compacted ones.
+func (s *Store) ListMessages(ctx context.Context, sessionID string, activeOnly bool) ([]StoredMessage, error) {
+	q := `SELECT seq, role, content, compacted, created_at FROM messages WHERE session_id=?`
+	if activeOnly {
+		q += ` AND compacted=0`
+	}
+	rows, err := s.query(ctx, q+` ORDER BY seq`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StoredMessage
+	for rows.Next() {
+		var m StoredMessage
+		var content string
+		var comp, c int64
+		if err := rows.Scan(&m.Seq, &m.Role, &content, &comp, &c); err != nil {
+			return nil, err
+		}
+		m.Content, m.Compacted, m.CreatedAt = json.RawMessage(content), comp != 0, fromMS(c)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// MarkCompacted flags messages with seq <= upTo as compacted.
+func (s *Store) MarkCompacted(ctx context.Context, sessionID string, upTo int64) error {
+	_, err := s.exec(ctx, `UPDATE messages SET compacted=1 WHERE session_id=? AND seq<=?`, sessionID, upTo)
+	return err
+}
+
+// ---------- events ----------
+
+type Event struct {
+	Seq       int64           `json:"seq"`
+	Type      string          `json:"type"`
+	Data      json.RawMessage `json:"data"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+func (s *Store) AppendEvent(ctx context.Context, sessionID, typ string, data any) (*Event, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	var seq int64
+	if err := s.queryRow(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id=?`, sessionID).Scan(&seq); err != nil {
+		return nil, err
+	}
+	seq++
+	e := &Event{Seq: seq, Type: typ, Data: raw, CreatedAt: time.Now().UTC()}
+	_, err = s.exec(ctx, `INSERT INTO events (session_id, seq, type, data, created_at) VALUES (?,?,?,?,?)`,
+		sessionID, seq, typ, string(raw), ms(e.CreatedAt))
+	return e, err
+}
+
+func (s *Store) ListEvents(ctx context.Context, sessionID string, afterSeq int64, limit int) ([]Event, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	rows, err := s.query(ctx, `SELECT seq, type, data, created_at FROM events WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?`, sessionID, afterSeq, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var data string
+		var c int64
+		if err := rows.Scan(&e.Seq, &e.Type, &data, &c); err != nil {
+			return nil, err
+		}
+		e.Data, e.CreatedAt = json.RawMessage(data), fromMS(c)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ---------- approvals ----------
+
+type Approval struct {
+	ID        string          `json:"id"`
+	SessionID string          `json:"session_id"`
+	ToolName  string          `json:"tool_name"`
+	ToolInput json.RawMessage `json:"tool_input"`
+	Subject   string          `json:"subject"`
+	Status    string          `json:"status"` // pending|approved|denied|expired
+	DecidedBy string          `json:"decided_by,omitempty"`
+	Reason    string          `json:"reason,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
+	DecidedAt time.Time       `json:"decided_at"`
+}
+
+const approvalCols = `id, session_id, tool_name, tool_input, subject, status, decided_by, reason, created_at, decided_at`
+
+func scanApproval(sc interface{ Scan(...any) error }) (*Approval, error) {
+	var a Approval
+	var in string
+	var c, d int64
+	if err := sc.Scan(&a.ID, &a.SessionID, &a.ToolName, &in, &a.Subject, &a.Status, &a.DecidedBy, &a.Reason, &c, &d); err != nil {
+		return nil, notFound(err)
+	}
+	a.ToolInput, a.CreatedAt, a.DecidedAt = json.RawMessage(in), fromMS(c), fromMS(d)
+	return &a, nil
+}
+
+func (s *Store) CreateApproval(ctx context.Context, a *Approval) error {
+	if a.ID == "" {
+		a.ID = NewID()
+	}
+	a.Status, a.CreatedAt = "pending", time.Now().UTC()
+	_, err := s.exec(ctx, `INSERT INTO approvals (`+approvalCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		a.ID, a.SessionID, a.ToolName, string(a.ToolInput), a.Subject, a.Status, "", "", ms(a.CreatedAt), 0)
+	return err
+}
+
+func (s *Store) GetApproval(ctx context.Context, id string) (*Approval, error) {
+	return scanApproval(s.queryRow(ctx, `SELECT `+approvalCols+` FROM approvals WHERE id=?`, id))
+}
+
+func (s *Store) ListApprovals(ctx context.Context, sessionID, status string) ([]*Approval, error) {
+	var rows *sql.Rows
+	var err error
+	if status == "" {
+		rows, err = s.query(ctx, `SELECT `+approvalCols+` FROM approvals WHERE session_id=? ORDER BY created_at`, sessionID)
+	} else {
+		rows, err = s.query(ctx, `SELECT `+approvalCols+` FROM approvals WHERE session_id=? AND status=? ORDER BY created_at`, sessionID, status)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Approval
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// DecideApproval transitions a pending approval exactly once.
+func (s *Store) DecideApproval(ctx context.Context, id, status, decidedBy, reason string) error {
+	if status != "approved" && status != "denied" && status != "expired" {
+		return errors.New("invalid approval status")
+	}
+	res, err := s.exec(ctx, `UPDATE approvals SET status=?, decided_by=?, reason=?, decided_at=? WHERE id=? AND status='pending'`,
+		status, decidedBy, reason, now(), id)
+	if err := affected(res, err); err == ErrNotFound {
+		return ErrConflict
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// ---------- usage ----------
+
+func Day(t time.Time) string { return t.UTC().Format("2006-01-02") }
+
+func (s *Store) AddUsage(ctx context.Context, userID string, tokens int) error {
+	day := Day(time.Now())
+	res, err := s.exec(ctx, `UPDATE usage_daily SET tokens=tokens+? WHERE user_id=? AND day=?`, tokens, userID, day)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	_, err = s.exec(ctx, `INSERT INTO usage_daily (user_id, day, tokens) VALUES (?,?,?)`, userID, day, tokens)
+	if isUniqueViolation(err) { // concurrent insert won; retry the update
+		_, err = s.exec(ctx, `UPDATE usage_daily SET tokens=tokens+? WHERE user_id=? AND day=?`, tokens, userID, day)
+	}
+	return err
+}
+
+func (s *Store) UsageToday(ctx context.Context, userID string) (int64, error) {
+	var n int64
+	err := s.queryRow(ctx, `SELECT tokens FROM usage_daily WHERE user_id=? AND day=?`, userID, Day(time.Now())).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
+// ---------- audit ----------
+
+type AuditEntry struct {
+	ID        string          `json:"id"`
+	ActorID   string          `json:"actor_id"`
+	Action    string          `json:"action"`
+	Target    string          `json:"target"`
+	Detail    json.RawMessage `json:"detail"`
+	IP        string          `json:"ip"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+func (s *Store) Audit(ctx context.Context, actorID, action, target, ip string, detail any) error {
+	raw, _ := json.Marshal(detail)
+	if detail == nil {
+		raw = []byte("{}")
+	}
+	_, err := s.exec(ctx, `INSERT INTO audit_log (id, actor_id, action, target, detail, ip, created_at) VALUES (?,?,?,?,?,?,?)`,
+		NewID(), actorID, action, target, string(raw), ip, now())
+	return err
+}
+
+func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := s.query(ctx, `SELECT id, actor_id, action, target, detail, ip, created_at FROM audit_log ORDER BY created_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditEntry
+	for rows.Next() {
+		var a AuditEntry
+		var d string
+		var c int64
+		if err := rows.Scan(&a.ID, &a.ActorID, &a.Action, &a.Target, &d, &a.IP, &c); err != nil {
+			return nil, err
+		}
+		a.Detail, a.CreatedAt = json.RawMessage(d), fromMS(c)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func affected(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---------- compaction summary ----------
+
+func (s *Store) GetSessionSummary(ctx context.Context, id string) (string, error) {
+	var v sql.NullString
+	err := s.queryRow(ctx, `SELECT summary FROM sessions WHERE id=?`, id).Scan(&v)
+	return v.String, notFound(err)
+}
+
+// ApplyCompaction stores a new rolling summary and marks messages up to seq
+// as compacted, atomically.
+func (s *Store) ApplyCompaction(ctx context.Context, id, summary string, upTo int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE sessions SET summary=?, updated_at=? WHERE id=?`), summary, now(), id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE messages SET compacted=1 WHERE session_id=? AND seq<=?`), id, upTo); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

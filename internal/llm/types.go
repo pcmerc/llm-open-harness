@@ -1,0 +1,156 @@
+// Package llm defines the provider-neutral model interface used by the harness.
+//
+// Every backend (Anthropic, OpenAI-compatible, Ollama, Bedrock, Vertex,
+// LangChain bridge) translates to and from these types so the agent loop
+// never depends on a vendor wire format.
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Role of a message author.
+type Role string
+
+const (
+	RoleUser      Role = "user"
+	RoleAssistant Role = "assistant"
+)
+
+// BlockType discriminates ContentBlock.
+type BlockType string
+
+const (
+	BlockText       BlockType = "text"
+	BlockToolUse    BlockType = "tool_use"
+	BlockToolResult BlockType = "tool_result"
+)
+
+// ContentBlock is one part of a message.
+type ContentBlock struct {
+	Type BlockType `json:"type"`
+
+	// Text block.
+	Text string `json:"text,omitempty"`
+
+	// Tool use (assistant -> harness).
+	ToolUseID string          `json:"tool_use_id,omitempty"`
+	ToolName  string          `json:"tool_name,omitempty"`
+	ToolInput json.RawMessage `json:"tool_input,omitempty"`
+
+	// Tool result (harness -> assistant). ToolUseID links back to the call.
+	ToolOutput string `json:"tool_output,omitempty"`
+	IsError    bool   `json:"is_error,omitempty"`
+}
+
+// Message is a single conversational turn.
+type Message struct {
+	Role    Role           `json:"role"`
+	Content []ContentBlock `json:"content"`
+}
+
+// TextMessage builds a single-text-block message.
+func TextMessage(role Role, text string) Message {
+	return Message{Role: role, Content: []ContentBlock{{Type: BlockText, Text: text}}}
+}
+
+// Text concatenates all text blocks in the message.
+func (m Message) Text() string {
+	var s string
+	for _, b := range m.Content {
+		if b.Type == BlockText {
+			s += b.Text
+		}
+	}
+	return s
+}
+
+// ToolUses returns all tool-use blocks.
+func (m Message) ToolUses() []ContentBlock {
+	var out []ContentBlock
+	for _, b := range m.Content {
+		if b.Type == BlockToolUse {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// ToolSpec describes a tool to the model. InputSchema is JSON Schema.
+type ToolSpec struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"input_schema"`
+}
+
+// Request is a provider-neutral completion request.
+type Request struct {
+	Model       string
+	System      string
+	Messages    []Message
+	Tools       []ToolSpec
+	MaxTokens   int
+	Temperature *float64
+}
+
+// StopReason explains why generation ended.
+type StopReason string
+
+const (
+	StopEndTurn   StopReason = "end_turn"
+	StopToolUse   StopReason = "tool_use"
+	StopMaxTokens StopReason = "max_tokens"
+	StopOther     StopReason = "other"
+)
+
+// Usage reports token consumption.
+type Usage struct {
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+}
+
+// Response is a provider-neutral completion response.
+type Response struct {
+	Message    Message
+	StopReason StopReason
+	Usage      Usage
+}
+
+// Provider is implemented by every model backend.
+type Provider interface {
+	// Name is the configured provider name (e.g. "claude", "local-llama").
+	Name() string
+	// Complete performs one non-streaming completion.
+	Complete(ctx context.Context, req Request) (*Response, error)
+}
+
+// APIError is a backend error with retry classification.
+type APIError struct {
+	Provider   string
+	StatusCode int
+	Message    string
+	Retryable  bool
+	RetryAfter time.Duration
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("%s: HTTP %d: %s", e.Provider, e.StatusCode, e.Message)
+}
+
+// IsRetryable reports whether err is a transient provider error.
+func IsRetryable(err error) bool {
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return ae.Retryable
+	}
+	return false
+}
+
+// ClassifyStatus marks the HTTP statuses that are safe to retry.
+func ClassifyStatus(code int) bool {
+	return code == 408 || code == 409 || code == 425 || code == 429 || code >= 500
+}

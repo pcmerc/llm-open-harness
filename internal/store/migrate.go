@@ -1,0 +1,152 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// Column type macros per dialect. MySQL cannot index unbounded TEXT.
+var typeMap = map[string]map[string]string{
+	"sqlite":   {"ID": "TEXT", "STR": "TEXT", "TEXT": "TEXT", "BIG": "INTEGER"},
+	"postgres": {"ID": "VARCHAR(64)", "STR": "VARCHAR(320)", "TEXT": "TEXT", "BIG": "BIGINT"},
+	"mysql":    {"ID": "VARCHAR(64)", "STR": "VARCHAR(320)", "TEXT": "LONGTEXT", "BIG": "BIGINT"},
+}
+
+// migrations are append-only. Never edit a shipped migration.
+var migrations = []string{
+	// 1: core schema
+	`CREATE TABLE users (
+		id {{ID}} PRIMARY KEY,
+		email {{STR}} NOT NULL,
+		name {{STR}} NOT NULL DEFAULT '',
+		role {{STR}} NOT NULL,
+		disabled {{BIG}} NOT NULL DEFAULT 0,
+		oidc_issuer {{STR}} NOT NULL DEFAULT '',
+		oidc_subject {{STR}} NOT NULL DEFAULT '',
+		created_at {{BIG}} NOT NULL,
+		last_login_at {{BIG}} NOT NULL DEFAULT 0
+	);
+	CREATE UNIQUE INDEX users_email ON users(email);
+	CREATE TABLE tokens (
+		hash {{ID}} PRIMARY KEY,
+		id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		kind {{STR}} NOT NULL,
+		name {{STR}} NOT NULL DEFAULT '',
+		prefix {{STR}} NOT NULL DEFAULT '',
+		created_at {{BIG}} NOT NULL,
+		expires_at {{BIG}} NOT NULL DEFAULT 0,
+		last_used_at {{BIG}} NOT NULL DEFAULT 0
+	);
+	CREATE UNIQUE INDEX tokens_id ON tokens(id);
+	CREATE INDEX tokens_user ON tokens(user_id);
+	CREATE TABLE oidc_states (
+		state {{ID}} PRIMARY KEY,
+		provider {{STR}} NOT NULL,
+		nonce {{STR}} NOT NULL,
+		verifier {{STR}} NOT NULL,
+		cli_port {{BIG}} NOT NULL DEFAULT 0,
+		expires_at {{BIG}} NOT NULL
+	);
+	CREATE TABLE sessions (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		title {{STR}} NOT NULL DEFAULT '',
+		model {{STR}} NOT NULL,
+		status {{STR}} NOT NULL,
+		config {{TEXT}} NOT NULL,
+		tokens_in {{BIG}} NOT NULL DEFAULT 0,
+		tokens_out {{BIG}} NOT NULL DEFAULT 0,
+		lease_owner {{STR}} NOT NULL DEFAULT '',
+		lease_expires {{BIG}} NOT NULL DEFAULT 0,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX sessions_user ON sessions(user_id, updated_at);
+	CREATE TABLE messages (
+		session_id {{ID}} NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+		seq {{BIG}} NOT NULL,
+		role {{STR}} NOT NULL,
+		content {{TEXT}} NOT NULL,
+		compacted {{BIG}} NOT NULL DEFAULT 0,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (session_id, seq)
+	);
+	CREATE TABLE events (
+		session_id {{ID}} NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+		seq {{BIG}} NOT NULL,
+		type {{STR}} NOT NULL,
+		data {{TEXT}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (session_id, seq)
+	);
+	CREATE TABLE approvals (
+		id {{ID}} PRIMARY KEY,
+		session_id {{ID}} NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+		tool_name {{STR}} NOT NULL,
+		tool_input {{TEXT}} NOT NULL,
+		subject {{TEXT}} NOT NULL,
+		status {{STR}} NOT NULL,
+		decided_by {{ID}} NOT NULL DEFAULT '',
+		reason {{TEXT}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		decided_at {{BIG}} NOT NULL DEFAULT 0
+	);
+	CREATE INDEX approvals_session ON approvals(session_id, status);
+	CREATE TABLE usage_daily (
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		day {{STR}} NOT NULL,
+		tokens {{BIG}} NOT NULL DEFAULT 0,
+		PRIMARY KEY (user_id, day)
+	);
+	CREATE TABLE audit_log (
+		id {{ID}} PRIMARY KEY,
+		actor_id {{ID}} NOT NULL,
+		action {{STR}} NOT NULL,
+		target {{STR}} NOT NULL,
+		detail {{TEXT}} NOT NULL,
+		ip {{STR}} NOT NULL,
+		created_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX audit_time ON audit_log(created_at);`,
+	// 2: rolling conversation summary produced by context compaction
+	`ALTER TABLE sessions ADD COLUMN summary {{TEXT}}`,
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	if _, err := s.exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version `+typeMap[s.dialect]["BIG"]+` PRIMARY KEY)`); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	var cur int
+	if err := s.queryRow(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&cur); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	for i := cur; i < len(migrations); i++ {
+		ddl := migrations[i]
+		for k, v := range typeMap[s.dialect] {
+			ddl = strings.ReplaceAll(ddl, "{{"+k+"}}", v)
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for _, stmt := range strings.Split(ddl, ";") {
+			if strings.TrimSpace(stmt) == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				tx.Rollback()
+				return fmt.Errorf("migrate %d: %w", i+1, err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO schema_migrations(version) VALUES (?)`), i+1); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migrate %d: %w", i+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}

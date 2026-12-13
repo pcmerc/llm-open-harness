@@ -1,0 +1,591 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html/template"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/pcmerc/llm-open-harness/internal/agent"
+	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/store"
+)
+
+// ---------- auth ----------
+
+func (s *Server) authProviders(w http.ResponseWriter, r *http.Request) {
+	var ps []string
+	if s.OIDC != nil {
+		ps = s.OIDC.Providers()
+	}
+	writeJSON(w, 200, map[string]any{"oidc": ps})
+}
+
+func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
+	if s.OIDC == nil {
+		writeErr(w, 404, "sso not configured")
+		return
+	}
+	port := 0
+	if v := r.URL.Query().Get("cli_port"); v != "" {
+		p, err := strconv.Atoi(v)
+		if err != nil || p < 1024 || p > 65535 {
+			writeErr(w, 400, "invalid cli_port")
+			return
+		}
+		port = p
+	}
+	u, err := s.OIDC.LoginURL(r.Context(), r.PathValue("provider"), port)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	http.Redirect(w, r, u, http.StatusFound)
+}
+
+var codePage = template.Must(template.New("code").Parse(`<!doctype html><html><head><meta charset="utf-8"><title>Signed in</title>
+<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem}code{display:block;padding:1rem;background:#f3f3f3;word-break:break-all}</style></head>
+<body><h1>Signed in as {{.Email}}</h1><p>Paste this one-time code into the CLI within 2 minutes:</p><code>harness login --code {{.Code}}</code></body></html>`))
+
+func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
+	if s.OIDC == nil {
+		writeErr(w, 404, "sso not configured")
+		return
+	}
+	q := r.URL.Query()
+	if e := q.Get("error"); e != "" {
+		writeErr(w, 400, "identity provider error: "+e)
+		return
+	}
+	res, err := s.OIDC.Callback(r.Context(), q.Get("state"), q.Get("code"))
+	if err != nil {
+		slog.Warn("sso login failed", "err", err, "ip", s.clientIP(r))
+		_ = s.Store.Audit(r.Context(), "", "auth.sso_failed", "", s.clientIP(r), map[string]string{"error": err.Error()})
+		writeErr(w, 403, "login failed: "+err.Error())
+		return
+	}
+	_ = s.Store.Audit(r.Context(), res.User.ID, "auth.sso_login", res.User.ID, s.clientIP(r), nil)
+	if res.CLIPort > 0 {
+		// Loopback redirect (RFC 8252). Only a one-time, 2-minute code travels in the URL.
+		target := fmt.Sprintf("http://127.0.0.1:%d/callback?code=%s", res.CLIPort, url.QueryEscape(res.LoginCode))
+		http.Redirect(w, r, target, http.StatusFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = codePage.Execute(w, map[string]string{"Email": res.User.Email, "Code": res.LoginCode})
+}
+
+func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
+	if s.OIDC == nil {
+		writeErr(w, 404, "sso not configured")
+		return
+	}
+	var in struct {
+		Code string `json:"code"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	tok, exp, err := s.OIDC.ExchangeCode(r.Context(), in.Code)
+	if err != nil {
+		writeErr(w, 401, "invalid or expired code")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"token": tok, "expires_at": exp})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	if p.TokenKind != "session" {
+		writeErr(w, 400, "logout applies to login sessions; delete API keys via /v1/apikeys")
+		return
+	}
+	if err := s.Store.DeleteTokenByHash(r.Context(), p.TokenHash); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "auth.logout", p.User.ID, nil)
+	w.WriteHeader(204)
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	used, _ := s.Store.UsageToday(r.Context(), p.User.ID)
+	writeJSON(w, 200, map[string]any{"user": p.User, "auth": p.TokenKind, "tokens_used_today": used,
+		"tokens_per_day": s.Cfg.RateLimit.TokensPerDay})
+}
+
+// ---------- models ----------
+
+func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
+	role := principal(r).User.Role
+	type m struct {
+		Alias         string `json:"alias"`
+		Provider      string `json:"provider"`
+		Model         string `json:"model"`
+		ContextWindow int    `json:"context_window"`
+	}
+	out := []m{}
+	for _, x := range s.Models.Models() {
+		if x.AllowedFor(role) {
+			out = append(out, m{x.Alias, x.ModelConfig.Provider, x.Model, x.ContextWindow})
+		}
+	}
+	writeJSON(w, 200, out)
+}
+
+// ---------- API keys ----------
+
+func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
+	ks, err := s.Store.ListTokens(r.Context(), principal(r).User.ID, "api_key")
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if ks == nil {
+		ks = []*store.Token{}
+	}
+	writeJSON(w, 200, ks)
+}
+
+func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name    string `json:"name"`
+		TTLDays int    `json:"ttl_days"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Name == "" || len(in.Name) > 100 {
+		writeErr(w, 400, "name is required (max 100 chars)")
+		return
+	}
+	if in.TTLDays < 0 || in.TTLDays > 365 {
+		writeErr(w, 400, "ttl_days must be 0..365")
+		return
+	}
+	if in.TTLDays == 0 {
+		in.TTLDays = 90
+	}
+	p := principal(r)
+	tok, rec, err := s.Tokens.IssueAPIKey(r.Context(), p.User.ID, in.Name, time.Duration(in.TTLDays)*24*time.Hour)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "apikey.create", rec.ID, map[string]any{"name": in.Name, "ttl_days": in.TTLDays})
+	writeJSON(w, 201, map[string]any{"key": tok, "record": rec, "note": "store this key now; it cannot be shown again"})
+}
+
+func (s *Server) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	owner := p.User.ID
+	if p.Can(auth.PermUsersManage) {
+		owner = "" // admins may revoke any key
+	}
+	if err := s.Store.DeleteToken(r.Context(), r.PathValue("id"), owner); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, 404, "key not found")
+			return
+		}
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "apikey.revoke", r.PathValue("id"), nil)
+	w.WriteHeader(204)
+}
+
+// ---------- sessions ----------
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	uid := p.User.ID
+	if r.URL.Query().Get("all") == "true" && p.Can(auth.PermSessionReadAll) {
+		uid = ""
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	ss, err := s.Store.ListSessions(r.Context(), uid, limit)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if ss == nil {
+		ss = []*store.Session{}
+	}
+	writeJSON(w, 200, ss)
+}
+
+func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Title  string              `json:"title"`
+		Model  string              `json:"model"`
+		Config store.SessionConfig `json:"config"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	p := principal(r)
+	m, ok := s.Models.Model(in.Model)
+	if !ok || !m.AllowedFor(p.User.Role) {
+		writeErr(w, 400, "unknown or unauthorized model")
+		return
+	}
+	if len(in.Title) > 200 || len(in.Config.SystemPrompt) > 20000 || len(in.Config.VerifyCommands) > 10 {
+		writeErr(w, 400, "title, system_prompt or verify_commands too large")
+		return
+	}
+	for _, c := range in.Config.VerifyCommands {
+		if len(c) > 4096 || strings.TrimSpace(c) == "" {
+			writeErr(w, 400, "invalid verify command")
+			return
+		}
+	}
+	for _, t := range in.Config.AutoApprove {
+		if _, ok := s.Runner.Tools.Get(t); !ok {
+			writeErr(w, 400, "auto_approve references unknown tool "+t)
+			return
+		}
+	}
+	sess := &store.Session{UserID: p.User.ID, Title: in.Title, Model: in.Model, Config: in.Config}
+	if err := s.Store.CreateSession(r.Context(), sess); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "session.create", sess.ID, map[string]any{"model": in.Model, "verify_commands": in.Config.VerifyCommands, "auto_approve": in.Config.AutoApprove})
+	writeJSON(w, 201, sess)
+}
+
+func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	if sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll); ok {
+		writeJSON(w, 200, sess)
+	}
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionAdminAll)
+	if !ok {
+		return
+	}
+	if sess.Status == agent.StatusRunning || sess.Status == agent.StatusWaiting {
+		writeErr(w, 409, "session is running; cancel it first")
+		return
+	}
+	if err := s.Store.DeleteSession(r.Context(), sess.ID); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "session.delete", sess.ID, nil)
+	w.WriteHeader(204)
+}
+
+func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionAdminAll)
+	if !ok {
+		return
+	}
+	var in struct {
+		Text string `json:"text"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" || len(in.Text) > 200_000 || !utf8.ValidString(in.Text) {
+		writeErr(w, 400, "text must be non-empty valid UTF-8 up to 200k bytes")
+		return
+	}
+	owner, err := s.Store.GetUser(r.Context(), sess.UserID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	// Runs execute with the session owner's identity and budget.
+	release, ok := s.Limiter.Acquire("runs:" + owner.ID)
+	if !ok {
+		writeErr(w, 429, "too many concurrent runs")
+		return
+	}
+	lease, err := s.Runner.Start(r.Context(), sess.ID)
+	if err != nil {
+		release()
+		if errors.Is(err, agent.ErrBusy) {
+			writeErr(w, 409, "session is already running")
+			return
+		}
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "session.run", sess.ID, map[string]any{"chars": len(in.Text)})
+
+	// The run outlives this request; it is bounded by agent.run_timeout.
+	ctx, cancel := context.WithCancel(context.Background())
+	s.trackRun(sess.ID, cancel)
+	s.runs.Add(1)
+	go func() {
+		defer s.runs.Done()
+		defer release()
+		defer s.untrackRun(sess.ID)
+		defer cancel()
+		if err := s.Runner.Run(ctx, lease, owner, in.Text); err != nil {
+			slog.Warn("run ended with error", "session", sess.ID, "err", err)
+		}
+	}()
+	writeJSON(w, 202, map[string]string{"status": "accepted", "events": "/v1/sessions/" + sess.ID + "/events"})
+}
+
+func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionAdminAll)
+	if !ok {
+		return
+	}
+	if !s.cancelLocal(sess.ID) {
+		// Running on another replica: it watches for this status.
+		if err := s.Store.SetSessionStatus(r.Context(), sess.ID, agent.StatusCancelling); err != nil {
+			s.internal(w, r, err)
+			return
+		}
+	}
+	s.audit(r, "session.cancel", sess.ID, nil)
+	writeJSON(w, 202, map[string]string{"status": "cancelling"})
+}
+
+func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	if !ok {
+		return
+	}
+	ms, err := s.Store.ListMessages(r.Context(), sess.ID, false)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if ms == nil {
+		ms = []store.StoredMessage{}
+	}
+	writeJSON(w, 200, ms)
+}
+
+// events returns events after ?after=N as JSON, or streams them as SSE when
+// the client sends Accept: text/event-stream.
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	if !ok {
+		return
+	}
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	if v := r.Header.Get("Last-Event-ID"); v != "" {
+		after, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		evs, err := s.Store.ListEvents(r.Context(), sess.ID, after, 500)
+		if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		if evs == nil {
+			evs = []store.Event{}
+		}
+		writeJSON(w, 200, evs)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, 500, "streaming unsupported")
+		return
+	}
+	// Streams are long-lived; lift the server write timeout for this response.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(200)
+	flusher.Flush()
+
+	wake, unsub := s.Runner.Bus.Subscribe(sess.ID)
+	defer unsub()
+	poll := time.NewTicker(time.Second) // picks up events from other replicas
+	defer poll.Stop()
+	keepalive := time.NewTicker(15 * time.Second)
+	defer keepalive.Stop()
+	for {
+		evs, err := s.Store.ListEvents(r.Context(), sess.ID, after, 500)
+		if err != nil {
+			return
+		}
+		for _, e := range evs {
+			fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", e.Seq, e.Type, e.Data)
+			after = e.Seq
+		}
+		if len(evs) > 0 {
+			flusher.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-wake:
+		case <-poll.C:
+		case <-keepalive.C:
+			fmt.Fprint(w, ": keepalive\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+// ---------- approvals ----------
+
+func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	if !ok {
+		return
+	}
+	as, err := s.Store.ListApprovals(r.Context(), sess.ID, r.URL.Query().Get("status"))
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if as == nil {
+		as = []*store.Approval{}
+	}
+	writeJSON(w, 200, as)
+}
+
+func (s *Server) decideApproval(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Decision string `json:"decision"` // approve | deny
+		Reason   string `json:"reason"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	status := map[string]string{"approve": "approved", "deny": "denied"}[in.Decision]
+	if status == "" {
+		writeErr(w, 400, "decision must be approve or deny")
+		return
+	}
+	if len(in.Reason) > 2000 {
+		writeErr(w, 400, "reason too long")
+		return
+	}
+	a, err := s.Store.GetApproval(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, 404, "approval not found")
+		return
+	}
+	sess, err := s.Store.GetSession(r.Context(), a.SessionID)
+	if err != nil {
+		writeErr(w, 404, "approval not found")
+		return
+	}
+	p := principal(r)
+	if sess.UserID != p.User.ID && !p.Can(auth.PermApprovalAll) {
+		writeErr(w, 404, "approval not found")
+		return
+	}
+	if err := s.Store.DecideApproval(r.Context(), a.ID, status, p.User.ID, in.Reason); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeErr(w, 409, "approval already decided")
+			return
+		}
+		s.internal(w, r, err)
+		return
+	}
+	s.Runner.Bus.Notify("approval:" + a.ID)
+	s.audit(r, "approval."+status, a.ID, map[string]any{"session": a.SessionID, "tool": a.ToolName, "subject": a.Subject})
+	writeJSON(w, 200, map[string]string{"status": status})
+}
+
+// ---------- admin ----------
+
+func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
+	us, err := s.Store.ListUsers(r.Context())
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, 200, us)
+}
+
+func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email string `json:"email"`
+		Name  string `json:"name"`
+		Role  string `json:"role"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+	if !strings.Contains(in.Email, "@") || len(in.Email) > 320 || !auth.ValidRole(in.Role) {
+		writeErr(w, 400, "valid email and role (admin|operator|viewer) required")
+		return
+	}
+	u := &store.User{Email: in.Email, Name: in.Name, Role: in.Role}
+	if err := s.Store.CreateUser(r.Context(), u); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeErr(w, 409, "user exists")
+			return
+		}
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "user.create", u.ID, map[string]string{"email": u.Email, "role": u.Role})
+	writeJSON(w, 201, u)
+}
+
+func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Role     *string `json:"role"`
+		Disabled *bool   `json:"disabled"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	u, err := s.Store.GetUser(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, 404, "user not found")
+		return
+	}
+	p := principal(r)
+	if u.ID == p.User.ID {
+		writeErr(w, 400, "admins cannot change their own role or status")
+		return
+	}
+	revoke := false
+	if in.Role != nil {
+		if !auth.ValidRole(*in.Role) {
+			writeErr(w, 400, "invalid role")
+			return
+		}
+		revoke = revoke || *in.Role != u.Role
+		u.Role = *in.Role
+	}
+	if in.Disabled != nil {
+		revoke = revoke || (*in.Disabled && !u.Disabled)
+		u.Disabled = *in.Disabled
+	}
+	if err := s.Store.UpdateUser(r.Context(), u); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if revoke {
+		// Privilege changes take effect immediately: kill all credentials.
+		_ = s.Store.DeleteUserTokens(r.Context(), u.ID)
+	}
+	s.audit(r, "user.update", u.ID, map[string]any{"role": u.Role, "disabled": u.Disabled, "tokens_revoked": revoke})
+	writeJSON(w, 200, u)
+}
+
+func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	es, err := s.Store.ListAudit(r.Context(), limit)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, 200, es)
+}

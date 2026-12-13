@@ -1,0 +1,10 @@
+/bin/
+*.db
+*.db-shm
+*.db-wal
+/workspaces/
+harness.yaml
+.env
+__pycache__/
+/harness-server
+/harness

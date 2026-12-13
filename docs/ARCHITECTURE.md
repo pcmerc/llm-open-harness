@@ -1,0 +1,111 @@
+# Architecture
+
+> **agent = model + harness.** The model is stateless. The harness turns it
+> into an agent: it gives it tools, it remembers state, it enforces permissions,
+> it recovers from errors, and it checks the model's work.
+
+```
+            ┌──────────── harness CLI / any HTTP client ────────────┐
+            │   SSO login · sessions · chat · approvals · SSE        │
+            └───────────────────────┬───────────────────────────────┘
+                                    │ HTTPS + Bearer token
+┌───────────────────────────────────▼──────────────────────────────────────┐
+│ harness-server (stateless; run N replicas behind a load balancer)         │
+│                                                                          │
+│  middleware: recover · security headers · body limit · request log       │
+│              authn (token → principal) · RBAC permission · rate limit    │
+│                                                                          │
+│  ┌──────────── agent.Runner (one per run, holds session lease) ───────┐  │
+│  │ load history → repair → compact if needed → model.Complete         │  │
+│  │      ↑                                         │                    │  │
+│  │      │                 tool_use? ── no ──▶ verify cmds ── pass ──▶ done
+│  │      │                     │ yes                 │ fail             │  │
+│  │      │       policy.Decide (allow/ask/deny)      └─ feed back ──┐   │  │
+│  │      │             │ask → approval (DB) ← human via API         │   │  │
+│  │      └── tool results ◀── tools.Run (os.Root / sandbox) ◀───────┘   │  │
+│  └────────────────────────────────────────────────────────────────────┘  │
+│      │ llm.Provider                    │ sandbox.Executor                 │
+└──────┼─────────────────────────────────┼──────────────────────────────────┘
+       ▼                                 ▼
+ Anthropic · OpenAI(-compatible:   docker run --network none --read-only
+ vLLM, llama.cpp, LM Studio,        --cap-drop ALL --user nobody ...
+ OpenRouter) · Ollama · Bedrock     (optionally --runtime runsc / gVisor)
+ · Vertex (Gemini/Claude) ·
+ LangChain bridge → anything else
+                    Shared state: SQLite | Postgres | MySQL
+```
+
+## Packages
+
+| Package | Responsibility |
+|---|---|
+| `internal/llm` | Provider-neutral message/tool types, the `Provider` interface, retry with backoff and jitter, and bounded HTTP. |
+| `internal/llm/{anthropic,openai,ollama,bedrock,vertex,langchain}` | Wire-format adapters. Bedrock does its own SigV4 signing, checked against AWS's test vector. Vertex uses Google ADC. |
+| `internal/llm/registry` | Builds providers from config and resolves model aliases plus per-role model access. |
+| `internal/agent` | The loop: compaction and summarization, history repair, approval waits, the verification loop, budgets, leases and events. |
+| `internal/tools` | Tool interface and built-ins: `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `http_fetch`. |
+| `internal/sandbox` | Command execution: hardened Docker (production), local (dev only), or disabled. |
+| `internal/policy` | Ordered allow/ask/deny rules scoped by tool, argument regex and role. |
+| `internal/auth` | RBAC, API keys and login sessions (hashed opaque tokens), and OIDC SSO (Okta, Entra, Google, any compliant IdP). |
+| `internal/store` | Portable SQL persistence and migrations, users, tokens, sessions, messages, events, approvals, usage and audit. |
+| `internal/ratelimit` | Per-IP and per-user token buckets, plus a per-user concurrent-run cap. |
+| `internal/server` | HTTP API, SSE streaming, and admin endpoints. |
+| `bridges/langchain` | Python sidecar that exposes any LangChain chat model over the neutral protocol. |
+
+## How each harness concern is handled
+
+**Tools and execution.** Tools are typed by JSON Schema and inputs are decoded
+strictly (unknown fields are rejected). File tools go through `os.Root`, which
+blocks `..`, absolute paths and symlink escapes at the syscall level. `bash`
+runs only through a `sandbox.Executor`. Output is capped, and timeouts kill the
+container rather than just the CLI process.
+
+**Context management.**
+* *Persistence:* every message and event is written to the DB as it happens, so
+  a session can be resumed from any replica, after a crash, or days later.
+* *Compaction:* before each model call the harness estimates the context size.
+  Above `compaction_ratio × context_window`, older messages are summarized by
+  the same model into a rolling `<conversation_summary>` and marked
+  `compacted`. They're kept for audit but no longer sent. The cut point is
+  always a plain user message, so a tool_use/tool_result pair is never split.
+* *Repair:* if a run is interrupted between a tool call and its result, the
+  next load injects synthetic error results. Every provider rejects dangling
+  tool_use blocks, so without this the session would be stuck.
+* *Truncation:* tool outputs are capped per call (`max_tool_output_bytes`).
+
+**Guardrails.** RBAC (admin, operator, viewer) gates every endpoint. Policy
+rules gate every tool call. `ask` creates a durable approval that any replica
+can decide, with a timeout that counts as a denial. Rate limits apply per IP
+and per user, with a concurrent-run cap and a daily token budget. Every model
+alias can be restricted by role.
+
+**Self-verification.** A session can declare `verify_commands`. When the
+model says it's done, the harness runs them in the sandbox. On failure, the
+output goes back to the model with instructions to fix it, up to
+`max_verify_attempts` times. The model can't declare success; the harness
+decides.
+
+**Error handling.** Provider errors are classified (429, 5xx and transport
+errors are retryable) and retried with exponential backoff, full jitter and
+`Retry-After`. A tool error comes back to the model as an `is_error` result
+instead of crashing the run. A `max_tokens` stop makes the model continue.
+`max_iterations` and `run_timeout` bound runaway loops.
+
+## Scaling
+
+* Servers are stateless; the DB is the source of truth.
+* **Session leases** (`AcquireLease` with a per-run token, heartbeat every
+  TTL/4) guarantee one runner per session across all replicas. A crashed
+  replica's lease expires and another replica can take over.
+* SSE streams and approval waits poll the DB once a second, so a client on
+  replica A sees a run executing on replica B. An in-process bus makes the
+  same-replica case instant.
+* Cancellation crosses replicas: the API sets status `cancelling`, and the
+  runner's heartbeat sees it.
+* Workspaces must be on shared storage (an NFS or EFS volume, or a PVC with
+  RWX) if runs for one session can land on different replicas. Otherwise,
+  use sticky routing by session.
+* Rate-limit state is per-replica. The `ratelimit.Limiter` interface is where
+  a Redis implementation would go.
+* For high sandbox throughput, point `DOCKER_HOST` at dedicated sandbox hosts,
+  or swap `sandbox.Executor` for a Kubernetes Job or Firecracker backend.

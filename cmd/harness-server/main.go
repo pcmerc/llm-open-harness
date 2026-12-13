@@ -1,0 +1,184 @@
+// Command harness-server runs the multi-user agent harness API.
+//
+//	harness-server -config harness.yaml                 # serve
+//	harness-server -config harness.yaml bootstrap -email admin@example.com
+//	                                                    # create an admin + API key (no SSO needed)
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/pcmerc/llm-open-harness/internal/agent"
+	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
+	"github.com/pcmerc/llm-open-harness/internal/policy"
+	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
+	"github.com/pcmerc/llm-open-harness/internal/sandbox"
+	"github.com/pcmerc/llm-open-harness/internal/server"
+	"github.com/pcmerc/llm-open-harness/internal/store"
+	"github.com/pcmerc/llm-open-harness/internal/tools"
+)
+
+func main() {
+	cfgPath := flag.String("config", "harness.yaml", "path to config file")
+	jsonLogs := flag.Bool("json-logs", false, "emit JSON logs")
+	flag.Parse()
+
+	var h slog.Handler = slog.NewTextHandler(os.Stderr, nil)
+	if *jsonLogs {
+		h = slog.NewJSONHandler(os.Stderr, nil)
+	}
+	slog.SetDefault(slog.New(h))
+
+	if err := run(*cfgPath, flag.Args()); err != nil {
+		slog.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(cfgPath string, args []string) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	st, err := store.Open(ctx, cfg.Database.Driver, cfg.Database.DSN)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	tokens := &auth.Tokens{Store: st, SessionTTL: cfg.Auth.SessionTTL}
+
+	if len(args) > 0 {
+		switch args[0] {
+		case "bootstrap":
+			return bootstrap(ctx, st, tokens, args[1:])
+		case "migrate":
+			slog.Info("migrations applied")
+			return nil
+		default:
+			return fmt.Errorf("unknown subcommand %q (bootstrap|migrate)", args[0])
+		}
+	}
+
+	models, err := registry.Build(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	exec, err := sandbox.New(cfg.Sandbox)
+	if err != nil {
+		return err
+	}
+	var allow []string
+	if cfg.Tools.HTTPFetch.Enabled {
+		allow = cfg.Tools.HTTPFetch.AllowedHosts
+	}
+	host, _ := os.Hostname()
+	runner := &agent.Runner{
+		Store: st, Models: models, Tools: tools.NewRegistry(tools.Builtins(allow)...),
+		Policy: policy.New(cfg.Policy), Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent,
+		Sandbox: cfg.Sandbox, Budget: cfg.RateLimit.TokensPerDay, Owner: host + "/" + store.NewID()[:8],
+	}
+
+	var oidc *auth.OIDC
+	if len(cfg.Auth.OIDC) > 0 {
+		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		oidc, err = auth.NewOIDC(dctx, cfg, st, tokens)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+
+	srv := &server.Server{
+		Cfg: cfg, Store: st, Tokens: tokens, OIDC: oidc, Runner: runner, Models: models,
+		Limiter: ratelimit.NewMemory(cfg.RateLimit.RequestsPerMinute, cfg.RateLimit.Burst, cfg.RateLimit.MaxConcurrentRuns),
+	}
+	hs := &http.Server{
+		Addr:              cfg.Server.Addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      120 * time.Second, // SSE handler lifts this per-response
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
+	}
+	if cfg.Server.TLSCertFile == "" && !isLoopback(cfg.Server.Addr) {
+		slog.Warn("serving plaintext HTTP on a non-loopback address; terminate TLS in front of this server")
+	}
+
+	errc := make(chan error, 1)
+	go func() {
+		slog.Info("harness server listening", "addr", cfg.Server.Addr, "sandbox", exec.Name(), "db", cfg.Database.Driver, "models", len(models.Models()))
+		if cfg.Server.TLSCertFile != "" {
+			errc <- hs.ListenAndServeTLS(cfg.Server.TLSCertFile, cfg.Server.TLSKeyFile)
+		} else {
+			errc <- hs.ListenAndServe()
+		}
+	}()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	slog.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = hs.Shutdown(sctx)
+	srv.Shutdown(sctx)
+	return nil
+}
+
+func isLoopback(addr string) bool {
+	return strings.HasPrefix(addr, "127.") || strings.HasPrefix(addr, "localhost:") || strings.HasPrefix(addr, "[::1]")
+}
+
+func bootstrap(ctx context.Context, st *store.Store, tokens *auth.Tokens, args []string) error {
+	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
+	email := fs.String("email", "", "admin email")
+	keyName := fs.String("key-name", "bootstrap", "API key name")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	e := strings.ToLower(strings.TrimSpace(*email))
+	if !strings.Contains(e, "@") {
+		return errors.New("bootstrap: -email is required")
+	}
+	u, err := st.GetUserByEmail(ctx, e)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		u = &store.User{Email: e, Name: e, Role: auth.RoleAdmin}
+		if err := st.CreateUser(ctx, u); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case u.Role != auth.RoleAdmin:
+		return fmt.Errorf("bootstrap: %s exists with role %s; refusing to escalate", e, u.Role)
+	}
+	key, rec, err := tokens.IssueAPIKey(ctx, u.ID, *keyName, 30*24*time.Hour)
+	if err != nil {
+		return err
+	}
+	_ = st.Audit(ctx, u.ID, "apikey.bootstrap", rec.ID, "local", nil)
+	fmt.Fprintf(os.Stderr, "Admin %s ready. API key (shown once, expires in 30 days):\n", e)
+	fmt.Println(key)
+	return nil
+}
