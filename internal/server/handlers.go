@@ -19,6 +19,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
+	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -438,11 +439,13 @@ func (s *Server) launchRun(sess *store.Session, owner *store.User, text string, 
 	if err != nil {
 		slog.Warn("concurrency limiter unavailable", "err", err)
 		if s.Cfg.RateLimit.FailsClosed() {
+			metrics.RateLimited.Inc("unavailable")
 			return errLimiterDown
 		}
 		release, ok = func() {}, true
 	}
 	if !ok {
+		metrics.RateLimited.Inc("concurrent_runs")
 		return errTooManyRuns
 	}
 	lease, err := s.Runner.Start(ctx, sess.ID)

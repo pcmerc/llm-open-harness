@@ -19,6 +19,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
+	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
@@ -185,7 +186,9 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 		r.keepAlive(runCtx, cancel, st)
 	}()
 
+	metrics.RunsActive.Add(1, "chat")
 	err := r.run(runCtx, req, st, send)
+	metrics.RunsActive.Add(-1, "chat")
 	cancel(nil)
 	wg.Wait()
 	if aerr := r.Store.ExpireChatApprovals(context.WithoutCancel(ctx), req.Chat.ID); aerr != nil {
@@ -207,6 +210,14 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 	default:
 		msg.Status, msg.Error = store.ChatError, errorText(err)
 	}
+	outcome := "ok"
+	switch msg.Status {
+	case store.ChatStopped:
+		outcome = "cancelled"
+	case store.ChatError:
+		outcome = "error"
+	}
+	metrics.Runs.Inc("chat", outcome)
 	if uerr := r.Store.UpdateChatMessage(context.WithoutCancel(ctx), msg); uerr != nil {
 		slog.Warn("chat: save answer", "chat", req.Chat.ID, "err", uerr)
 	}
@@ -473,7 +484,7 @@ func (r *Runner) call(ctx context.Context, req Request, st *turnState, send Emit
 		}
 	})
 	if resp != nil {
-		_ = r.Store.AddUsage(context.WithoutCancel(ctx), req.User.ID, resp.Usage.InputTokens+resp.Usage.OutputTokens)
+		_ = r.Store.RecordUsage(context.WithoutCancel(ctx), store.Used(req.User.ID, req.Model.Alias, store.UsageChat, resp.Usage))
 	}
 	return resp, err
 }
@@ -757,6 +768,21 @@ func toolErr(u llm.ContentBlock, msg string) llm.ContentBlock {
 }
 
 func (t *toolCtx) run(ctx context.Context, u llm.ContentBlock) llm.ContentBlock {
+	res := t.runTool(ctx, u)
+	known := false
+	switch u.ToolName {
+	case skills.ToolUse, skills.ToolRead, skills.ToolScript, ToolWebSearch, ToolWebFetch, ToolMemorySave, ToolMemoryDelete:
+		known = true
+	default:
+		if IsMCP(u.ToolName) {
+			_, known = t.r.mcpTool(u.ToolName, t.req.User.Role)
+		}
+	}
+	metrics.ToolCalls.Inc("chat", metrics.ToolLabel(u.ToolName, known), metrics.Outcome(res.IsError))
+	return res
+}
+
+func (t *toolCtx) runTool(ctx context.Context, u llm.ContentBlock) llm.ContentBlock {
 	switch u.ToolName {
 	case skills.ToolUse, skills.ToolRead, skills.ToolScript:
 		return t.skillTool(ctx, u)

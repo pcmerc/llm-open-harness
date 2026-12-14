@@ -60,6 +60,7 @@ Keys & admin:
   harness keys [create NAME [-ttl-days N] | revoke ID]
   harness users | harness user-add EMAIL ROLE | harness user-set ID [-role R] [-disabled true|false]
   harness audit
+  harness usage [-from DAY] [-to DAY] [-by user|model|day|source] [-source chat|code] [-user ID] [-model ALIAS] [-csv]
 
 Other:
   harness version                                print the CLI version
@@ -312,6 +313,8 @@ func dispatch(cl *client, cmd string, args []string) error {
 			return err
 		}
 		printJSON(v)
+	case "usage":
+		return usageCmd(cl, args)
 	case "audit":
 		var v any
 		if err := cl.do("GET", "/v1/admin/audit", nil, &v); err != nil {

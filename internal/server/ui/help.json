@@ -857,6 +857,10 @@
         "Show the audit log (admin)."
        ],
        [
+        "harness usage [-from DAY] [-to DAY] [-by user|model|day|source] [-source chat|code] [-user ID] [-model ALIAS] [-csv]",
+        "Administrators: token usage and estimated cost over a range of days (default the last 30), as a table or CSV."
+       ],
+       [
         "harness version",
         "Print the CLI's version, commit and build date."
        ]
@@ -981,6 +985,10 @@
        [
         "Audit log",
         "Security-relevant actions with actor, target, IP and details. Filter by action."
+       ],
+       [
+        "Usage",
+        "Tokens used in Chat and Code by user, model, day or Chat/Code over a range of days, with **Download CSV**. Shows estimated costs when models have a `price`. See Usage and metrics."
        ],
        [
         "All schedules",
@@ -1379,6 +1387,10 @@
        [
         "models[].default_effort",
         "Level sent when a session hasn't picked one; must be in efforts. Empty leaves the provider's own default."
+       ],
+       [
+        "models[].price",
+        "Price per million tokens for estimated costs in the usage report: `input`, `output`, and optional `cache_read` and `cache_write` (which default to `input`). Input is charged on uncached input tokens. Unset shows tokens only. Prices are for reports, not limits."
        ],
        [
         "agent.max_iterations",
@@ -1951,6 +1963,22 @@
        [
         "templates[].verify_commands",
         "Verify commands to prefill."
+       ],
+       [
+        "metrics.enabled",
+        "Serve Prometheus metrics at `/metrics` on `metrics.addr`, apart from the UI and API. Default false. See Usage and metrics."
+       ],
+       [
+        "metrics.addr",
+        "Metrics listen address. Default `127.0.0.1:9090`; must differ from `server.addr`. Any address other than loopback needs `metrics.token_env`. Uses the server's TLS certificate when `server.tls_cert_file` is set."
+       ],
+       [
+        "metrics.token_env",
+        "Environment variable holding a bearer token (at least 16 characters) that scrapers must send as `Authorization: Bearer …`. Compared in constant time."
+       ],
+       [
+        "usage.currency",
+        "Currency label for estimated costs in the usage report. Default `USD`."
        ]
       ]
      }
@@ -2016,6 +2044,100 @@
    ]
   },
   {
+   "id": "usage",
+   "title": "Usage and metrics",
+   "blocks": [
+    {
+     "h": "Usage report"
+    },
+    {
+     "p": "Every model request in Chat and Code is counted per user, day (UTC), model and where it was spent: answers, searches, skill picks, files read by the vision model, and coding-session steps and compaction. Open **Admin → Usage** to see the totals by user, model, day or Chat/Code over a range of days, or download them as CSV. `harness usage` prints the same report."
+    },
+    {
+     "p": "Give models a `price` (per million tokens) to see estimated costs. Cached input is charged at `cache_read` and `cache_write` when they are set. Rows that include models with no price are marked and listed, so a partial total isn't mistaken for the whole. Costs are estimates from your configuration, not your provider's bill."
+    },
+    {
+     "code": "models:\n  - alias: claude-sonnet\n    provider: claude\n    model: claude-sonnet-5-5\n    price: {input: 3, output: 15, cache_read: 0.3, cache_write: 3.75}\nusage:\n  currency: USD"
+    },
+    {
+     "p": "The daily token budget (`agent.daily_token_budget`) counts the same tokens."
+    },
+    {
+     "h": "Prometheus metrics"
+    },
+    {
+     "p": "With `metrics.enabled`, each server serves `/metrics` on `metrics.addr` (default `127.0.0.1:9090`), never on the UI port. Only `GET` and `HEAD` are served. Bind it to loopback, or set `metrics.token_env` so scrapers must send a bearer token; the server refuses to start with a reachable address and no token. With `server.tls_cert_file` set, metrics use the same certificate."
+    },
+    {
+     "code": "metrics:\n  enabled: true\n  addr: 0.0.0.0:9090\n  token_env: HARNESS_METRICS_TOKEN"
+    },
+    {
+     "p": "Metrics never name users and never include prompts, paths or ids. Labels are route patterns, provider names, model ids from the configuration, tool names (MCP tools as `mcp:<server>`; names a model made up count as `unknown`) and outcomes. Each metric keeps at most 2,000 label sets."
+    },
+    {
+     "table": {
+      "head": [
+       "Metric",
+       "What it counts"
+      ],
+      "rows": [
+       [
+        "`harness_build_info`",
+        "1, labelled with the version and Go version."
+       ],
+       [
+        "`harness_http_requests_total`",
+        "API requests by route pattern, method and status code."
+       ],
+       [
+        "`harness_http_request_duration_seconds`",
+        "API request time by route pattern (streams count until they close)."
+       ],
+       [
+        "`harness_llm_requests_total`",
+        "Model requests by provider, model and outcome (ok, error)."
+       ],
+       [
+        "`harness_llm_request_duration_seconds`",
+        "Model request time, retries included."
+       ],
+       [
+        "`harness_llm_tokens_total`",
+        "Tokens by provider, model and kind (input, output, cache_read, cache_write)."
+       ],
+       [
+        "`harness_tool_calls_total`",
+        "Tool calls by source (code, chat), tool and outcome (ok, error)."
+       ],
+       [
+        "`harness_runs_active`",
+        "Runs in progress on this replica, by kind (code, chat)."
+       ],
+       [
+        "`harness_runs_total`",
+        "Finished runs by kind and outcome (ok, error, cancelled)."
+       ],
+       [
+        "`harness_rate_limited_total`",
+        "Requests refused by the rate limiter: limit, concurrent_runs or unavailable."
+       ],
+       [
+        "`harness_mail_total`",
+        "Emails by outcome (sent, failed, skipped)."
+       ],
+       [
+        "`go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes`, `go_gc_cycles_total`, `process_start_time_seconds`",
+        "Go runtime figures."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Counters are per replica: sum them across replicas in your queries."
+    }
+   ]
+  },
+  {
    "id": "security",
    "title": "Security model",
    "blocks": [
@@ -2038,7 +2160,8 @@
       "With `encryption.key_env` set, user data in the database, library files and change baselines are encrypted at rest and bound to their row, owner or path; startup fails rather than writing plaintext when the key is missing, and unreadable data is never shown. Workspace files are not encrypted.",
       "Model providers must use https unless they are on a loopback address; plain http to another host needs `allow_insecure_http` and logs a warning at startup. Model listing (Admin → Models) contacts only a configured provider's own address, is admin-only and audited, and never passes the provider's error text back. Reasoning returned by a model is stored for display only and is never sent back to any model.",
       "Notification emails contain fixed wording and a link only, never user or model content, and go to the user's own address. The SMTP connection must use TLS with a verified certificate (plain SMTP only to a loopback relay), STARTTLS can't be stripped, and the password is sent only over TLS. Recipients that aren't a bare address are refused, so headers and SMTP commands can't be injected. Each user gets at most `mail.max_per_user_hour` emails an hour, and the admin test email goes only to the admin's own address.",
-      "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value."
+      "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value.",
+      "Prometheus metrics are off by default and served on their own address, which must be loopback unless a scrape token is set. They carry no user names, ids, prompts or paths; the usage report with per-user totals is for administrators only."
      ]
     }
    ]
@@ -2541,6 +2664,10 @@
        [
         "GET /v1/admin/audit",
         "Audit log, newest first (?limit=)."
+       ],
+       [
+        "GET /v1/admin/usage",
+        "Token usage report: `?from=&to=` (days, YYYY-MM-DD, UTC; default the last 30 days; at most 366), `by=user|model|day|source`, optional `user`, `model` and `source=chat|code`, `format=csv`. Returns `{from, to, by, currency, priced, unpriced_models, rows, total}`; each row has requests, input, output and cache tokens and `cost` (estimated, null without a price; `cost_partial` when some models have none). CSV cells that would run as a spreadsheet formula start with `'`. Needs users:manage."
        ],
        [
         "GET /v1/admin/mail",

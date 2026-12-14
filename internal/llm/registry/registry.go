@@ -74,7 +74,7 @@ func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
 		if pc.InsecureRemote() {
 			slog.Warn("provider uses plain http to another host: prompts, code and API keys are not encrypted in transit", "provider", pc.Name, "type", pc.Type)
 		}
-		r.providers[pc.Name] = llm.WithRetry(p, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second})
+		r.providers[pc.Name] = metered{llm.WithRetry(p, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second})}
 	}
 	ptype := map[string]string{}
 	local := map[string]bool{}

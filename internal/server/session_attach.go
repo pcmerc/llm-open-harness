@@ -99,7 +99,7 @@ func (s *Server) attachedBlock(ctx context.Context, sess *store.Session, owner *
 		}
 		text, usage, err := s.Chat.Vision.Picture(ctx, data, mt, name)
 		_ = s.Store.AddSessionUsage(context.WithoutCancel(ctx), sess.ID, usage.InputTokens, usage.OutputTokens)
-		_ = s.Store.AddUsage(context.WithoutCancel(ctx), owner.ID, usage.InputTokens+usage.OutputTokens)
+		_ = s.Store.RecordUsage(context.WithoutCancel(ctx), store.Used(owner.ID, s.Chat.Vision.Model.Alias, store.UsageCode, usage))
 		if err != nil {
 			return llm.ContentBlock{}, &attachError{"the vision model couldn't read " + p}
 		}

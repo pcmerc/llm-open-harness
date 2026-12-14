@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/docs"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/mail"
+	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
@@ -199,6 +201,7 @@ func (s *Server) routes() []route {
 		a("POST", "/v1/admin/users", auth.PermUsersManage, s.adminCreateUser),
 		a("PATCH", "/v1/admin/users/{id}", auth.PermUsersManage, s.adminUpdateUser),
 		a("GET", "/v1/admin/audit", auth.PermAuditRead, s.adminAudit),
+		a("GET", "/v1/admin/usage", auth.PermUsersManage, s.adminUsage),
 		a("GET", "/v1/admin/providers", auth.PermUsersManage, s.adminProviders),
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
@@ -274,6 +277,16 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		w.Header().Set("X-Request-Id", rid)
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		next.ServeHTTP(sw, r)
+		// The route pattern, not the path: ids in paths would make a
+		// series per object.
+		route := "unmatched"
+		if _, p, ok := strings.Cut(r.Pattern, " "); ok {
+			route = p
+		} else if r.Pattern != "" {
+			route = r.Pattern
+		}
+		metrics.HTTPRequests.Inc(route, r.Method, strconv.Itoa(sw.status))
+		metrics.HTTPDuration.Since(start, route)
 		// Path only: never log query strings (OIDC codes) or headers (tokens).
 		slog.Info("http", "rid", rid, "method", r.Method, "path", r.URL.Path, "status", sw.status,
 			"dur_ms", time.Since(start).Milliseconds(), "ip", s.clientIP(r))
@@ -311,11 +324,13 @@ func (s *Server) limit(w http.ResponseWriter, r *http.Request, key, retryAfter s
 		if !closed {
 			return true
 		}
+		metrics.RateLimited.Inc("unavailable")
 		w.Header().Set("Retry-After", "30")
 		writeErr(w, 503, "rate limiter unavailable")
 		return false
 	}
 	if !ok {
+		metrics.RateLimited.Inc("limit")
 		if retryAfter != "" {
 			w.Header().Set("Retry-After", retryAfter)
 		}

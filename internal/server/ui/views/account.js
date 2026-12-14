@@ -212,6 +212,60 @@ route(/^#\/admin$/, async (_, q) => {
     return el("div", {}, el("p", { class: "muted", text: "Outgoing email for invitations and notifications. Settings come from the server configuration." }), box);
   };
 
+  // Usage tab: tokens (and estimated cost, when models have a price) by
+  // user, model, day or Chat/Code over a range of days.
+  const usageTab = () => {
+    const day = (d) => d.toISOString().slice(0, 10);
+    const now = new Date();
+    const from = el("input", { type: "date", value: day(new Date(now.getTime() - 29 * 864e5)), max: day(now) });
+    const to = el("input", { type: "date", value: day(now), max: day(now) });
+    const opts = (xs) => xs.map(([v, t]) => el("option", { value: v, text: t }));
+    const by = el("select", {}, opts([["user", "User"], ["model", "Model"], ["day", "Day"], ["source", "Chat or Code"]]));
+    const source = el("select", {}, opts([["", "Chat and Code"], ["chat", "Chat only"], ["code", "Code only"]]));
+    const csv = el("a", { class: "btn", download: "" }, icon("download"), el("span", { text: "Download CSV" }));
+    const summary = el("div", { class: "usage-summary" });
+    const box = el("div", {});
+    const params = () => {
+      const p = new URLSearchParams({ from: from.value, to: to.value, by: by.value });
+      if (source.value) p.set("source", source.value);
+      return p;
+    };
+    const money = (n, cur) => `${new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 }).format(n)} ${cur}`;
+    const stat = (label, value) => el("div", { class: "usage-stat" }, el("div", { class: "muted sm", text: label }), el("div", { class: "usage-num", text: value }));
+    const heads = { user: "User", model: "Model", day: "Day", source: "Where" };
+    const labelOf = (b, x) => b === "source" ? ({ chat: "Chat", code: "Code" }[x.key] || x.key) : x.label;
+    async function load() {
+      const p = params();
+      csv.href = `/v1/admin/usage?${p}&format=csv`;
+      box.replaceChildren(el("p", { class: "muted", text: "Loading…" }));
+      try {
+        const r = await api("GET", `/v1/admin/usage?${p}`);
+        const t = r.total;
+        summary.replaceChildren(stat("Requests", fmtNum(t.requests)), stat("Input tokens", fmtNum(t.input_tokens)), stat("Output tokens", fmtNum(t.output_tokens)),
+          r.priced ? stat(t.cost_partial ? "Estimated cost (partial)" : "Estimated cost", money(t.cost || 0, r.currency)) : null);
+        if (!r.rows.length) { box.replaceChildren(el("p", { class: "muted", text: "No usage in this range." })); return; }
+        const most = Math.max(...r.rows.map((x) => x.input_tokens + x.output_tokens), 1);
+        const cols = [heads[r.by], "Requests", "Input", "Output", "Cached input", r.priced ? "Estimated cost" : null, "Share"].filter(Boolean);
+        const rows = r.rows.map((x) => el("tr", {},
+          el("td", {}, r.by === "model" || r.by === "day" ? el("code", { text: x.label }) : el("span", { text: labelOf(r.by, x) })),
+          el("td", { class: "num", text: fmtNum(x.requests) }), el("td", { class: "num", text: fmtNum(x.input_tokens) }), el("td", { class: "num", text: fmtNum(x.output_tokens) }),
+          el("td", { class: "num", text: fmtNum(x.cache_read_tokens) }),
+          r.priced ? el("td", { class: "num", text: x.cost == null ? "—" : money(x.cost, r.currency) + (x.cost_partial ? " *" : "") }) : null,
+          el("td", {}, el("progress", { max: most, value: x.input_tokens + x.output_tokens, "aria-label": "Share of tokens" }))));
+        const notes = [];
+        if (r.priced && r.unpriced_models.length) notes.push(el("p", { class: "muted sm", text: `* Has no price, so not in the cost: ${r.unpriced_models.join(", ")}. Set price on these models in the configuration.` }));
+        if (!r.priced) notes.push(el("p", { class: "muted sm" }, el("span", { text: "Set price on models in the configuration to see estimated costs. " }), helpLink("usage", true)));
+        box.replaceChildren(el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, cols.map((h, i) => el("th", { text: h, class: i > 0 && h !== "Share" ? "num" : "" })))), el("tbody", {}, rows))), ...notes);
+      } catch (e) { box.replaceChildren(el("p", { class: "error", text: errorText(e) })); }
+    }
+    for (const c of [from, to, by, source]) c.addEventListener("change", load);
+    load();
+    return el("div", {},
+      el("p", { class: "muted" }, el("span", { text: "Tokens used in Chat and Code, counted per day (UTC). Costs are estimates from the prices in the configuration. " }), helpLink("usage", true)),
+      el("div", { class: "toolbar" }, field("From", from), field("To", to), field("Group by", by), field("Where", source), csv),
+      summary, box);
+  };
+
   // Models tab: configured providers, and what each one says it serves.
   // Model ids come from the provider, so they are only ever shown as text
   // and quoted as JSON strings (valid YAML) in the snippet.
@@ -260,7 +314,7 @@ route(/^#\/admin$/, async (_, q) => {
   };
 
   setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Administration" }), helpLink("overview", true)), null,
-    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "models", label: "Models", render: modelsTab }, { id: "email", label: "Email", render: emailTab }], q.get("tab") || "users")));
+    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "usage", label: "Usage", render: usageTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "models", label: "Models", render: modelsTab }, { id: "email", label: "Email", render: emailTab }], q.get("tab") || "users")));
 });
 
 export { renderSidebar };

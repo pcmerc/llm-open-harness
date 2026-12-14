@@ -22,6 +22,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, and model access by role. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
 | **Attachments and web search in Code** | Files attached with the paper clip are saved in the workspace and given to the agent with the message: a document's text (PDF, Office, OpenDocument, RTF, EPUB, email, text), pictures for models that see them, or a vision model's description for those that don't. With `agent.web_search: true` the agent gets a `web_search` tool for messages sent with **Search** on (off by default, since queries leave the server even when the sandbox has no network). |
+| **Usage and metrics** | Tokens are counted per user, day, model and Chat/Code. **Admin → Usage** (and `harness usage`) shows them by user, model, day or source, with CSV export and estimated costs from per-model prices. Optional Prometheus metrics (requests, latency, model tokens, tool calls, runs, rate limiting, email) on a separate address, with no user data in them. |
 | **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Skills, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
 | **Chat** | A second harness on the same server and models: a conversation UI (switch with the Chat / Code icons at the top of the sidebar) with Markdown answers, web search on request (SearXNG, Brave or Tavily, for every model), attachments (documents such as PDF, Word, Excel and PowerPoint, old and new, OpenDocument, RTF, EPUB, Outlook .msg and text are read for every model and cut to the best-matching passages when long; images for models that see them, or read by a configured vision model such as gemma3 for text-only models, which also reads scanned PDFs), edit and regenerate with kept versions (‹ 2/3 ›), reading the web pages you link with any model, local or cloud (SSRF-safe; models with tool calling can also read pages on request, with your approval for links you didn't give), chat projects with instructions and knowledge files, and memory that every model uses (you save memories, or a model with tool calling proposes them). Chats are private to their owner, who can share one read-only with named users; Search covers your chats' titles and message text. |
 | **Skills** | Reusable instructions (a `SKILL.md` with optional references, templates and scripts, the format Claude Code uses) that models load when a task calls for them, in Chat and in coding sessions, with every model: models with tool calling load them themselves, others get the one you start with `/name` or that one short extra call picks. Write or import (zip) your own, private until an administrator shares them; administrators install them from GitHub at a pinned commit. Bundled scripts run only when turned on, in the sandbox without network. |
@@ -305,6 +306,40 @@ under **Notifications** (account menu) whether to be emailed when a tool call
 waits for their approval, a scheduled task fails, or someone shares a session
 or a chat with them. Emails say only what happened and link back to the server. See
 [docs/SECURITY.md](docs/SECURITY.md#email-notifications).
+
+## Usage and metrics
+
+Every model request in Chat and Code is counted per user, day (UTC), model and
+where it was spent. **Admin → Usage** shows the totals by user, model, day or
+Chat/Code over a range of days, and downloads them as CSV; `harness usage`
+prints the same. Give models a `price` per million tokens to see estimated
+costs:
+
+```yaml
+models:
+  - alias: claude
+    provider: anthropic
+    model: claude-sonnet-5-5
+    price: {input: 3, output: 15, cache_read: 0.3, cache_write: 3.75}
+usage:
+  currency: USD
+```
+
+Prometheus metrics are off by default. When on, `/metrics` is served on its
+own address, never on the UI port. Any address other than loopback needs a
+scrape token:
+
+```yaml
+metrics:
+  enabled: true
+  addr: 0.0.0.0:9090
+  token_env: HARNESS_METRICS_TOKEN   # scrapers send Authorization: Bearer <token>
+```
+
+Metrics cover API requests by route, model requests, latency and tokens by
+provider and model, tool calls, runs, rate-limit refusals and emails. They
+never name users or include ids, prompts or paths. The full list is in the
+admin help (**Usage and metrics**).
 
 ## Streaming and prompt caching
 

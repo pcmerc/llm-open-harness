@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -116,6 +117,7 @@ func (d *Dispatcher) Tick(ctx context.Context) {
 }
 
 func (d *Dispatcher) finish(ctx context.Context, m store.OutboxMail, status string) {
+	metrics.MailSent.Inc(status)
 	if err := d.Store.FinishMail(context.WithoutCancel(ctx), m.ID, status); err != nil {
 		slog.Warn("mail: record status", "id", m.ID, "err", err)
 	}

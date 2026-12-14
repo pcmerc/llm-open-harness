@@ -595,6 +595,24 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * Anyone who can share a session can make the harness email another user
   (rate-limited as above). The email names neither the sender nor the session.
 
+### Usage and metrics
+* The usage report (`GET /v1/admin/usage`, **Admin → Usage**, `harness usage`)
+  shows per-user token totals and needs `users:manage`. It holds counts only:
+  no prompts, answers or file names. CSV cells that a spreadsheet would run as
+  a formula (starting with `=`, `+`, `-`, `@`, tab or carriage return) are
+  prefixed with `'`.
+* Prometheus metrics are off by default. When on, they listen on
+  `metrics.addr`, apart from the UI and API, and serve only `GET /metrics`.
+  The server refuses to start if that address is reachable from other hosts
+  and `metrics.token_env` is unset; the token must be at least 16 characters
+  and is compared in constant time. With `server.tls_cert_file` set, metrics
+  use TLS too; otherwise terminate TLS in front if the token crosses a network.
+* Metric labels are route patterns (never paths with ids), configured
+  provider names and model ids, tool names and fixed outcome words. Tool names
+  a model made up are counted as `unknown`, and each metric keeps at most
+  2,000 label sets, so neither a model nor a client can grow memory without
+  bound. Metrics never carry user names, emails, ids, prompts or paths.
+
 ### Audit
 Logins (including failures), API key create and revoke, session
 create/update/run/queue/cancel/delete/share/unshare, changes marked reviewed, workspace uploads

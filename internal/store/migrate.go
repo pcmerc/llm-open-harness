@@ -366,6 +366,21 @@ var migrations = []string{
 	// 14: a queued coding-session message remembers whether it was sent
 	// with web search on.
 	`ALTER TABLE queued_messages ADD COLUMN web_search {{BIG}} NOT NULL DEFAULT 0`,
+	// 15: token usage per user, day, model and where it was spent, for the
+	// admin usage report. usage_daily still holds the budget totals.
+	`CREATE TABLE usage_models (
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		day {{ID}} NOT NULL,
+		model {{STR}} NOT NULL,
+		source {{ID}} NOT NULL,
+		requests {{BIG}} NOT NULL DEFAULT 0,
+		input_tokens {{BIG}} NOT NULL DEFAULT 0,
+		output_tokens {{BIG}} NOT NULL DEFAULT 0,
+		cache_read_tokens {{BIG}} NOT NULL DEFAULT 0,
+		cache_write_tokens {{BIG}} NOT NULL DEFAULT 0,
+		PRIMARY KEY (user_id, day, model, source)
+	);
+	CREATE INDEX usage_models_day ON usage_models(day)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes
