@@ -106,3 +106,37 @@ func DoJSON(ctx context.Context, c HTTPDoer, provider, url string, headers map[s
 	}
 	return nil
 }
+
+// GetJSON performs a GET and decodes a JSON response, with DoJSON's limits.
+func GetJSON(ctx context.Context, c HTTPDoer, provider, url string, headers map[string]string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return fmt.Errorf("%s: build request: %w", provider, err)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &APIError{Provider: provider, Message: "transport error: " + err.Error(), Retryable: true}
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
+	if err != nil {
+		return &APIError{Provider: provider, StatusCode: resp.StatusCode, Message: "read body: " + err.Error(), Retryable: true}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		msg := string(data)
+		if len(msg) > 512 {
+			msg = msg[:512] + "…"
+		}
+		return &APIError{Provider: provider, StatusCode: resp.StatusCode, Message: msg, Retryable: ClassifyStatus(resp.StatusCode)}
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("%s: decode response: %w", provider, err)
+	}
+	return nil
+}

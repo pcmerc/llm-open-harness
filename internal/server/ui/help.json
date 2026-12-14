@@ -154,6 +154,12 @@
      "p": "While a run is active, a status line at the bottom of the transcript shows what the agent is doing right now (for example *Running go test ./...* or *Writing main.go*) and how long the turn has been running. When the turn ends, the duration is added to the *Run finished* note."
     },
     {
+     "h": "Reasoning"
+    },
+    {
+     "p": "Some models (for example DeepSeek-R1, Qwen3 or gpt-oss on a local server) show their reasoning before they answer. It appears in a collapsed **Reasoning** box above the reply (**Thinking…** while it streams); click it to read it. Reasoning is kept for you to read but never sent back to the model, and it doesn't count toward the context window. Very long reasoning is cut at 64 KB."
+    },
+    {
      "h": "Plan"
     },
     {
@@ -168,7 +174,7 @@
       "**Sandbox** (for example *docker*): where commands run; opens the Activity panel.",
       "**Project** or **No project**: opens the project, or moves the session into one.",
       "**Effort** (only for models that offer it): how hard the model thinks before acting. Low is fast and cheap, higher levels suit hard tasks but are slower and use more tokens. **Default** uses the level set for the model. A change applies from the next turn, so you can change it while the agent is working. Switching to a model that doesn't offer the chosen level goes back to Default.",
-      "**Model**: switch the model used from the next turn. Only models your role may use are listed, and the model can't be changed while a turn is running."
+      "**Model**: switch the model used from the next turn. Only models your role may use are listed, and the model can't be changed while a turn is running. A model marked **(text only)** in the New page can't run tools: it answers in text, and earlier tool calls in the session are shown to it as text."
      ]
     },
     {
@@ -681,6 +687,10 @@
         "Every user's schedules; enable or disable them."
        ],
        [
+        "Models",
+        "Each configured provider with its type, address and configured models. **List available models** asks the provider what it serves; tick models to get a `models:` snippet to paste into the configuration."
+       ],
+       [
         "Email",
         "The email settings in use, how many notifications are waiting, sent, failed or skipped, and **Send me a test email**."
        ]
@@ -756,6 +766,74 @@
     },
     {
      "code": "mail:\n  smtp_host: smtp.example.com\n  smtp_port: 587\n  tls: starttls\n  username: harness@example.com\n  password_env: SMTP_PASSWORD\n  from: \"LLM Open Harness <harness@example.com>\""
+    }
+   ]
+  },
+  {
+   "id": "local-models",
+   "title": "Local and self-hosted models",
+   "blocks": [
+    {
+     "p": "Models on your own hardware work like cloud ones. Use the preset for your server, or `type: openai` with a `base_url` for any other OpenAI-compatible server (llamafile, Jan, KoboldCpp, LiteLLM, …). Ollama has its own type."
+    },
+    {
+     "table": {
+      "head": [
+       "Server",
+       "Type",
+       "Default base_url"
+      ],
+      "rows": [
+       [
+        "Ollama",
+        "`ollama`",
+        "http://127.0.0.1:11434"
+       ],
+       [
+        "vLLM",
+        "`vllm`",
+        "http://127.0.0.1:8000/v1"
+       ],
+       [
+        "SGLang",
+        "`sglang`",
+        "http://127.0.0.1:30000/v1"
+       ],
+       [
+        "LM Studio",
+        "`lmstudio`",
+        "http://127.0.0.1:1234/v1"
+       ],
+       [
+        "llama.cpp server",
+        "`llamacpp`",
+        "http://127.0.0.1:8080/v1"
+       ],
+       [
+        "LocalAI",
+        "`localai`",
+        "http://127.0.0.1:8080/v1"
+       ],
+       [
+        "Text Generation Inference",
+        "`tgi`",
+        "http://127.0.0.1:8080/v1"
+       ]
+      ]
+     }
+    },
+    {
+     "code": "providers:\n  - {name: local, type: ollama}\n  - {name: gpu, type: vllm, base_url: \"https://gpu.internal.example.com/v1\", api_key_env: VLLM_API_KEY}\nmodels:\n  - {alias: qwen3, provider: local, model: \"qwen3:8b\", context_window: 40960}\n  - {alias: gemma, provider: local, model: \"gemma3:4b\", tools: false}"
+    },
+    {
+     "ul": [
+      "**Transport**: a provider on the same machine can use plain http. For another host use https (a TLS reverse proxy in front of the model server), or set `allow_insecure_http: true` on a network you trust, such as a Compose or Kubernetes service network. The server refuses a plain-http remote address without it, and refuses a base_url that points at the harness's own port.",
+      "**Model ids**: open **Admin → Models**, click **List available models** and tick the ones you want for a ready-made `models:` snippet.",
+      "**Tools**: the agent needs a model that supports tool calling (for vLLM start it with `--enable-auto-tool-choice` and a `--tool-call-parser`; for llama.cpp use `--jinja`). For a model without it, set `tools: false` so it is used for plain chat.",
+      "**Context window**: set `context_window` to the context the server was started with (Ollama's `num_ctx`, vLLM's `--max-model-len`) so compaction starts in time.",
+      "**Reasoning**: reasoning returned as `reasoning_content` or `reasoning` (vLLM, SGLang, llama.cpp, LM Studio), as Ollama's `thinking`, or as a leading `<think>` block is shown in a collapsed Reasoning box and never sent back to the model.",
+      "**Streaming usage**: if a server rejects `stream_options`, set `stream_usage: false` on the provider."
+     ]
     }
    ]
   },
@@ -875,11 +953,19 @@
        ],
        [
         "providers[].type",
-        "anthropic, openai, ollama, bedrock, vertex, vertex-claude or langchain."
+        "anthropic, openai, ollama, bedrock, vertex, vertex-claude or langchain; or a local-server preset: vllm, sglang, lmstudio, llamacpp, localai or tgi (OpenAI-compatible, with that server's usual local address as the default base_url). Any other OpenAI-compatible server works with `openai` and a base_url."
        ],
        [
         "providers[].base_url",
-        "API base URL override."
+        "API base URL override. Must be https, except to a loopback address (127.0.0.1, ::1, localhost); plain http to another host needs `allow_insecure_http`. No credentials, query or fragment. Defaults: Ollama http://127.0.0.1:11434, vllm :8000/v1, sglang :30000/v1, lmstudio :1234/v1, llamacpp, localai and tgi :8080/v1 (set base_url if the harness itself uses 8080)."
+       ],
+       [
+        "providers[].allow_insecure_http",
+        "Allow plain http to a non-loopback base_url, e.g. a GPU box or a Compose service on a trusted private network. Prompts, code, tool output and any API key then cross the network unencrypted, and the server logs a warning at startup. Refused with an https base_url. Default false."
+       ],
+       [
+        "providers[].stream_usage",
+        "OpenAI-compatible types only. Ask for token usage in streamed replies (`stream_options.include_usage`). Default true; set false for a server that rejects it, at the cost of token usage not being counted for streamed calls."
        ],
        [
         "providers[].api_key_env",
@@ -943,7 +1029,11 @@
        ],
        [
         "models[].efforts",
-        "Reasoning effort levels users may pick, in the order shown. Empty (default) hides the Effort chip and sends no effort. Allowed values by provider type: anthropic and vertex-claude low, medium, high, xhigh, max (sent as output_config.effort); openai none, minimal, low, medium, high, xhigh and vertex none, minimal, low, medium, high (sent as reasoning_effort); ollama low, medium, high (sent as think). bedrock and langchain have no effort setting. List only levels the model accepts: the provider rejects the rest."
+        "Reasoning effort levels users may pick, in the order shown. Empty (default) hides the Effort chip and sends no effort. Allowed values by provider type: anthropic and vertex-claude low, medium, high, xhigh, max (sent as output_config.effort); openai none, minimal, low, medium, high, xhigh and vertex none, minimal, low, medium, high (sent as reasoning_effort); ollama low, medium, high (sent as think); the local presets take the openai levels. bedrock and langchain have no effort setting. List only levels the model accepts: the provider rejects the rest."
+       ],
+       [
+        "models[].tools",
+        "Offer tools to the model. Default true. Set false for a model that can't call tools (many small local models): it gets no tools, the system prompt says so, and earlier tool calls in the session are sent as text. Shown as *(text only)* in the model picker."
        ],
        [
         "models[].default_effort",
@@ -1420,6 +1510,7 @@
       "The plan is model output: it is validated (at most 50 steps of 300 bytes), shown as plain text, and never executed.",
       "With `sandbox.network: proxy`, sandboxes have no route out except the egress proxy, which accepts only signed per-command grants, never connects to private, loopback or metadata addresses, and lets projects narrow but never widen the host list. Allowed hosts are fully usable (uploads included), so allow only hosts you'd trust with workspace data.",
       "With `encryption.key_env` set, user data in the database, library files and change baselines are encrypted at rest and bound to their row, owner or path; startup fails rather than writing plaintext when the key is missing, and unreadable data is never shown. Workspace files are not encrypted.",
+      "Model providers must use https unless they are on a loopback address; plain http to another host needs `allow_insecure_http` and logs a warning at startup. Model listing (Admin → Models) contacts only a configured provider's own address, is admin-only and audited, and never passes the provider's error text back. Reasoning returned by a model is stored for display only and is never sent back to any model.",
       "Notification emails contain fixed wording and a link only, never user or model content, and go to the user's own address. The SMTP connection must use TLS with a verified certificate (plain SMTP only to a loopback relay), STARTTLS can't be stripped, and the password is sent only over TLS. Recipients that aren't a bare address are refused, so headers and SMTP commands can't be injected. Each user gets at most `mail.max_per_user_hour` emails an hour, and the admin test email goes only to the admin's own address.",
       "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value."
      ]
@@ -1445,6 +1536,7 @@
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
       "`user.create` (with `invited` when an invitation was queued), `user.update`",
       "`notifications.update` (a user changed which emails they get), `mail.test` (an admin sent a test email; ok, or the failing stage and code)",
+      "`provider.list_models` (an admin listed a provider's models; ok, and the count)",
       "`data.reencrypted` (the `reencrypt` command finished; key id and counts)",
       "`mcp.server_connected` (an MCP server that was down at startup connected; lists the tools added)",
       "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
@@ -1754,6 +1846,14 @@
        [
         "GET /v1/admin/mail",
         "Email settings (host, port, TLS mode, sender, events; never the password) and the outbox counts (pending, sent, failed, skipped). Needs users:manage."
+       ],
+       [
+        "GET /v1/admin/providers",
+        "Configured model providers in config order: `[{name, type, base_url, insecure_http, can_list_models, configured_models}]`. API keys and their variable names are never included. Needs users:manage."
+       ],
+       [
+        "GET /v1/admin/providers/{name}/models",
+        "Ask that provider which models it serves (`GET /models` on OpenAI-compatible servers, `/api/tags` on Ollama), with a 15-second limit. Only the provider's configured address is contacted. Returns `{provider, models}` with ids sorted, deduplicated and at most 1000; ids with control characters or over 256 characters are dropped. 400 for a type that can't list (langchain, bedrock, vertex, anthropic), 404 for an unknown provider, 502 with only the HTTP status if the provider fails (its reply body is not passed on). Audited as `provider.list_models`. Needs users:manage."
        ],
        [
         "POST /v1/admin/mail/test",

@@ -28,9 +28,9 @@
 └──────┼─────────────────────────────────┼──────────────────────────────────┘
        ▼                                 ▼
  Anthropic · OpenAI(-compatible:   docker run --network none --read-only
- vLLM, llama.cpp, LM Studio,        --cap-drop ALL --user nobody ...
- OpenRouter) · Ollama · Bedrock     (optionally --runtime runsc / gVisor)
- · Vertex (Gemini/Claude) ·
+ vLLM, SGLang, llama.cpp, LM        --cap-drop ALL --user nobody ...
+ Studio, LocalAI, TGI) · Ollama ·   (optionally --runtime runsc / gVisor)
+ Bedrock · Vertex (Gemini/Claude) ·
  LangChain bridge → anything else
                     Shared state: SQLite | Postgres | MySQL
 ```
@@ -41,7 +41,7 @@
 |---|---|
 | `internal/llm` | Provider-neutral message/tool types, the `Provider` and `Streamer` interfaces, retry with backoff and jitter, and bounded HTTP and SSE/NDJSON stream reading. |
 | `internal/llm/{anthropic,openai,ollama,bedrock,vertex,langchain}` | Wire-format adapters. Bedrock does its own SigV4 signing, checked against AWS's test vector. Vertex uses Google ADC. |
-| `internal/llm/registry` | Builds providers from config and resolves model aliases plus per-role model access. |
+| `internal/llm/registry` | Builds providers from config (including the local-server presets, which use the OpenAI-compatible adapter), resolves model aliases plus per-role model access, and lists provider models for admins. |
 | `internal/agent` | The loop: compaction and summarization, history repair, approval waits, the verification loop, budgets, leases and events. |
 | `internal/tools` | Tool interface, role-scoped registry, and built-ins: `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `http_fetch`. |
 | `internal/mcp` | MCP client: connects to admin-configured servers (streamable HTTP, or stdio inside a hardened container) and exposes their tools as `mcp__<server>__<tool>`. |

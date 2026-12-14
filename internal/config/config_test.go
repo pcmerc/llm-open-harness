@@ -222,3 +222,53 @@ func TestMailConfig(t *testing.T) {
 		t.Errorf("IPv6 loopback: %v", err)
 	}
 }
+
+func TestProviderConfig(t *testing.T) {
+	ok := func(y string) *Config {
+		t.Helper()
+		c, err := Parse([]byte(y))
+		if err != nil {
+			t.Fatalf("%s: %v", y, err)
+		}
+		return c
+	}
+	c := ok("server: {addr: '127.0.0.1:9000'}\nproviders: [{name: v, type: vllm}, {name: l, type: llamacpp}, {name: o, type: ollama}, {name: s, type: sglang, stream_usage: false}]\n" +
+		"models: [{alias: a, provider: v, model: m, tools: false}, {alias: b, provider: o, model: m}]")
+	if c.Providers[0].URL() != "http://127.0.0.1:8000/v1" || c.Providers[2].URL() != "http://127.0.0.1:11434" {
+		t.Fatalf("preset urls: %q %q", c.Providers[0].URL(), c.Providers[2].URL())
+	}
+	if c.Providers[0].StreamsUsage() == false || c.Providers[3].StreamsUsage() {
+		t.Fatal("stream_usage")
+	}
+	if c.Models[0].ToolsEnabled() || !c.Models[1].ToolsEnabled() {
+		t.Fatal("tools")
+	}
+	c = ok("providers: [{name: r, type: openai, base_url: 'http://gpu-box.internal:8000/v1', allow_insecure_http: true}]")
+	if !c.Providers[0].InsecureRemote() {
+		t.Fatal("insecure remote not reported")
+	}
+	ok("providers: [{name: r, type: vllm, base_url: 'https://gpu-box.internal/v1'}]")
+	ok("providers: [{name: r, type: openai, base_url: 'http://localhost:1234/v1'}]")
+	ok("providers: [{name: r, type: openai, base_url: 'http://[::1]:1234/v1'}]")
+
+	for name, y := range map[string]string{
+		"unknown type":          "providers: [{name: r, type: koboldx}]",
+		"remote http":           "providers: [{name: r, type: vllm, base_url: 'http://10.0.0.5:8000/v1'}]",
+		"remote http ollama":    "providers: [{name: r, type: ollama, base_url: 'http://gpu-box:11434'}]",
+		"insecure with https":   "providers: [{name: r, type: vllm, base_url: 'https://gpu-box/v1', allow_insecure_http: true}]",
+		"insecure without url":  "providers: [{name: r, type: anthropic, api_key_env: K, allow_insecure_http: true}]",
+		"credentials in url":    "providers: [{name: r, type: openai, base_url: 'https://u:p@gpu-box/v1'}]",
+		"query in url":          "providers: [{name: r, type: openai, base_url: 'https://gpu-box/v1?key=x'}]",
+		"not http":              "providers: [{name: r, type: openai, base_url: 'file:///etc/passwd'}]",
+		"stream_usage on other": "providers: [{name: r, type: ollama, stream_usage: false}]",
+		// llama.cpp's default port is the harness's default port.
+		"harness port":         "providers: [{name: r, type: llamacpp}]",
+		"harness port all ifs": "server: {addr: ':9000'}\nproviders: [{name: r, type: openai, base_url: 'http://127.0.0.1:9000/v1'}]",
+	} {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else {
+			t.Logf("%s: %v", name, err)
+		}
+	}
+}

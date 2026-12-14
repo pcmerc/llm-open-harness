@@ -3,11 +3,15 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
@@ -46,16 +50,25 @@ type Registry struct {
 	providers map[string]llm.Provider
 	models    map[string]Model
 	order     []string
+	// listers and configs back model discovery (admins only).
+	listers map[string]llm.ModelLister
+	configs []config.ProviderConfig
 }
 
 // Build constructs all configured providers. A provider whose credentials
 // are missing fails the build so misconfiguration is caught at startup.
 func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
-	r := &Registry{providers: map[string]llm.Provider{}, models: map[string]Model{}}
+	r := &Registry{providers: map[string]llm.Provider{}, models: map[string]Model{}, listers: map[string]llm.ModelLister{}, configs: cfg.Providers}
 	for _, pc := range cfg.Providers {
 		p, err := buildProvider(ctx, pc)
 		if err != nil {
 			return nil, err
+		}
+		if l, ok := p.(llm.ModelLister); ok {
+			r.listers[pc.Name] = l
+		}
+		if pc.InsecureRemote() {
+			slog.Warn("provider uses plain http to another host: prompts, code and API keys are not encrypted in transit", "provider", pc.Name, "type", pc.Type)
 		}
 		r.providers[pc.Name] = llm.WithRetry(p, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second})
 	}
@@ -114,10 +127,12 @@ func buildProvider(ctx context.Context, pc config.ProviderConfig) (llm.Provider,
 			return nil, fmt.Errorf("provider %s: api_key_env is required", pc.Name)
 		}
 		return anthropic.New(pc.Name, pc.BaseURL, key, client), nil
-	case "openai":
-		return openai.New(pc.Name, pc.BaseURL, openai.StaticToken(key), client, nil), nil
+	case "openai", "vllm", "sglang", "lmstudio", "llamacpp", "localai", "tgi":
+		p := openai.New(pc.Name, pc.URL(), openai.StaticToken(key), client, nil)
+		p.NoStreamUsage = !pc.StreamsUsage()
+		return p, nil
 	case "ollama":
-		return ollama.New(pc.Name, pc.BaseURL, client), nil
+		return ollama.New(pc.Name, pc.URL(), client), nil
 	case "bedrock":
 		return bedrock.New(pc.Name, bedrock.Options{
 			Region: pc.Region, Endpoint: pc.BaseURL, Client: client,
@@ -146,4 +161,64 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// ProviderInfo describes a configured provider for administrators.
+type ProviderInfo struct {
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`
+	URL      string   `json:"base_url,omitempty"`
+	Insecure bool     `json:"insecure_http,omitempty"`
+	CanList  bool     `json:"can_list_models"`
+	Models   []string `json:"configured_models"` // model ids configured for it
+}
+
+// Providers lists the configured providers in config order.
+func (r *Registry) Providers() []ProviderInfo {
+	out := []ProviderInfo{}
+	for _, pc := range r.configs {
+		pi := ProviderInfo{Name: pc.Name, Type: pc.Type, URL: pc.URL(), Insecure: pc.InsecureRemote(), Models: []string{}}
+		_, pi.CanList = r.listers[pc.Name]
+		for _, a := range r.order {
+			if m := r.models[a]; m.ModelConfig.Provider == pc.Name {
+				pi.Models = append(pi.Models, m.Model)
+			}
+		}
+		out = append(out, pi)
+	}
+	return out
+}
+
+// ErrNoListing means the provider can't list its models.
+var ErrNoListing = errors.New("this provider type can't list its models")
+
+// MaxListedModels bounds a model listing.
+const MaxListedModels = 1000
+
+// ListModels asks a configured provider which models it serves. Only the
+// configured base URL is contacted. Ids that are empty, very long or contain
+// control characters are dropped.
+func (r *Registry) ListModels(ctx context.Context, provider string) ([]string, error) {
+	l, ok := r.listers[provider]
+	if !ok {
+		return nil, ErrNoListing
+	}
+	ids, err := l.ListModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, min(len(ids), MaxListedModels))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id == "" || len(id) > 256 || seen[id] || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) == MaxListedModels {
+			break
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }

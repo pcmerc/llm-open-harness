@@ -174,6 +174,8 @@ func (s *Server) routes() []route {
 		a("POST", "/v1/admin/users", auth.PermUsersManage, s.adminCreateUser),
 		a("PATCH", "/v1/admin/users/{id}", auth.PermUsersManage, s.adminUpdateUser),
 		a("GET", "/v1/admin/audit", auth.PermAuditRead, s.adminAudit),
+		a("GET", "/v1/admin/providers", auth.PermUsersManage, s.adminProviders),
+		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
 	}

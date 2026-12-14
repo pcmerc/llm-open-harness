@@ -300,6 +300,12 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 	system := r.SystemPrompt(project, sess).Text()
 	disabled := DisabledTools(project, sess)
 	toolSpecs := r.ToolSpecs(user.Role, disabled)
+	if !model.ToolsEnabled() {
+		// The model can't call tools (models[].tools: false): offer none and
+		// say so, so it answers in text instead of describing tool calls.
+		toolSpecs = nil
+		system += "\n\nNo tools are available in this session: you cannot run commands or read or change files. Answer in text."
+	}
 
 	verifyAttempts := 0
 	for iter := 0; iter < r.Cfg.MaxIterations; iter++ {
@@ -330,6 +336,9 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		// replay only those that still match it.
 		ctxKey := reasoningContext(model.ModelConfig.Provider, system, toolSpecs, summary)
 		msgs = replayableReasoning(msgs, ctxKey)
+		if toolSpecs == nil {
+			msgs = textOnlyHistory(msgs)
+		}
 
 		resp, err := r.callModel(ctx, sessionID, model, llm.Request{
 			Model: model.Model, System: system, Messages: msgs, Tools: toolSpecs, MaxTokens: model.MaxTokens,
@@ -339,7 +348,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 			return fmt.Errorf("model call failed: %w", err)
 		}
 		r.recordUsage(ctx, sessionID, user.ID, resp.Usage)
-		if len(llm.WithoutReasoning(resp.Message.Content)) == 0 {
+		if !llm.HasAnswer(resp.Message.Content) {
 			// Keep the turn non-empty even when its reasoning is later dropped.
 			resp.Message.Content = append(resp.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: "(no content)"})
 		}
@@ -410,9 +419,12 @@ func (r *Runner) callModel(ctx context.Context, sessionID string, model registry
 	}
 	// The coalescer flushes on size, or on a timer so text buffered just
 	// before the model pauses still reaches clients promptly.
+	// Reasoning and answer text are buffered separately (bufKind says which
+	// the buffer holds) so clients can show them apart.
 	var (
 		mu       sync.Mutex
 		buf      strings.Builder
+		bufKind  = "text"
 		timer    *time.Timer
 		streamed bool
 	)
@@ -422,9 +434,28 @@ func (r *Runner) callModel(ctx context.Context, sessionID string, model registry
 			timer = nil
 		}
 		if buf.Len() > 0 {
-			r.emit(ctx, sessionID, EvAssistantDelta, map[string]any{"text": buf.String()})
+			r.emit(ctx, sessionID, EvAssistantDelta, map[string]any{bufKind: buf.String()})
 			buf.Reset()
 			streamed = true
+		}
+	}
+	add := func(kind, s string) {
+		if s == "" {
+			return
+		}
+		if kind != bufKind {
+			flushLocked()
+			bufKind = kind
+		}
+		buf.WriteString(s)
+		if buf.Len() >= deltaFlushBytes {
+			flushLocked()
+		} else if timer == nil {
+			timer = time.AfterFunc(deltaFlushInterval, func() {
+				mu.Lock()
+				defer mu.Unlock()
+				flushLocked()
+			})
 		}
 	}
 	resp, err := llm.StreamOrComplete(ctx, model.Provider, req, func(d llm.Delta) {
@@ -440,16 +471,8 @@ func (r *Runner) callModel(ctx context.Context, sessionID string, model registry
 			streamed = true
 			return
 		}
-		buf.WriteString(d.Text)
-		if buf.Len() >= deltaFlushBytes {
-			flushLocked()
-		} else if timer == nil {
-			timer = time.AfterFunc(deltaFlushInterval, func() {
-				mu.Lock()
-				defer mu.Unlock()
-				flushLocked()
-			})
-		}
+		add("reasoning", d.Reasoning)
+		add("text", d.Text)
 	})
 	mu.Lock()
 	if err == nil {

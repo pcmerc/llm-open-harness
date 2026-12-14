@@ -44,6 +44,8 @@ type message struct {
 	Content   string     `json:"content"`
 	ToolCalls []toolCall `json:"tool_calls,omitempty"`
 	ToolName  string     `json:"tool_name,omitempty"`
+	// Thinking is the reasoning of thinking models (read only; never sent).
+	Thinking string `json:"thinking,omitempty"`
 }
 
 type tool struct {
@@ -142,7 +144,16 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc
 	body := buildRequest(req)
 	body.Stream = true
 	var final response
-	var text strings.Builder
+	var text, thought strings.Builder
+	var think llm.ThinkSplitter
+	emit := func(th, tx string) {
+		if th == "" && tx == "" {
+			return
+		}
+		thought.WriteString(th)
+		text.WriteString(tx)
+		fn(llm.Delta{Reasoning: th, Text: tx})
+	}
 	err := llm.DoStream(ctx, p.client, p.name, p.baseURL+"/api/chat", nil, body, llm.NDJSON, func(_ string, line []byte) error {
 		var chunk response
 		if err := json.Unmarshal(line, &chunk); err != nil {
@@ -151,9 +162,14 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc
 		if chunk.Error != "" {
 			return &llm.APIError{Provider: p.name, StatusCode: 200, Message: chunk.Error, Retryable: false}
 		}
+		if chunk.Message.Thinking != "" {
+			if thought.Len()+len(chunk.Message.Thinking) > 4*llm.MaxThoughtBytes {
+				return fmt.Errorf("%s: reasoning too long", p.name)
+			}
+			emit(chunk.Message.Thinking, "")
+		}
 		if chunk.Message.Content != "" {
-			text.WriteString(chunk.Message.Content)
-			fn(llm.Delta{Text: chunk.Message.Content})
+			emit(think.Write(chunk.Message.Content))
 		}
 		if len(final.Message.ToolCalls)+len(chunk.Message.ToolCalls) > 128 {
 			return fmt.Errorf("%s: too many tool calls in stream", p.name)
@@ -171,12 +187,26 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc
 	if !final.Done {
 		return nil, &llm.APIError{Provider: p.name, StatusCode: 200, Message: llm.ErrStreamIncomplete.Error(), Retryable: true}
 	}
+	emit(think.Flush())
 	final.Message.Content = text.String()
+	final.Message.Thinking = strings.TrimSpace(thought.String())
 	return convert(req, final), nil
 }
 
 func convert(req llm.Request, resp response) *llm.Response {
 	out := &llm.Response{Message: llm.Message{Role: llm.RoleAssistant}}
+	// Older servers, and models run without "think", put the reasoning at
+	// the start of the text in <think> tags.
+	thought := resp.Message.Thinking
+	if th, answer := llm.SplitThink(resp.Message.Content); th != "" || answer != resp.Message.Content {
+		if thought != "" && th != "" {
+			th = "\n\n" + th
+		}
+		thought, resp.Message.Content = thought+th, answer
+	}
+	if thought != "" {
+		out.Message.Content = append(out.Message.Content, llm.ThoughtBlock(thought))
+	}
 	if resp.Message.Content != "" {
 		out.Message.Content = append(out.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: resp.Message.Content})
 	}
@@ -200,4 +230,21 @@ func convert(req llm.Request, resp response) *llm.Response {
 	}
 	out.Usage = llm.Usage{InputTokens: resp.PromptEvalCount, OutputTokens: resp.EvalCount}
 	return out
+}
+
+// ListModels returns the models pulled on the server (GET /api/tags).
+func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
+	var out struct {
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	if err := llm.GetJSON(ctx, p.client, p.name, p.baseURL+"/api/tags", nil, &out); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(out.Models))
+	for _, m := range out.Models {
+		ids = append(ids, m.Name)
+	}
+	return ids, nil
 }

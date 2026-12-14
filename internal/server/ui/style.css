@@ -595,3 +595,13 @@ a.card:hover { border-color: var(--accent); text-decoration: none; }
 .check-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; cursor: pointer; }
 .check-row > input[type="checkbox"] { margin: 0; }
 .card > .row-actions { margin-top: 12px; }
+
+/* Reasoning shown by local reasoning models: folded, plain text */
+.thought { margin: 2px 0 8px; border-left: 2px solid var(--border-strong); padding-left: 10px; }
+.thought > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; font-size: 13px; color: var(--muted); user-select: none; }
+.thought > summary::-webkit-details-marker { display: none; }
+.thought-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; margin-top: 6px; max-height: 360px; overflow: auto; }
+
+/* Admin → Models */
+.badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+pre.snippet { margin-top: 12px; }
