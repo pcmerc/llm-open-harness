@@ -32,7 +32,7 @@ apiVersion: v1
 kind: PersistentVolume
 metadata: {name: harness-workspaces}
 spec:
-  capacity: {storage: 1Gi}
+  capacity: {storage: 100Gi}   # matches the claim in sandbox.yaml; hostPath does not enforce it
   accessModes: [ReadWriteMany]
   storageClassName: ""
   hostPath: {path: /ws, type: Directory}
