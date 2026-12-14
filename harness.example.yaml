@@ -245,6 +245,7 @@ chat:
   attachments:                # kinds per model: models[].attachments
     max_bytes: 10485760       # 10 MiB per file
     max_per_message: 5
+    libreoffice: false        # read .doc/.xls/.ppt with headless LibreOffice (soffice) instead of the built-in readers
   web_fetch:
     # The model may fetch only URLs the user wrote in the conversation, plus
     # any URL on these hosts (it could put chat data in such a URL, so list

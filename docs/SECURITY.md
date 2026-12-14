@@ -371,11 +371,21 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   through image URLs), and links only allow `http:`, `https:` and `mailto:`,
   open in a new tab with `noopener noreferrer` and no referrer.
 * **Attachments.** Pictures are recognised from their bytes (PNG, JPEG, GIF,
-  WebP). Documents (PDF, Office, OpenDocument, EPUB, email, HTML, text) are
-  read on upload by the built-in Go reader (`internal/docs`, ported from
-  lounge-mcp-server): no external program parses an upload, files are never
-  run, and sizes are bounded (20 MB a file, 64 MB unzipped, 2 million
-  characters of text, one minute per file). Anything else is refused.
+  WebP). Documents (PDF; Word, Excel and PowerPoint, current and 97-2003,
+  macro-enabled files and templates included; OpenDocument; RTF; EPUB; .eml
+  and Outlook .msg; HTML; text) are read on upload by the built-in Go reader
+  (`internal/docs`, partly ported from lounge-mcp-server). Files are never
+  run: macros, embedded objects and pictures inside documents are ignored.
+  Sizes are bounded (20 MB a file, 64 MB unzipped, 2 million characters of
+  text, one minute per file); the compound-file reader behind the 97-2003
+  formats and .msg bounds every sector chain by the file's own size and
+  checks for loops, and tests feed it damaged files. Password-protected
+  files are refused. Anything else is refused. With
+  `chat.attachments.libreoffice` (off by default) .doc/.xls/.ppt files are
+  converted by headless LibreOffice instead: one at a time, in a private
+  temporary folder with its own profile, without the server's environment
+  and killed after 45 seconds; run the server without outbound network if
+  you turn it on, since documents can link to outside files.
   Downloads carry a `sandbox` CSP and `nosniff`; only pictures show inline,
   PDFs download, and other documents download as
   `application/octet-stream`, so an uploaded web page can't run in the app.

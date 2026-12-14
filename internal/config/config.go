@@ -97,6 +97,12 @@ func (v ChatVision) ScannedPDFs() bool { return v.ReadScannedPDFs == nil || *v.R
 type ChatAttachments struct {
 	MaxBytes      int64 `yaml:"max_bytes"`       // per file, default 10 MiB
 	MaxPerMessage int   `yaml:"max_per_message"` // default 5
+	// LibreOffice reads Word, Excel and PowerPoint 97-2003 files (.doc,
+	// .xls, .ppt) by converting them with headless LibreOffice (soffice on
+	// PATH), for better fidelity than the built-in readers, which are used
+	// when it is off, missing or fails. Off by default: LibreOffice then
+	// parses uploaded files.
+	LibreOffice bool `yaml:"libreoffice"`
 }
 
 // ChatWebFetch lets the model read web pages. It may only fetch URLs that

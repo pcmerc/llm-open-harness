@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -501,5 +502,26 @@ func TestChatVision(t *testing.T) {
 	audits, _ := e.st.ListAudit(context.Background(), 100)
 	if !slices.ContainsFunc(audits, func(a store.AuditEntry) bool { return a.Action == "chat.vision" }) {
 		t.Fatal("not audited")
+	}
+}
+
+func TestChatLegacyOfficeUpload(t *testing.T) {
+	e := setup(t)
+	for name, want := range map[string]string{
+		"handbook.doc": "application/msword", "handbook.rtf": "application/rtf",
+		"budget.xls": "application/vnd.ms-excel", "budget.ods": "application/vnd.oasis.opendocument.spreadsheet",
+	} {
+		data, err := os.ReadFile("../docs/testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, info := e.upload(t, "alice", "/v1/chat/attachments?name="+name, data)
+		if code != 201 || info["media_type"] != want || info["read"] != "document" {
+			t.Fatalf("%s: %d %v", name, code, info)
+		}
+	}
+	// A compound file that isn't a document is refused.
+	if code, _ := e.upload(t, "alice", "/v1/chat/attachments?name=x.doc", append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, make([]byte, 600)...)); code != 415 {
+		t.Fatalf("broken compound file: %d", code)
 	}
 }

@@ -1,13 +1,15 @@
-// Package docs turns documents people share (PDF, Word, Excel, PowerPoint,
-// OpenDocument text, web pages and plain text) into text bots can read, and
+// Package docs turns documents people share (PDF; Word, Excel and
+// PowerPoint, current and 97-2003; OpenDocument; RTF; EPUB; email and
+// Outlook .msg; web pages and plain text) into text models can read, and
 // finds the passages that answer a question.
 //
-// Everything is parsed here with the standard library: files are only read,
-// never run, and every size is bounded (a 20 MB file, 64 MB unpacked from a
-// zip, 2 million characters of text). PDFs are read by a built-in reader;
-// no external program ever parses an uploaded file.
+// Everything is parsed here in Go: files are only read, never run (macros,
+// embedded objects and pictures are ignored), and every size is bounded (a
+// 20 MB file, 64 MB unpacked from a zip, 2 million characters of text). No
+// external program parses an uploaded file, except headless LibreOffice for
+// 97-2003 Office files when an administrator turns it on (libreoffice.go).
 //
-// Ported from pcmerc/lounge-mcp-server (MIT, same author).
+// Partly ported from pcmerc/lounge-mcp-server (MIT, same author).
 package docs
 
 import (
@@ -22,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,7 +41,7 @@ const (
 )
 
 // ErrNotDocument: not a kind of file this package reads.
-var ErrNotDocument = errors.New("not a document this server can read (PDF, Word, Excel, PowerPoint, OpenDocument, web page or text)")
+var ErrNotDocument = errors.New("not a document this server can read (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, email, web page or text)")
 
 // Kinds and their download types.
 var types = map[string]string{
@@ -47,6 +50,8 @@ var types = map[string]string{
 	"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 	"pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 	"odt":  "application/vnd.oasis.opendocument.text",
+	"ods":  "application/vnd.oasis.opendocument.spreadsheet",
+	"odp":  "application/vnd.oasis.opendocument.presentation",
 	"html": "text/html",
 	"txt":  "text/plain",
 	"md":   "text/markdown",
@@ -54,7 +59,6 @@ var types = map[string]string{
 	"json": "application/json",
 	"epub": "application/epub+zip",
 	"eml":  "message/rfc822",
-	// read by a document reader (chat/docreaders.go), not here
 	"msg":  "application/vnd.ms-outlook",
 	"doc":  "application/msword",
 	"xls":  "application/vnd.ms-excel",
@@ -67,12 +71,9 @@ var types = map[string]string{
 	"heic": "image/heic",
 }
 
-// ReaderKinds are kinds only a document reader (OCR, Tika, Docling, a vision
-// model) can read, by file extension.
-var ReaderKinds = map[string]string{
-	"msg": "msg", "doc": "doc", "xls": "xls", "ppt": "ppt", "rtf": "rtf",
-	"png": "png", "jpg": "jpg", "jpeg": "jpg", "tif": "tiff", "tiff": "tiff", "webp": "webp", "heic": "heic", "heif": "heic",
-}
+// docExts are the document file extensions read here (besides textExts).
+var docExts = []string{"pdf", "docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "pptx", "pptm", "potx", "potm",
+	"ppsx", "ppsm", "odt", "ods", "odp", "rtf", "doc", "dot", "xls", "xlt", "ppt", "pot", "pps", "msg", "html", "htm", "epub", "eml"}
 
 // Type is the download type for a kind (always sent as an attachment).
 func Type(kind string) string {
@@ -92,7 +93,7 @@ var textExts = map[string]string{
 
 // Result is what Extract found.
 type Result struct {
-	Kind  string // pdf, docx, xlsx, pptx, odt, html, txt, md, csv, json
+	Kind  string // pdf, docx, xlsx, pptx, odt, ods, odp, doc, xls, ppt, rtf, msg, epub, eml, html, txt, md, csv, json
 	Text  string // pages are separated by PageBreak
 	Pages int    // PDF pages, slides or sheets; 0 when it has none
 }
@@ -104,8 +105,7 @@ func Looks(name string, head []byte) bool {
 	if bytes.HasPrefix(head, []byte("%PDF-")) {
 		return true
 	}
-	switch ext {
-	case "pdf", "docx", "xlsx", "pptx", "odt", "html", "htm", "epub", "eml", "msg", "doc", "xls", "ppt", "rtf":
+	if isCFB(head) || isRTF(head) || slices.Contains(docExts, ext) {
 		return true
 	}
 	_, ok := textExts[ext]
@@ -118,6 +118,11 @@ func Extract(ctx context.Context, name string, data []byte) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	return finish(r)
+}
+
+// finish refuses a result without text.
+func finish(r Result) (Result, error) {
 	if strings.TrimSpace(strings.ReplaceAll(r.Text, PageBreak, "")) == "" {
 		if r.Kind == "pdf" {
 			return Result{}, errors.New("no text found in this PDF (it may be scanned pictures of pages)")
@@ -141,6 +146,13 @@ func ExtractLoose(ctx context.Context, name string, data []byte) (Result, error)
 		r, err = extractPDF(ctx, data)
 	case bytes.HasPrefix(data, []byte("PK\x03\x04")):
 		r, err = extractZip(data, ext)
+	case isCFB(data):
+		r, err = extractCFB(data)
+	case isRTF(data):
+		var t string
+		if t, err = rtfText(data); err == nil {
+			r = Result{Kind: "rtf", Text: t}
+		}
 	case ext == "eml":
 		r, err = extractEmail(ctx, data)
 	case ext == "html" || ext == "htm" || (ext == "" && looksHTML(data)):
@@ -161,6 +173,11 @@ func ExtractLoose(ctx context.Context, name string, data []byte) (Result, error)
 	if err != nil {
 		return Result{}, err
 	}
+	return clip(r), nil
+}
+
+// clip tidies the text and bounds it to MaxText bytes.
+func clip(r Result) Result {
 	r.Text = tidy(r.Text)
 	if len(r.Text) > MaxText {
 		cut := MaxText
@@ -169,7 +186,7 @@ func ExtractLoose(ctx context.Context, name string, data []byte) (Result, error)
 		}
 		r.Text = r.Text[:cut]
 	}
-	return r, nil
+	return r
 }
 
 func looksHTML(b []byte) bool {
@@ -310,15 +327,23 @@ func extractZip(data []byte, ext string) (Result, error) {
 		return xlsxText(read, files)
 	case files["ppt/presentation.xml"] != nil:
 		return pptxText(read, files)
-	case files["content.xml"] != nil && (ext == "odt" || files["mimetype"] != nil):
-		if m, _ := read("mimetype"); len(m) > 0 && !strings.Contains(string(m), "opendocument.text") {
-			return Result{}, ErrNotDocument
-		}
+	case files["content.xml"] != nil && files["mimetype"] != nil:
+		m, _ := read("mimetype")
 		b, err := read("content.xml")
 		if err != nil {
 			return Result{}, err
 		}
-		return Result{Kind: "odt", Text: odtText(b)}, nil
+		switch mt := string(m); {
+		case strings.Contains(mt, "opendocument.text"):
+			return Result{Kind: "odt", Text: odtText(b)}, nil
+		case strings.Contains(mt, "opendocument.spreadsheet"):
+			return odsText(b), nil
+		case strings.Contains(mt, "opendocument.presentation"):
+			return odpText(b), nil
+		}
+		return Result{}, ErrNotDocument
+	case files["EncryptedPackage"] != nil:
+		return Result{}, errEncrypted
 	case files["META-INF/container.xml"] != nil:
 		return epubText(read)
 	}
@@ -648,7 +673,7 @@ func EmptyPages(r Result) []int {
 // Extensions lists the file extensions read as documents, with dots, sorted.
 func Extensions() []string {
 	seen := map[string]bool{}
-	for _, e := range []string{"pdf", "docx", "xlsx", "pptx", "odt", "html", "htm", "epub", "eml"} {
+	for _, e := range docExts {
 		seen[e] = true
 	}
 	for e := range textExts {

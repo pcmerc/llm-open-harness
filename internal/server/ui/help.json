@@ -342,7 +342,7 @@
       "rows": [
        [
         "Paper clip",
-        "Attach files, also by pasting or dropping them on the message box. **Documents** work with every model, local or cloud: PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument text (.odt), EPUB, email (.eml), web pages and text files (.txt, .md, .csv, .json, code and the like). Their text is read once when you attach them; a long document is cut to the passages that best match your message, so it fits small local models too. Models that read PDFs or images themselves get the file instead. **Images** go to models that can see them. For models that can't, the server's vision model (if your administrator set one up) reads them first, and the answer shows a **Read … with the vision model** line; it also reads **scanned PDFs**, which have no text of their own. Its reading is kept with the file and reused. Limits: the server's size per file and files per message."
+        "Attach files, also by pasting or dropping them on the message box. **Documents** work with every model, local or cloud: PDF; Word (.docx, .doc, .docm, .dotx), Excel (.xlsx, .xls, .xlsm, .xltx) and PowerPoint (.pptx, .ppt, .pptm, .potx); OpenDocument (.odt, .ods, .odp); RTF; EPUB; email (.eml and Outlook .msg); web pages; and text files (.txt, .md, .csv, .json, code and the like). Macros in Office files are never run, and password-protected files can't be read. Their text is read once when you attach them; a long document is cut to the passages that best match your message, so it fits small local models too. Models that read PDFs or images themselves get the file instead. **Images** go to models that can see them. For models that can't, the server's vision model (if your administrator set one up) reads them first, and the answer shows a **Read … with the vision model** line; it also reads **scanned PDFs**, which have no text of their own. Its reading is kept with the file and reused. Limits: the server's size per file and files per message."
        ],
        [
         "Model",
@@ -1379,11 +1379,15 @@
        ],
        [
         "chat.attachments.max_bytes",
-        "Largest file a user may attach to a Chat message. Default 10 MiB, at most 100 MiB. Documents (PDF, Office, OpenDocument, EPUB, email, HTML and text) are read by the server's built-in reader on upload (at most 20 MB, one minute each) and their text is given to every model; which files a model takes itself is set per model with models[].attachments. Files and their text are stored encrypted when encryption at rest is on; uploads never sent are deleted after a day."
+        "Largest file a user may attach to a Chat message. Default 10 MiB, at most 100 MiB. Documents (PDF; Word, Excel and PowerPoint, current and 97-2003, including macro-enabled files and templates, whose macros never run; OpenDocument; RTF; EPUB; email .eml and Outlook .msg; HTML and text) are read by the server's built-in reader on upload (at most 20 MB, one minute each) and their text is given to every model; which files a model takes itself is set per model with models[].attachments. Files and their text are stored encrypted when encryption at rest is on; uploads never sent are deleted after a day."
        ],
        [
         "chat.attachments.max_per_message",
         "Files per Chat message. Default 5, at most 20."
+       ],
+       [
+        "chat.attachments.libreoffice",
+        "Read Word, Excel and PowerPoint 97-2003 files (.doc, .xls, .ppt) by converting them with headless LibreOffice (soffice on PATH), for better fidelity than the built-in readers, which are used when this is off, LibreOffice is missing or a conversion fails. Off by default, because LibreOffice then parses uploaded files: each conversion runs alone, in a private temporary folder with its own profile, without the server's environment (no API keys) and is killed after 45 seconds. Run the server without outbound network access (or in a container) if you turn it on, since documents can link to outside files."
        ],
        [
         "chat.web_fetch.disabled",

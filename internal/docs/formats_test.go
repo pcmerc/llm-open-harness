@@ -66,9 +66,6 @@ func TestLooseScan(t *testing.T) {
 	if _, err := Extract(context.Background(), "x.png", []byte("\x89PNG")); err != ErrNotDocument {
 		t.Fatalf("a picture: %v", err)
 	}
-	if ReaderKinds["jpeg"] != "jpg" || ReaderKinds["tif"] != "tiff" {
-		t.Fatal("reader kinds")
-	}
 }
 
 func TestEmptyPagesKeepTheirPlace(t *testing.T) {

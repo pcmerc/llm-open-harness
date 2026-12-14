@@ -527,7 +527,7 @@ const docReadTimeout = time.Minute
 
 // readDocument extracts a document's text in the background, within
 // docReadTimeout. PDFs without text (scans) are accepted with no text.
-func readDocument(ctx context.Context, name string, data []byte) (docs.Result, error) {
+func (s *Server) readDocument(ctx context.Context, name string, data []byte) (docs.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, docReadTimeout)
 	defer cancel()
 	type out struct {
@@ -536,7 +536,7 @@ func readDocument(ctx context.Context, name string, data []byte) (docs.Result, e
 	}
 	ch := make(chan out, 1)
 	go func() {
-		r, err := docs.ExtractLoose(ctx, name, data)
+		r, err := docs.ExtractLooseWith(ctx, name, data, s.office)
 		if err == nil && r.Kind != "pdf" && !docs.HasText(r.Text) {
 			err = errors.New("no text found in this document")
 		}
@@ -601,7 +601,7 @@ func (s *Server) uploadChatAttachment(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 415, "only images (PNG, JPEG, GIF, WebP) and documents (PDF, Word, Excel, PowerPoint, OpenDocument, EPUB, email, web pages and text files) can be attached")
 			return
 		}
-		res, err := readDocument(r.Context(), name, data)
+		res, err := s.readDocument(r.Context(), name, data)
 		if err != nil {
 			writeErr(w, 415, "couldn't read "+name+": "+err.Error())
 			return

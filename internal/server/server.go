@@ -21,6 +21,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/chat"
 	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/docs"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/mail"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
@@ -40,6 +41,9 @@ type Server struct {
 	Mailer mail.Sender
 	// Chat writes Chat answers; built from Cfg when nil.
 	Chat *chat.Runner
+	// office converts Office 97-2003 uploads with LibreOffice
+	// (chat.attachments.libreoffice); nil when off or not installed.
+	office *docs.Office
 
 	cop *http.CrossOriginProtection
 
@@ -62,6 +66,11 @@ func principal(r *http.Request) *auth.Principal {
 func (s *Server) Handler() http.Handler {
 	s.cancels = map[string]context.CancelFunc{}
 	s.cop = s.newCrossOrigin()
+	if s.Cfg.Chat.Attachments.LibreOffice {
+		if s.office = docs.NewOffice(45 * time.Second); s.office == nil {
+			slog.Warn("chat.attachments.libreoffice is on but LibreOffice (soffice) isn't installed; using the built-in readers")
+		}
+	}
 	if s.Chat == nil {
 		s.Chat = s.newChatRunner()
 	}
