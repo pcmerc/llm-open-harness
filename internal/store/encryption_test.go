@@ -243,7 +243,7 @@ func TestEncryptedEntities(t *testing.T) {
 			if err := s.CreateProject(ctx, p); err != nil {
 				t.Fatal(err)
 			}
-			it := &LibraryItem{UserID: u.ID, Kind: LibraryPrompt, Name: "lib " + secret, Description: "libdesc " + secret, Content: "prompt " + secret, SHA256: "abc"}
+			it := &LibraryItem{UserID: u.ID, Kind: LibraryPrompt, Name: "lib " + secret, Description: "libdesc " + secret, Content: "prompt " + secret, SHA256: "sha " + secret}
 			if err := s.CreateLibraryItem(ctx, it); err != nil {
 				t.Fatal(err)
 			}
@@ -274,7 +274,7 @@ func TestEncryptedEntities(t *testing.T) {
 			if !rawTables(t, s, "old "+secret, "projects") {
 				t.Fatal("legacy row should still be plaintext")
 			}
-			for _, leak := range []string{"renamed", "sys ", "proj ", "desc ", "instr ", "mem ", "make ", "lib ", "libdesc ", "prompt ", "abc", "sched ", "run ", "err ", "no " + secret, `"name"`} {
+			for _, leak := range []string{"renamed", "sys ", "proj ", "desc ", "instr ", "mem ", "make ", "lib ", "libdesc ", "prompt ", "sha ", "sched ", "run ", "err ", "no " + secret, `"name"`} {
 				if rawTables(t, s, leak, userTables...) {
 					t.Fatalf("%q stored in clear", leak)
 				}
@@ -293,7 +293,7 @@ func TestEncryptedEntities(t *testing.T) {
 				t.Fatalf("project: %+v %v", gp, err)
 			}
 			gi, err := s.GetLibraryItem(ctx, it.ID)
-			if err != nil || gi.Name != it.Name || gi.Content != it.Content || gi.SHA256 != "abc" {
+			if err != nil || gi.Name != it.Name || gi.Content != it.Content || gi.SHA256 != "sha "+secret {
 				t.Fatalf("library: %+v %v", gi, err)
 			}
 			gx, err := s.GetSchedule(ctx, x.ID)
