@@ -42,6 +42,40 @@ kubectl create namespace harness >&2
 kubectl -n harness create serviceaccount harness-server >&2
 sed 's|^  # storageClassName:.*|  storageClassName: ""|' "$(dirname "$0")/sandbox.yaml" | kubectl apply -f - >&2
 
+# The sandbox's network isolation is the CNI enforcing default-deny-all.
+# Wait until it does (kindnet programs policies shortly after it starts)
+# and fail if it never does, so the e2e test can't pass or fail on timing.
+probe() {
+  kubectl -n harness-sandbox delete pod netprobe --ignore-not-found --wait >&2
+  kubectl apply -f - >&2 <<'PROBE'
+apiVersion: v1
+kind: Pod
+metadata: {name: netprobe, namespace: harness-sandbox}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 1001, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: alpine:3.25
+      command: [sh, -c, "wget -q -T 3 -O- http://1.1.1.1 >/dev/null 2>&1 && echo OPEN || echo BLOCKED"]
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+PROBE
+  kubectl -n harness-sandbox wait pod/netprobe --for=jsonpath='{.status.phase}'=Succeeded --timeout=60s >&2 &&
+    kubectl -n harness-sandbox logs netprobe
+}
+blocked=""
+for _ in $(seq 1 12); do
+  if [ "$(probe)" = BLOCKED ]; then blocked=1; break; fi
+  sleep 5
+done
+kubectl -n harness-sandbox delete pod netprobe --ignore-not-found >&2
+if [ -z "$blocked" ]; then
+  echo "the cluster's CNI does not enforce the default-deny NetworkPolicy" >&2
+  kubectl -n kube-system logs ds/kindnet --tail=80 >&2 || true
+  exit 1
+fi
+
 kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$OUT/ca.crt"
 echo "export HARNESS_TEST_KUBE_API=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
 echo "export HARNESS_TEST_KUBE_CA=$OUT/ca.crt"
