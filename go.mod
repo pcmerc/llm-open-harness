@@ -1,6 +1,6 @@
 module github.com/pcmerc/llm-open-harness
 
-go 1.26.0
+go 1.26.12
 
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
