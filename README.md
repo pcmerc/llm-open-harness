@@ -85,6 +85,21 @@ export HARNESS_SERVER=http://127.0.0.1:8080 HARNESS_TOKEN=olh_k_...
 The CLI streams the agent's progress and prompts `approve? [y/N]` whenever a
 tool call needs approval.
 
+Ask in Chat from the terminal (a new chat, or `-chat ID` to continue one),
+with files and web search, and manage skills:
+
+```bash
+./bin/harness ask -model claude -attach report.pdf "Summarize the risks in this report"
+```
+
+```bash
+git diff | ./bin/harness ask -model claude -
+```
+
+```bash
+./bin/harness skills import ./my-skill            # a folder with SKILL.md, or a .zip
+```
+
 Move files in and out of a session's workspace:
 
 ```bash

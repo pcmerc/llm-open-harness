@@ -797,6 +797,30 @@
         "Print the transcript."
        ],
        [
+        "harness ask [-chat ID] [-model ALIAS] [-effort E] [-search] [-attach FILE]... [-project ID] MESSAGE",
+        "Ask in Chat and stream the answer to stdout: a new chat (its ID is printed on stderr) or, with `-chat`, the next message in one (after the branch shown in the web UI). `-` or a pipe reads the message from stdin. `-attach` uploads files like the paper clip; `-search` turns web search on for this message; `-thinking` shows a reasoning model's thinking on stderr. Tool calls are listed on stderr; an MCP tool call that needs approval asks `approve? [y/N]` when stdin is a terminal, otherwise approve it in the web UI. Ctrl+C stops the answer."
+       ],
+       [
+        "harness chats [list [-shared] | show ID | search QUERY | delete ID | stop ID]",
+        "List your chats (or those shared with you), print a chat's shown branch as Markdown, search your chats' titles and messages, delete a chat or stop its answer."
+       ],
+       [
+        "harness chats share ID EMAIL | unshare ID USER_ID | shares ID",
+        "Share a chat read-only with another user, revoke a share, or list who can read it."
+       ],
+       [
+        "harness skills [list [-all] | show ID | enable ID | disable ID | delete ID]",
+        "List your skills and those shared with you (administrators: `-all` for everyone's), show one with its files, turn one on or off (a shared skill is turned off for you only) or delete one of yours."
+       ],
+       [
+        "harness skills import [-replace] SKILL.zip|DIR | export ID [FILE]",
+        "Import a skill from a .zip or a folder holding SKILL.md (zipped locally; hidden files and symlinks are left out), replacing your skill of the same name with `-replace`; export a skill as a .zip (never overwrites a file)."
+       ],
+       [
+        "harness skills install-github [-ref REF] [-path DIR] [-skill DIR]... [-share=false] [-preview] OWNER/REPO",
+        "Administrators: list (`-preview`) or install the skills in a GitHub repository, pinned to a commit; shared with everyone unless `-share=false`."
+       ],
+       [
         "harness files SESSION_ID [DIR]",
         "List a workspace folder."
        ],
