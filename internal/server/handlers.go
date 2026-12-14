@@ -33,6 +33,10 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "sso not configured")
 		return
 	}
+	if r.URL.Query().Get("web") == "1" {
+		s.startWebOIDC(w, r)
+		return
+	}
 	port := 0
 	if v := r.URL.Query().Get("cli_port"); v != "" {
 		p, err := strconv.Atoi(v)
@@ -72,6 +76,10 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.Audit(r.Context(), res.User.ID, "auth.sso_login", res.User.ID, s.clientIP(r), nil)
+	if res.CLIPort == auth.WebLogin {
+		s.finishWebOIDC(w, r, q.Get("state"), res)
+		return
+	}
 	if res.CLIPort > 0 {
 		// Loopback redirect (RFC 8252). Only a one-time, 2-minute code travels in the URL.
 		target := fmt.Sprintf("http://127.0.0.1:%d/callback?code=%s", res.CLIPort, url.QueryEscape(res.LoginCode))
@@ -103,6 +111,7 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
+	s.clearLoginCookies(w)
 	if p.TokenKind != "session" {
 		writeErr(w, 400, "logout applies to login sessions; delete API keys via /v1/apikeys")
 		return
@@ -263,9 +272,19 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	if sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll); ok {
-		writeJSON(w, 200, sess)
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	if !ok {
+		return
 	}
+	seq, err := s.Store.LastEventSeq(r.Context(), sess.ID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, 200, struct {
+		*store.Session
+		LastEventSeq int64 `json:"last_event_seq"`
+	}{sess, seq})
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {

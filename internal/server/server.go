@@ -33,6 +33,8 @@ type Server struct {
 	Models  *registry.Registry
 	Limiter ratelimit.Limiter
 
+	cop *http.CrossOriginProtection
+
 	mu      sync.Mutex
 	cancels map[string]context.CancelFunc
 	runs    sync.WaitGroup
@@ -50,7 +52,13 @@ func principal(r *http.Request) *auth.Principal {
 // Handler builds the full route table with middleware.
 func (s *Server) Handler() http.Handler {
 	s.cancels = map[string]context.CancelFunc{}
+	s.cop = s.newCrossOrigin()
 	mux := http.NewServeMux()
+
+	// Web UI (static, no credentials needed to load it).
+	mux.Handle("GET /ui/", s.uiHandler())
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/ui/", http.StatusFound) })
+	mux.HandleFunc("POST /auth/web/login", s.ipLimited(s.webLogin))
 
 	// Unauthenticated.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
@@ -205,11 +213,14 @@ func (s *Server) ipLimited(h http.HandlerFunc) http.HandlerFunc {
 // applies per-user rate limiting.
 func (s *Server) authed(perm auth.Permission, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		hdr := r.Header.Get("Authorization")
-		tok, ok := strings.CutPrefix(hdr, "Bearer ")
-		if !ok || tok == "" {
+		tok, viaCookie := s.credentials(r)
+		if tok == "" {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="harness"`)
 			writeErr(w, 401, "authentication required")
+			return
+		}
+		if viaCookie && !s.checkCSRF(r) {
+			writeErr(w, 403, "CSRF check failed")
 			return
 		}
 		if !s.allow(r, "ip:"+s.clientIP(r)) {
@@ -217,7 +228,13 @@ func (s *Server) authed(perm auth.Permission, h http.HandlerFunc) http.HandlerFu
 			return
 		}
 		p, err := s.Tokens.Verify(r.Context(), tok)
+		if err == nil && viaCookie && p.TokenKind != "session" {
+			err = auth.ErrUnauthenticated // cookies only ever carry login sessions
+		}
 		if err != nil {
+			if viaCookie {
+				s.clearLoginCookies(w)
+			}
 			writeErr(w, 401, "invalid or expired credentials")
 			return
 		}

@@ -70,13 +70,17 @@ func (o *OIDC) Providers() []string {
 	return out
 }
 
-// LoginURL starts a login. cliPort>0 means a CLI is waiting on loopback.
+// WebLogin is the cliPort value for a browser (web UI) login.
+const WebLogin = -1
+
+// LoginURL starts a login. cliPort>0 means a CLI is waiting on loopback;
+// WebLogin means the web UI; 0 shows a code page.
 func (o *OIDC) LoginURL(ctx context.Context, provider string, cliPort int) (string, error) {
 	p, ok := o.providers[provider]
 	if !ok {
 		return "", errors.New("unknown identity provider")
 	}
-	if cliPort < 0 || cliPort > 65535 {
+	if cliPort < WebLogin || cliPort > 65535 {
 		return "", errors.New("invalid cli port")
 	}
 	state, nonce, verifier := randomToken(""), randomToken(""), oauth2.GenerateVerifier()

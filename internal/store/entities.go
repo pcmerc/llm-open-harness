@@ -400,6 +400,13 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID, typ string, data any
 	return e, err
 }
 
+// LastEventSeq returns the newest event sequence number (0 if none).
+func (s *Store) LastEventSeq(ctx context.Context, sessionID string) (int64, error) {
+	var seq int64
+	err := s.queryRow(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id=?`, sessionID).Scan(&seq)
+	return seq, err
+}
+
 func (s *Store) ListEvents(ctx context.Context, sessionID string, afterSeq int64, limit int) ([]Event, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 500
