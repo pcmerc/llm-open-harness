@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -288,19 +289,29 @@ func TestSCIM(t *testing.T) {
 func TestSCIMFailedAuthIsLimited(t *testing.T) {
 	e := scimEnv(t)
 	e.srvCfg.SCIM.Enabled = true
-	e.toks["bad"] = strings.Repeat("x", 40)
-	saw429 := false
-	for i := 0; i < 1100 && !saw429; i++ {
+	// A strict limiter, so the test doesn't race the refill rate.
+	e.server.Limiter = ratelimit.NewMemory(ratelimit.Limits{RequestsPerMinute: 1, Burst: 3})
+	do := func(tok string) int {
 		req, _ := http.NewRequest("GET", e.srv.URL+"/scim/v2/Users", nil)
-		req.Header.Set("Authorization", "Bearer "+e.toks["bad"])
+		req.Header.Set("Authorization", "Bearer "+tok)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		saw429 = resp.StatusCode == 429
+		return resp.StatusCode
 	}
-	if !saw429 {
-		t.Fatal("failed SCIM logins are not rate limited")
+	bad := strings.Repeat("x", 40)
+	for i := 0; i < 3; i++ {
+		if c := do(bad); c != 401 {
+			t.Fatalf("attempt %d: %d", i, c)
+		}
+	}
+	if c := do(bad); c != 429 {
+		t.Fatalf("failed SCIM logins are not rate limited: %d", c)
+	}
+	// Only failures count: the right token still works.
+	if c := do(testSCIMToken); c != 200 {
+		t.Fatalf("valid token after failures: %d", c)
 	}
 }
