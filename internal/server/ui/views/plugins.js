@@ -1,0 +1,25 @@
+// Plugins: the tools and MCP servers the agent can use.
+"use strict";
+
+import { el, icon, api, badge, emptyState } from "../lib.js";
+import { route, setMain, page, isAdmin, helpLink } from "../shell.js";
+
+const DECISION = { allow: ["Runs automatically", "allow"], ask: ["Asks for approval", "ask"], deny: ["Blocked", "deny"] };
+
+route(/^#\/plugins$/, async () => {
+  const data = await api("GET", "/v1/plugins");
+  const builtin = data.tools.filter((t) => t.source !== "mcp");
+  const toolRow = (t) => el("div", { class: "tool-row" },
+    el("div", { class: "tool-main" }, el("code", { text: t.name }), t.read_only ? badge("read-only") : null, el("p", { class: "muted sm", text: t.description })),
+    el("div", { class: "tool-policy", title: t.reason }, badge(DECISION[t.decision] ? DECISION[t.decision][0] : t.decision, t.decision)));
+  const servers = data.servers.length ? el("div", { class: "card-grid" }, data.servers.map((s) => el("div", { class: "card" },
+    el("div", { class: "card-head" }, el("div", { class: "card-icon" }, icon("plug")), el("h3", { text: s.name }), badge(s.status, s.status === "connected" ? "ok" : "failed")),
+    el("p", { class: "muted sm", text: `${s.transport} · ${s.tools} tool${s.tools === 1 ? "" : "s"}${s.network ? ` · network: ${s.network}` : ""}` }),
+    s.allowed_roles ? el("p", { class: "muted sm", text: `Roles: ${s.allowed_roles.length ? s.allowed_roles.join(", ") : "all"}` }) : null,
+    el("div", { class: "tool-list" }, data.tools.filter((t) => t.server === s.name).map(toolRow)))))
+    : emptyState("plug", "No MCP servers", isAdmin() ? "Add servers under mcp.servers in the server config. See Admin help." : "Your administrator hasn't connected any MCP servers.");
+  setMain(page("Plugins", [helpLink("plugins")],
+    el("p", { class: "lead", text: `Tools the agent can call. The policy decides whether each call runs, asks you first or is blocked (default for unlisted tools: ${data.policy_default}). MCP tools always go through the same policy.` }),
+    el("section", {}, el("h2", { text: "Built-in tools" }), el("div", { class: "tool-list card" }, builtin.map(toolRow))),
+    el("section", {}, el("h2", { text: "MCP servers" }), servers)));
+});

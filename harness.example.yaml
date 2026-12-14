@@ -149,3 +149,25 @@ mcp_servers: []
 #    memory: 256m
 #    trust_annotations: false              # true = honour the server's readOnlyHint
 #    required: false                       # true = refuse to start if unreachable
+
+# Your library: private saved prompts and files per user.
+library:
+  root: ./library               # files are stored under <root>/<user id>
+  max_file_bytes: 26214400      # 25 MiB per file
+  max_items: 500                # per user
+
+# Scheduled runs (cron). Runs are unattended: tools that need approval are
+# denied unless a schedule chooses to wait.
+scheduler:
+  disabled: false               # true on replicas that shouldn't run schedules
+  poll_interval: 30s
+  min_interval: 15m             # shortest allowed gap between runs
+  max_per_user: 20
+
+# Extra starter templates shown in Explore (after the built-in ones).
+templates: []
+#  - name: Triage a bug report
+#    category: Debugging
+#    description: Reproduce a reported bug and propose a fix.
+#    prompt: "Reproduce the bug described below, find the cause and fix it with a regression test.\n\n"
+#    verify_commands: ["go test ./..."]

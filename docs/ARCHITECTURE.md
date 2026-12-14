@@ -53,7 +53,9 @@
 | `internal/auth` | RBAC, API keys and login sessions (hashed opaque tokens), and OIDC SSO (Okta, Entra, Google, any compliant IdP). |
 | `internal/store` | Portable SQL persistence and migrations, users, tokens, sessions, messages, events, approvals, usage and audit. |
 | `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
-| `internal/server` | HTTP API, SSE streaming, workspace file transfer, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection). |
+| `internal/server` | HTTP API, SSE streaming, workspace file transfer, projects, library, search, schedules, session-rail endpoints, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection) with its help (`ui/help.json`). |
+| `internal/changes` | Per-session change tracking: a bounded baseline snapshot outside the workspace, summaries with line counts, and line diffs. |
+| `internal/schedule` | Cron parsing (5 fields, aliases, time zones and DST) and the scheduler loop that claims and launches due runs. |
 | `bridges/langchain` | Python sidecar that exposes any LangChain chat model over the neutral protocol. |
 
 ## How each harness concern is handled
@@ -83,8 +85,10 @@ role per run and always pass through the same policy and approval path.
 while the model generates. The runner coalesces them (up to 2 KiB, or every
 150 ms) into `assistant_delta` events, which go through the same event log
 and SSE path as everything else, so a client on any replica sees them. Once
-the complete `assistant_message` is stored, the deltas for that call are
-deleted: they exist only for live display. If a stream fails partway and the
+the model call ends, the deltas for that call are compacted to one empty
+`stream_compacted` marker: they exist only for live display. The marker keeps
+the newest sequence number, so later events never reuse a number a live
+client has already seen. If a stream fails partway and the
 retry starts over, a `reset` delta tells clients to discard what they showed.
 
 **Prompt caching.** For Anthropic and Vertex Claude the request marks three
@@ -98,6 +102,37 @@ equivalent `cachePoint` blocks when enabled. Usage is normalized so that
 (single files, or a directory as `.tar.gz`) and uploaded through the API.
 Writes take the session lease for their duration, so a run can't start while
 files are changing, and are refused while a run or an approval is pending.
+
+**Projects, memory and instructions.** The system prompt is assembled from
+the base prompt, the project's instructions, the project's memory (framed as
+notes that may be out of date) and the session's own instructions. Projects
+also supply defaults for new sessions (model, verify commands, auto-approved
+tools) and can turn tools off; a session can turn off more. Turned-off tools
+are not sent to the model and are refused if called. Memory is edited only by
+users. `GET /v1/sessions/{id}/context` estimates how the context window is
+used per category.
+
+**Change tracking.** Before the first tool call of a run, the runner makes
+sure the session has a baseline: a manifest (size, mtime, SHA-256) plus
+copies of small text files, kept in `<workspace_root>/.baselines/<id>`.
+Uploads and library copies are folded into the baseline so they don't count
+as agent changes. `changes` compares the workspace with the baseline;
+`changes/diff` returns hunks from a bounded LCS line diff; `changes/reset`
+takes a new baseline ("mark as reviewed").
+
+**Scheduled runs.** Every replica polls for due schedules
+(`scheduler.poll_interval`). A replica claims one by compare-and-swap on
+`next_run_at`, so each due time fires once, then starts the run as the
+owner, either in a new session (optionally in a project) or as a message in
+an existing session. Runs are unattended: approvals are denied unless the
+schedule says to wait.
+
+**Web UI.** Plain ES modules (`lib.js` helpers, `shell.js` layout and
+router, `views/*.js` pages), no build step. The layout is a left sidebar
+(customizable menu), the main area and, in sessions, the session rail
+(Environment, Context, Changes, Outputs), each hideable. User preferences are
+stored server-side. `ui/help.json` holds the user and admin help; tests fail
+if a route, config key, CLI command or sidebar item isn't documented there.
 
 **Guardrails.** RBAC (admin, operator, viewer) gates every endpoint. Policy
 rules gate every tool call. `ask` creates a durable approval that any replica

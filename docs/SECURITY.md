@@ -168,7 +168,13 @@ Firecracker executor if that last one matters to you.
   no inline scripts or styles, no `eval`, no third-party origins,
   `frame-ancestors 'none'`, `base-uri 'none'`.
 * All model, tool and user content is rendered with `textContent`. A test
-  fails the build if `app.js` contains an HTML sink such as `innerHTML`.
+  fails the build if any UI module (`ui/*.js`, `ui/views/*.js`) contains an
+  HTML sink such as `innerHTML`, inline styles, `javascript:` URLs or browser
+  storage. Links built from data accept only same-origin paths and fragments.
+* UI preferences (theme, hidden sidebar items, rail state) are stored on the
+  server (`/v1/me/prefs`, a JSON object of at most 16 KiB), never in
+  `localStorage`, so nothing sensitive persists in the browser.
+* The UI file server sends no directory listings.
 * The browser holds a login session (never an API key) in an `HttpOnly`,
   `SameSite=Strict` cookie, `Secure` with the `__Host-` prefix over HTTPS.
   Signing in with an API key exchanges it for a session; the key is not kept.
@@ -203,10 +209,52 @@ Firecracker executor if that last one matters to you.
 * The CLI stores its token at `~/.config/llm-open-harness/credentials.json`
   with mode `0600`, and refuses non-HTTPS servers except on localhost.
 
+### Projects, memory and the library
+* Project **instructions and memory are written only by users**, through the
+  API or UI. The agent can read them (they are part of the system prompt,
+  memory framed as possibly out-of-date notes) but has no tool to change
+  them, so a malicious file or web page can't plant instructions that
+  persist into later sessions.
+* Projects, library items and schedules belong to one user; other users get
+  404. Admins can list and disable schedules but **can't read another user's
+  library**.
+* Library files live under `library.root/<user id>`, opened with `os.Root`;
+  names are validated (no separators, no dot files) and size and count are
+  capped. Copying a file into a session holds the workspace lease, so it
+  can't race a running agent.
+* Search escapes `%`, `_` and the escape character in user input and returns
+  only the caller's data unless an admin explicitly asks for everything.
+
+### Change tracking
+* Baselines are stored under `<workspace_root>/.baselines/<session id>`,
+  outside every sandbox mount (Docker mounts only the session directory;
+  Kubernetes uses a per-session `subPath`), so the agent can't edit the
+  record of what it changed.
+* The walk skips symlinks and special files, and is bounded (1 MiB per stored
+  file, 256 MiB and 20,000 entries per session). Beyond the limits, files are
+  compared by size and modification time only.
+* Diffs are computed server-side with a bounded LCS and only for paths that
+  pass the same validation as workspace downloads.
+
+### Scheduled runs
+* A scheduled run is **unattended**: by default any tool call that needs
+  approval is denied (and audited as `tool.denied`), and the agent is told it
+  was refused. Owners can opt into waiting for approval per schedule.
+* Before each run the owner is re-checked: a disabled user, lost permission,
+  a model they can no longer use or a deleted target session disables the
+  schedule with an error.
+* A minimum interval (`scheduler.min_interval`, 15 minutes by default) and a
+  per-user cap limit load; runs count against the normal rate limits, token
+  budgets and concurrent-run cap.
+* Each due time fires once across replicas (compare-and-swap on the next run
+  time); missed runs fire once, not once per missed slot.
+
 ### Audit
 Logins (including failures), API key create and revoke, session
-create/run/cancel/delete, workspace uploads and downloads, approval decisions, policy denials and user changes
-all go to `audit_log` with actor, target, IP and timestamp.
+create/update/run/cancel/delete, changes marked reviewed, workspace uploads
+and downloads, approval decisions, policy denials, project, library and
+schedule changes, scheduled runs and user changes all go to `audit_log` with
+actor, target, IP and timestamp. The full list is in the admin help.
 
 ## Known limitations / roadmap
 * Rate limits are shared across replicas only with the `redis` or `database`

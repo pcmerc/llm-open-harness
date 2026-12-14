@@ -1,0 +1,1441 @@
+{
+ "user": [
+  {
+   "id": "start",
+   "title": "Getting started",
+   "blocks": [
+    {
+     "p": "Open Harness runs an AI coding agent in an isolated workspace. You describe a task, the agent reads and edits files and runs commands in a sandbox, and you watch, approve risky steps and review the changes."
+    },
+    {
+     "ul": [
+      "Click **New** in the left sidebar, describe the task and press **Start** (or Ctrl+Enter).",
+      "Follow progress in the session. Tool calls appear as expandable chips; tools that need approval show an **Approve / Deny** card.",
+      "Use the session rail on the right to see the environment, how full the context window is, which files changed and what is running.",
+      "Download the results from **Changes** or the ⋯ menu, or save files to **Your library**."
+     ]
+    },
+    {
+     "p": "The layout has three parts: the left sidebar (navigation), the main area and, in a session, the session rail on the right. Both sidebars can be hidden."
+    }
+   ]
+  },
+  {
+   "id": "sidebar",
+   "title": "Left sidebar and menu",
+   "blocks": [
+    {
+     "p": "The left sidebar holds the menu, your recent sessions and your account menu."
+    },
+    {
+     "table": {
+      "head": [
+       "Item",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "New",
+        "Start a session from a prompt, a template or a saved prompt."
+       ],
+       [
+        "Search",
+        "Find sessions, message text, projects and library items."
+       ],
+       [
+        "Projects",
+        "Group sessions and share instructions, memory and defaults."
+       ],
+       [
+        "Your library",
+        "Saved prompts and files you reuse."
+       ],
+       [
+        "Plugins",
+        "The tools and MCP servers the agent can use, and whether each runs automatically or asks first."
+       ],
+       [
+        "Scheduled",
+        "Run a prompt automatically on a schedule."
+       ],
+       [
+        "Explore",
+        "Starter templates and the available models."
+       ]
+      ]
+     }
+    },
+    {
+     "h": "Choosing which menu items are visible"
+    },
+    {
+     "p": "Click **Edit menu** under the menu. Untick an item to hide it, use the arrows to reorder, then click **Done**. **Reset** restores the default order and shows everything. Hidden items still work through links and keyboard shortcuts. Your choice is saved to your account and follows you across browsers."
+    },
+    {
+     "h": "Hiding the sidebar"
+    },
+    {
+     "p": "Click the sidebar icon next to the logo, or press Ctrl+B (⌘B on macOS). While it is hidden, a sidebar button appears at the top left of each page to bring it back."
+    },
+    {
+     "h": "Recent sessions and account menu"
+    },
+    {
+     "p": "Up to 15 recent sessions are listed with a status dot (blue: running, amber: waiting for approval, red: failed). **All** opens the full list. Click your name for API keys, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
+    }
+   ]
+  },
+  {
+   "id": "new",
+   "title": "New",
+   "blocks": [
+    {
+     "p": "Describe the task in the large box and press **Start** or Ctrl+Enter. The session opens and the agent starts immediately."
+    },
+    {
+     "ul": [
+      "**Project**: the session joins the project and uses its instructions, memory, default model and settings.",
+      "**Model**: which model runs the session. A project's default model is picked automatically.",
+      "**Saved prompts**: insert a prompt from Your library.",
+      "**Templates**: the chips below the box fill in a starter task; see Explore for the full gallery."
+     ]
+    },
+    {
+     "h": "Advanced options"
+    },
+    {
+     "ul": [
+      "**Title**: defaults to the first line of the task.",
+      "**Verify commands**: one per line, e.g. `go test ./...`. They run in the sandbox when the agent says it's done; if one fails, the output goes back to the agent to fix, up to a limit (3 by default).",
+      "**Session instructions**: extra guidance for this session only. They are added to the system prompt.",
+      "**Auto-approve**: tools that normally ask for approval. Ticked tools run without asking in this session. Only tick tools you trust for this task."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "session",
+   "title": "Working in a session",
+   "blocks": [
+    {
+     "p": "The transcript shows your messages, the agent's replies (streamed as they are written) and each tool call. Click a tool chip to see its input and output. A green dot means it succeeded, red means it failed or was interrupted."
+    },
+    {
+     "ul": [
+      "**Send**: type in the box at the bottom and press Enter. Shift+Enter adds a new line. You can send a message while the session is idle; while a run is active, wait for it to finish or press **Stop**.",
+      "**Attach** (upload icon): upload files into the workspace root. They become the starting point for change tracking, so they don't show as changes.",
+      "**Saved prompt** (book icon): insert a prompt from Your library.",
+      "**Stop**: cancels the current run. Work done so far is kept.",
+      "**Approvals**: when the policy says a tool call needs approval, a card shows the exact input. Approve or Deny it, optionally with a reason the agent will see. Unanswered approvals expire (15 minutes by default) and count as denied.",
+      "**Title**: double-click to rename, or use the ⋯ menu."
+     ]
+    },
+    {
+     "h": "The ⋯ menu"
+    },
+    {
+     "ul": [
+      "**Rename**, **Move to project** (the session picks up the project's instructions and settings on the next run).",
+      "**Workspace files**: browse `/workspace`, download single files, upload, or save a file to Your library.",
+      "**Download workspace (.tar.gz)**: everything in the workspace in one archive.",
+      "**View options → Hide session rail / Show session rail**.",
+      "**Delete session**: removes the history and workspace. This can't be undone."
+     ]
+    },
+    {
+     "p": "Long sessions: when the context window fills past the threshold, the oldest messages are summarized automatically and a note appears in the transcript."
+    }
+   ]
+  },
+  {
+   "id": "session-rail",
+   "title": "Session rail (right sidebar)",
+   "blocks": [
+    {
+     "p": "The session rail shows details of the open session in four cards. Click a card's header to collapse or expand it; your choice is remembered."
+    },
+    {
+     "p": "To hide or show the rail, click the rail button in the session's title bar, choose **View options → Hide session rail** in the ⋯ menu, press Ctrl+. (⌘. on macOS), or click × in the rail's header. On narrow screens the rail opens over the page."
+    },
+    {
+     "h": "Environment"
+    },
+    {
+     "ul": [
+      "**Where it runs**: the sandbox type (Docker container, Kubernetes pod, Firecracker microVM, or local) and what isolation it gives, the image, network access, CPU/memory/process limits and the command timeout.",
+      "**Folder**: the agent always works in `/workspace`. **Browse** opens the file browser.",
+      "**Model** and whether prompt caching is on, and the session's **Project**.",
+      "**Instructions**: for a session in a project, edits the project's instructions (shared by all its sessions); otherwise edits this session's instructions. Click **Save**; the change applies from the next run.",
+      "**Memory**: the project's memory, notes that carry over between its sessions. The agent reads memory but never writes it, so a malicious file can't plant instructions for future sessions.",
+      "**Tools**: switch individual tools off for this session. \"auto\" runs without asking, \"asks\" needs your approval, \"blocked\" is denied by policy. Tools turned off by the project can only be turned on in the project settings."
+     ]
+    },
+    {
+     "h": "Context"
+    },
+    {
+     "p": "How full the model's context window is, as a percentage of the model's window, with a marker where automatic summarizing starts. Expand **Breakdown** to see the tokens per category: system prompt, instructions, memory, tool definitions, summary of earlier turns, your messages, agent replies, tool calls and tool results. Figures are estimates."
+    },
+    {
+     "h": "Changes"
+    },
+    {
+     "p": "Files the agent added (A), modified (M) or deleted (D) since the session started or since you last marked them reviewed, with added and removed line counts. Click a file to open a side-by-side line diff. **Download all** downloads the workspace; **Mark reviewed** clears the list and counts new changes from now on (files are not changed). Very large workspaces are compared by size and time only, and binary or large files show no line diff."
+    },
+    {
+     "h": "Outputs"
+    },
+    {
+     "p": "What the current or last run is doing: each tool call with its status (running, done, failed), how long it took and its output, plus verify command results. Newest first."
+    }
+   ]
+  },
+  {
+   "id": "search",
+   "title": "Search",
+   "blocks": [
+    {
+     "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts and library files, newest first. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**."
+    }
+   ]
+  },
+  {
+   "id": "projects",
+   "title": "Projects",
+   "blocks": [
+    {
+     "p": "A project groups related sessions and gives them shared settings. Create one with **New project**, then open it."
+    },
+    {
+     "table": {
+      "head": [
+       "Tab",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "Sessions",
+        "Sessions in the project. **New session in project** starts one with the project preselected."
+       ],
+       [
+        "Instructions",
+        "Added to the system prompt of every session in the project: conventions, build and test commands, things to avoid."
+       ],
+       [
+        "Memory",
+        "Notes that carry over between sessions, e.g. known issues or decisions. Only you edit memory; the agent reads it."
+       ],
+       [
+        "Settings",
+        "Name, description, default model, verify commands, auto-approved tools and tools turned off for every session."
+       ],
+       [
+        "Delete",
+        "Deletes the project. Its sessions are kept and moved out of it; schedules that target it are deleted."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Move an existing session into a project with **Move to project** in the session's ⋯ menu."
+    }
+   ]
+  },
+  {
+   "id": "library",
+   "title": "Your library",
+   "blocks": [
+    {
+     "p": "Your library is private: other users and administrators can't browse it."
+    },
+    {
+     "ul": [
+      "**Prompts**: save prompts you reuse. **Use** opens New with the prompt filled in; you can also insert a saved prompt from the New page, a session's composer or a schedule.",
+      "**Files**: upload files (datasets, config templates…), download them, or **Copy to session** to place a copy in a session's `/workspace`. Save a file from a session with **Save** in the Workspace files browser."
+     ]
+    },
+    {
+     "p": "Your administrator sets the maximum file size and number of items."
+    }
+   ]
+  },
+  {
+   "id": "plugins",
+   "title": "Plugins",
+   "blocks": [
+    {
+     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files` and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`."
+    },
+    {
+     "p": "Each tool shows the policy decision for your role: **Runs automatically**, **Asks for approval** or **Blocked**. Some rules depend on the input (for example a specific command), so a tool can be allowed for some calls and ask for others. Administrators configure tools and MCP servers."
+    }
+   ]
+  },
+  {
+   "id": "scheduled",
+   "title": "Scheduled",
+   "blocks": [
+    {
+     "p": "Run a prompt automatically. Click **New schedule** and fill in:"
+    },
+    {
+     "ul": [
+      "**Name** and **Prompt** (you can insert a saved prompt).",
+      "**When**: a preset or **Custom (cron)**: five fields, minute hour day-of-month month day-of-week, e.g. `30 6 * * 1-5` for 06:30 on weekdays. Aliases: `@hourly`, `@daily`, `@weekly`, `@monthly`. Runs can't be closer together than the server minimum (15 minutes by default).",
+      "**Time zone**: defaults to your browser's zone; daylight saving time is handled.",
+      "**Where it runs**: a new session each run (optionally in a project, with a model), or a new message in an existing session.",
+      "**When a tool needs approval**: nobody is watching a scheduled run, so the default **Deny** refuses tool calls that need approval and lets the agent carry on. **Wait** pauses until you approve or the approval expires.",
+      "**Enabled**: paused schedules keep their settings."
+     ]
+    },
+    {
+     "p": "The list shows the next run, the last run (click it to open the session) and any error. **Run now** starts a run immediately. If a schedule's owner is disabled or loses permission, the schedule is turned off."
+    }
+   ]
+  },
+  {
+   "id": "explore",
+   "title": "Explore",
+   "blocks": [
+    {
+     "p": "**Templates** are starting points for common tasks: fixing failing tests, writing tests, explaining a codebase, reviewing a change, upgrading dependencies, summarizing a data file, plus any your administrator added. Filter by category and click **Use template** to fill in the New page, where you can edit it before starting."
+    },
+    {
+     "p": "**Models** lists the models available to you with their context window and whether prompt caching is on."
+    }
+   ]
+  },
+  {
+   "id": "keys",
+   "title": "API keys and the CLI",
+   "blocks": [
+    {
+     "p": "API keys let scripts and the `harness` command-line tool act as you. Open **API keys** from the account menu, click **Create key**, and copy the key immediately: it is shown only once. Revoke keys you no longer use. Keys have the same permissions as your account."
+    }
+   ]
+  },
+  {
+   "id": "cli",
+   "title": "Command-line tool",
+   "blocks": [
+    {
+     "p": "The `harness` CLI talks to the same server. Set `HARNESS_SERVER` and `HARNESS_TOKEN` to override saved credentials."
+    },
+    {
+     "table": {
+      "head": [
+       "Command",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "harness login [-server URL] [-provider NAME]",
+        "Sign in with SSO through the browser."
+       ],
+       [
+        "harness login -code CODE",
+        "Finish an SSO sign-in with a one-time code."
+       ],
+       [
+        "harness login -api-key",
+        "Sign in with an API key read from stdin."
+       ],
+       [
+        "harness logout",
+        "Forget saved credentials."
+       ],
+       [
+        "harness whoami",
+        "Show the signed-in user."
+       ],
+       [
+        "harness models",
+        "List models."
+       ],
+       [
+        "harness sessions [-all]",
+        "List sessions."
+       ],
+       [
+        "harness new -model ALIAS [-title T] [-verify CMD]... [-auto-approve TOOL]... [-system TEXT]",
+        "Create a session."
+       ],
+       [
+        "harness chat SESSION_ID MESSAGE",
+        "Send a message and stream progress, prompting for approvals."
+       ],
+       [
+        "harness run -model ALIAS [-verify CMD]... MESSAGE",
+        "Create a session and send a message."
+       ],
+       [
+        "harness watch SESSION_ID",
+        "Stream a session's events."
+       ],
+       [
+        "harness cancel SESSION_ID",
+        "Stop the current run."
+       ],
+       [
+        "harness approve APPROVAL_ID [reason]",
+        "Approve a tool call."
+       ],
+       [
+        "harness deny APPROVAL_ID [reason]",
+        "Deny a tool call."
+       ],
+       [
+        "harness history SESSION_ID",
+        "Print the transcript."
+       ],
+       [
+        "harness files SESSION_ID [DIR]",
+        "List a workspace folder."
+       ],
+       [
+        "harness upload SESSION_ID LOCAL [REMOTE]",
+        "Upload a file, or a folder as a tar.gz."
+       ],
+       [
+        "harness download SESSION_ID REMOTE [LOCAL]",
+        "Download one file (never overwrites)."
+       ],
+       [
+        "harness download-all [-path DIR] SESSION_ID [LOCAL_DIR]",
+        "Download the workspace into a new folder."
+       ],
+       [
+        "harness keys [create NAME [-ttl-days N] | revoke ID]",
+        "List, create or revoke API keys."
+       ],
+       [
+        "harness users",
+        "List users (admin)."
+       ],
+       [
+        "harness user-add EMAIL ROLE",
+        "Create a user (admin)."
+       ],
+       [
+        "harness user-set ID [-role R] [-disabled true|false]",
+        "Change a user's role or disable them (admin)."
+       ],
+       [
+        "harness audit",
+        "Show the audit log (admin)."
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "roles",
+   "title": "Roles",
+   "blocks": [
+    {
+     "table": {
+      "head": [
+       "Role",
+       "Can"
+      ],
+      "rows": [
+       [
+        "viewer",
+        "Sign in, view own sessions, manage own API keys."
+       ],
+       [
+        "operator",
+        "Everything a viewer can, plus create and run sessions, approve own tool calls, and use projects, the library and schedules."
+       ],
+       [
+        "admin",
+        "Everything, plus manage users, read the audit log, and view and act on every user's sessions and schedules."
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "shortcuts",
+   "title": "Keyboard shortcuts",
+   "blocks": [
+    {
+     "table": {
+      "head": [
+       "Keys",
+       "Action"
+      ],
+      "rows": [
+       [
+        "Ctrl+B / ⌘B",
+        "Hide or show the left sidebar"
+       ],
+       [
+        "Ctrl+. / ⌘.",
+        "Hide or show the session rail"
+       ],
+       [
+        "Ctrl+K / ⌘K",
+        "Search"
+       ],
+       [
+        "Ctrl+Enter",
+        "Start (on New)"
+       ],
+       [
+        "Enter / Shift+Enter",
+        "Send / new line (in a session)"
+       ],
+       [
+        "Esc",
+        "Close menus and dialogs"
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "appearance",
+   "title": "Appearance and preferences",
+   "blocks": [
+    {
+     "p": "Choose System, Light or Dark in the account menu. Theme, hidden menu items and their order, sidebar and rail visibility and collapsed rail cards are saved to your account on the server, not in the browser."
+    }
+   ]
+  }
+ ],
+ "admin": [
+  {
+   "id": "overview",
+   "title": "Administration overview",
+   "blocks": [
+    {
+     "p": "This guide covers deployment, configuration, users, security and the API. For everyday use see the user help. Admins open the **Admin** page from the account menu."
+    },
+    {
+     "table": {
+      "head": [
+       "Admin page tab",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "Users",
+        "Create users, change roles (viewer, operator, admin) and disable accounts. Disabling a user or changing their role revokes their tokens."
+       ],
+       [
+        "Audit log",
+        "Security-relevant actions with actor, target, IP and details. Filter by action."
+       ],
+       [
+        "All schedules",
+        "Every user's schedules; enable or disable them."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Admins can also list every session (**All** in Sessions with the admin toggle), search every user's sessions, and act on other users' sessions and approvals. Users' libraries stay private, even from admins."
+    }
+   ]
+  },
+  {
+   "id": "deploy",
+   "title": "Running the server",
+   "blocks": [
+    {
+     "code": "export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)\nharness-server -config harness.yaml            # serve\nharness-server -config harness.yaml migrate    # run migrations and exit\nharness-server -config harness.yaml bootstrap -email you@example.com [-key-name NAME]"
+    },
+    {
+     "ul": [
+      "`-config` (default harness.yaml) and `-json-logs`.",
+      "`migrate` applies database migrations and exits. Migrations also run at start-up.",
+      "`bootstrap` creates the first admin (or reuses an existing admin) and prints a 30-day API key. It refuses to promote an existing non-admin.",
+      "`HARNESS_TOKEN_PEPPER` (or the variable named in `auth.token_pepper_env`) is required: tokens are stored as HMAC-SHA256 with this secret. Keep it stable; changing it invalidates every token."
+     ]
+    },
+    {
+     "p": "Several replicas can share one Postgres or MySQL database. Use the redis or database rate-limit backend so limits are shared. Each due schedule fires once across replicas."
+    }
+   ]
+  },
+  {
+   "id": "config",
+   "title": "Configuration reference",
+   "blocks": [
+    {
+     "p": "All settings live in the YAML file passed with `-config`. Secrets are never put in the file: settings ending in `_env` name an environment variable instead. `[]` marks a list item."
+    },
+    {
+     "table": {
+      "head": [
+       "Key",
+       "Meaning"
+      ],
+      "rows": [
+       [
+        "server.addr",
+        "Listen address. Default `127.0.0.1:8080`."
+       ],
+       [
+        "server.public_url",
+        "External URL, used for OIDC redirects and secure cookies."
+       ],
+       [
+        "server.tls_cert_file",
+        "TLS certificate. Without TLS, terminate TLS in a proxy."
+       ],
+       [
+        "server.tls_key_file",
+        "TLS key."
+       ],
+       [
+        "server.max_body_bytes",
+        "Max JSON request body. Default 4 MiB."
+       ],
+       [
+        "server.max_upload_bytes",
+        "Max upload (workspace and library). Default 100 MiB."
+       ],
+       [
+        "server.max_workspace_bytes",
+        "Max size of an extracted archive upload. Default 1 GiB."
+       ],
+       [
+        "server.trust_proxy_headers",
+        "Trust X-Forwarded-For for client IPs. Only behind a trusted proxy."
+       ],
+       [
+        "database.driver",
+        "`sqlite` (default), `postgres` or `mysql`."
+       ],
+       [
+        "database.dsn",
+        "Connection string. Default `file:harness.db`."
+       ],
+       [
+        "auth.oidc",
+        "List of SSO providers."
+       ],
+       [
+        "auth.oidc[].name",
+        "Label, e.g. okta, entra, google."
+       ],
+       [
+        "auth.oidc[].issuer",
+        "OIDC issuer URL."
+       ],
+       [
+        "auth.oidc[].client_id",
+        "Client ID."
+       ],
+       [
+        "auth.oidc[].client_secret_env",
+        "Environment variable holding the client secret."
+       ],
+       [
+        "auth.oidc[].scopes",
+        "Extra scopes."
+       ],
+       [
+        "auth.oidc[].allowed_domains",
+        "Only these email domains may sign in."
+       ],
+       [
+        "auth.oidc[].groups_claim",
+        "Token claim that lists groups."
+       ],
+       [
+        "auth.oidc[].role_mapping",
+        "Group → role map. The highest mapped role wins."
+       ],
+       [
+        "auth.oidc[].default_role",
+        "Role for users with no mapped group; empty denies them."
+       ],
+       [
+        "auth.session_ttl",
+        "Web and CLI session lifetime. Default 12h."
+       ],
+       [
+        "auth.bootstrap_admin_emails",
+        "Emails that become admin on first SSO sign-in."
+       ],
+       [
+        "auth.token_pepper_env",
+        "Environment variable with the HMAC secret for stored tokens. Default `HARNESS_TOKEN_PEPPER`; the server refuses to start without it."
+       ],
+       [
+        "providers",
+        "LLM providers."
+       ],
+       [
+        "providers[].name",
+        "Name referenced by models."
+       ],
+       [
+        "providers[].type",
+        "anthropic, openai, ollama, bedrock, vertex, vertex-claude or langchain."
+       ],
+       [
+        "providers[].base_url",
+        "API base URL override."
+       ],
+       [
+        "providers[].api_key_env",
+        "Environment variable with the API key."
+       ],
+       [
+        "providers[].region",
+        "AWS region (bedrock)."
+       ],
+       [
+        "providers[].project",
+        "GCP project (vertex)."
+       ],
+       [
+        "providers[].location",
+        "GCP location (vertex)."
+       ],
+       [
+        "providers[].model_provider",
+        "Upstream provider (langchain only)."
+       ],
+       [
+        "providers[].timeout",
+        "Request timeout."
+       ],
+       [
+        "providers[].max_retries",
+        "Retries on transient errors."
+       ],
+       [
+        "models",
+        "Models users can choose."
+       ],
+       [
+        "models[].alias",
+        "Name shown to users."
+       ],
+       [
+        "models[].provider",
+        "Provider name."
+       ],
+       [
+        "models[].model",
+        "Provider model ID."
+       ],
+       [
+        "models[].max_tokens",
+        "Max output tokens. Default 4096."
+       ],
+       [
+        "models[].context_window",
+        "Context window in tokens. Default 128000; drives compaction and the Context card."
+       ],
+       [
+        "models[].allowed_roles",
+        "Roles that may use the model; empty means all."
+       ],
+       [
+        "models[].prompt_cache",
+        "Prompt caching (default on where supported)."
+       ],
+       [
+        "agent.max_iterations",
+        "Model calls per run. Default 50."
+       ],
+       [
+        "agent.max_tool_output_bytes",
+        "Tool output kept per call. Default 64 KiB."
+       ],
+       [
+        "agent.compaction_ratio",
+        "Summarize older messages past this fraction of the context window. Default 0.75."
+       ],
+       [
+        "agent.keep_recent_messages",
+        "Messages never summarized. Default 10."
+       ],
+       [
+        "agent.max_verify_attempts",
+        "Verify-and-fix rounds per run. Default 3."
+       ],
+       [
+        "agent.approval_timeout",
+        "Unanswered approvals expire after this. Default 15m."
+       ],
+       [
+        "agent.run_timeout",
+        "Max run duration. Default 1h."
+       ],
+       [
+        "agent.system_prompt",
+        "Replaces the built-in base system prompt."
+       ],
+       [
+        "agent.disable_streaming",
+        "Turn off token streaming."
+       ],
+       [
+        "sandbox.mode",
+        "docker (default), kubernetes, firecracker, local (no isolation; development only) or none (no commands)."
+       ],
+       [
+        "sandbox.image",
+        "Container image for commands. Default alpine:3.20."
+       ],
+       [
+        "sandbox.memory",
+        "Memory limit. Default 512m."
+       ],
+       [
+        "sandbox.cpus",
+        "CPU limit. Default 1."
+       ],
+       [
+        "sandbox.pids_limit",
+        "Process limit. Default 256."
+       ],
+       [
+        "sandbox.network",
+        "none (default) or bridge."
+       ],
+       [
+        "sandbox.timeout",
+        "Per-command timeout. Default 2m."
+       ],
+       [
+        "sandbox.workspace_root",
+        "Where workspaces live. Default ./workspaces. Change baselines are kept in its `.baselines` folder, which is never mounted into sandboxes."
+       ],
+       [
+        "sandbox.runtime",
+        "Docker runtime or Kubernetes RuntimeClass, e.g. runsc (gVisor)."
+       ],
+       [
+        "sandbox.kubernetes.namespace",
+        "Namespace for command pods."
+       ],
+       [
+        "sandbox.kubernetes.api_server",
+        "API server URL; default in-cluster."
+       ],
+       [
+        "sandbox.kubernetes.token_env",
+        "Environment variable with a bearer token."
+       ],
+       [
+        "sandbox.kubernetes.token_file",
+        "Token file; default the service account token."
+       ],
+       [
+        "sandbox.kubernetes.ca_file",
+        "CA bundle for the API server."
+       ],
+       [
+        "sandbox.kubernetes.workspace_pvc",
+        "PVC holding workspaces (mounted with a per-session subPath)."
+       ],
+       [
+        "sandbox.kubernetes.service_account",
+        "Service account for command pods (no token is mounted)."
+       ],
+       [
+        "sandbox.kubernetes.node_selector",
+        "Node selector for command pods."
+       ],
+       [
+        "sandbox.kubernetes.run_as_user",
+        "UID for command pods. Default the server UID, or 65534 if root."
+       ],
+       [
+        "sandbox.firecracker.binary",
+        "Firecracker binary."
+       ],
+       [
+        "sandbox.firecracker.jailer",
+        "Jailer binary (strongly recommended)."
+       ],
+       [
+        "sandbox.firecracker.kernel",
+        "Guest kernel."
+       ],
+       [
+        "sandbox.firecracker.rootfs",
+        "Guest root filesystem with fc-agent."
+       ],
+       [
+        "sandbox.firecracker.chroot_base",
+        "Jailer chroot base."
+       ],
+       [
+        "sandbox.firecracker.uid",
+        "Jailer UID."
+       ],
+       [
+        "sandbox.firecracker.gid",
+        "Jailer GID."
+       ],
+       [
+        "sandbox.firecracker.state_dir",
+        "Sockets and per-VM files when not using the jailer."
+       ],
+       [
+        "tools.http_fetch.enabled",
+        "Enable the http_fetch tool."
+       ],
+       [
+        "tools.http_fetch.allowed_hosts",
+        "Hosts http_fetch may reach. Private addresses are always blocked."
+       ],
+       [
+        "rate_limit.backend",
+        "auto, memory, redis or database."
+       ],
+       [
+        "rate_limit.redis_url_env",
+        "Environment variable with a redis:// URL."
+       ],
+       [
+        "rate_limit.fail_closed",
+        "Reject requests when the shared limiter is down (default: allow and log)."
+       ],
+       [
+        "rate_limit.requests_per_minute",
+        "Per-user API requests. Default 120."
+       ],
+       [
+        "rate_limit.burst",
+        "Burst allowance. Default 30."
+       ],
+       [
+        "rate_limit.tokens_per_day",
+        "Per-user model tokens per day; 0 is unlimited."
+       ],
+       [
+        "rate_limit.max_concurrent_runs",
+        "Per-user concurrent runs. Default 4."
+       ],
+       [
+        "policy.rules",
+        "Ordered tool rules; the first match wins."
+       ],
+       [
+        "policy.rules[].tool",
+        "Tool name or `*`."
+       ],
+       [
+        "policy.rules[].match",
+        "Regex over the tool's main argument (e.g. the command)."
+       ],
+       [
+        "policy.rules[].decision",
+        "allow, ask or deny."
+       ],
+       [
+        "policy.rules[].roles",
+        "Roles the rule applies to; empty means all."
+       ],
+       [
+        "policy.default",
+        "Decision when no rule matches. Default ask."
+       ],
+       [
+        "mcp_servers",
+        "MCP servers whose tools the agent can use."
+       ],
+       [
+        "mcp_servers[].name",
+        "Name; tools appear as mcp__name__tool."
+       ],
+       [
+        "mcp_servers[].transport",
+        "http (streamable HTTP) or stdio."
+       ],
+       [
+        "mcp_servers[].url",
+        "HTTP endpoint (https, or http on loopback)."
+       ],
+       [
+        "mcp_servers[].headers_env",
+        "Header → environment variable map for secrets."
+       ],
+       [
+        "mcp_servers[].image",
+        "Container image for a stdio server."
+       ],
+       [
+        "mcp_servers[].command",
+        "Command for a stdio server."
+       ],
+       [
+        "mcp_servers[].env_from",
+        "Server env var → host env var map."
+       ],
+       [
+        "mcp_servers[].network",
+        "none (default) or bridge."
+       ],
+       [
+        "mcp_servers[].memory",
+        "Memory limit. Default 512m."
+       ],
+       [
+        "mcp_servers[].cpus",
+        "CPU limit. Default 1."
+       ],
+       [
+        "mcp_servers[].allow_unsandboxed",
+        "Run a stdio server on the host without a container. Development only."
+       ],
+       [
+        "mcp_servers[].allowed_roles",
+        "Roles that see the server; empty means all."
+       ],
+       [
+        "mcp_servers[].tools",
+        "Allowlist of tool names; empty means all."
+       ],
+       [
+        "mcp_servers[].trust_annotations",
+        "Honour the server's read-only hints in policy. Off by default."
+       ],
+       [
+        "mcp_servers[].timeout",
+        "Call timeout. Default 60s."
+       ],
+       [
+        "mcp_servers[].required",
+        "Fail startup if the server can't be reached."
+       ],
+       [
+        "library.root",
+        "Where library files are stored. Default ./library."
+       ],
+       [
+        "library.max_file_bytes",
+        "Max library file size. Default 25 MiB."
+       ],
+       [
+        "library.max_items",
+        "Max library items per user. Default 500."
+       ],
+       [
+        "scheduler.disabled",
+        "Turn off scheduled runs on this replica (schedules can still be edited)."
+       ],
+       [
+        "scheduler.poll_interval",
+        "How often due schedules are checked. Default 30s."
+       ],
+       [
+        "scheduler.min_interval",
+        "Shortest allowed gap between runs. Default 15m."
+       ],
+       [
+        "scheduler.max_per_user",
+        "Schedules per user. Default 20."
+       ],
+       [
+        "templates",
+        "Extra templates shown in Explore, after the built-in ones."
+       ],
+       [
+        "templates[].name",
+        "Template name."
+       ],
+       [
+        "templates[].description",
+        "Short description."
+       ],
+       [
+        "templates[].category",
+        "Category for filtering."
+       ],
+       [
+        "templates[].prompt",
+        "The task text."
+       ],
+       [
+        "templates[].system_prompt",
+        "Session instructions to prefill."
+       ],
+       [
+        "templates[].verify_commands",
+        "Verify commands to prefill."
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "roles-admin",
+   "title": "Roles and permissions",
+   "blocks": [
+    {
+     "table": {
+      "head": [
+       "Role",
+       "Permissions"
+      ],
+      "rows": [
+       [
+        "viewer",
+        "models:list, session:read:own, apikeys:manage:own"
+       ],
+       [
+        "operator",
+        "viewer + session:create, session:run:own, session:delete:own, approval:decide:own"
+       ],
+       [
+        "admin",
+        "all, including users:manage, audit:read, session:read:all, session:admin:all, approval:decide:all"
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Resources owned by another user answer 404 rather than 403, so IDs can't be probed."
+    }
+   ]
+  },
+  {
+   "id": "policy",
+   "title": "Tool policy and approvals",
+   "blocks": [
+    {
+     "p": "Every tool call, including MCP tools, is checked against `policy.rules` in order; the first match decides allow, ask or deny, otherwise `policy.default`. \"ask\" pauses the run and shows an approval card. Sessions and projects can auto-approve \"ask\" tools for themselves, but never override \"deny\". Users can also turn tools off per session or project, which hides them from the model."
+    },
+    {
+     "code": "policy:\n  default: ask\n  rules:\n    - {tool: read_file, decision: allow}\n    - {tool: bash, match: '^(go|npm) test', decision: allow}\n    - {tool: bash, match: 'curl|wget', decision: deny}\n    - {tool: '*', roles: [viewer], decision: deny}"
+    }
+   ]
+  },
+  {
+   "id": "scheduler-admin",
+   "title": "Scheduled runs",
+   "blocks": [
+    {
+     "p": "Each replica checks for due schedules every `scheduler.poll_interval` and claims a schedule with a compare-and-swap, so it runs once. Missed runs (server down) fire once, not once per missed slot. Runs are unattended: by default tool calls that need approval are denied and audited. Before every run the owner is re-checked; if they are disabled, lost permission, or the target session is gone, the schedule is disabled with an error. Set `scheduler.disabled: true` on replicas that shouldn't run schedules."
+    }
+   ]
+  },
+  {
+   "id": "security",
+   "title": "Security model",
+   "blocks": [
+    {
+     "ul": [
+      "Commands run only in the sandbox; file tools are confined to the workspace with `os.Root`, so symlinks and `..` can't escape.",
+      "Change-tracking baselines are stored outside the workspace mounts, so the agent can't tamper with them.",
+      "Project memory and instructions are written only by users, never by the agent, to prevent persistent prompt injection.",
+      "The library is private to each user; files are stored under a per-user root with validated names.",
+      "Web sessions use HttpOnly cookies plus CSRF protection; the UI has a strict Content Security Policy and never renders untrusted HTML.",
+      "Preferences are stored on the server, validated as a small JSON object, and never in browser storage.",
+      "Search escapes wildcards and returns only the caller's data unless an admin asks for all.",
+      "Rate limits apply per user and per IP for sign-in endpoints."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "audit",
+   "title": "Audit events",
+   "blocks": [
+    {
+     "p": "Actions recorded in the audit log:"
+    },
+    {
+     "ul": [
+      "`apikey.bootstrap`, `apikey.create`, `apikey.revoke`",
+      "`auth.web_login`, `auth.sso_login`, `auth.sso_state_mismatch`, `auth.logout`",
+      "`approval.approved`, `approval.denied`, `tool.denied` (blocked by policy, or needing approval in an unattended run)",
+      "`session.create`, `session.update`, `session.delete`, `session.run`, `session.cancel`, `session.changes_reviewed`",
+      "`project.create`, `project.update`, `project.delete`",
+      "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
+      "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
+      "`user.create`, `user.update`",
+      "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive` (and `_failed` variants)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "api",
+   "title": "HTTP API",
+   "blocks": [
+    {
+     "p": "Authenticate with `Authorization: Bearer <api key>`. Browser requests use the session cookie and must send `X-CSRF-Token`. Errors are JSON `{\"error\": \"...\"}`."
+    },
+    {
+     "table": {
+      "head": [
+       "Route",
+       "Description"
+      ],
+      "rows": [
+       [
+        "POST /auth/web/login",
+        "Sign in to the web UI with an API key; sets the session and CSRF cookies. Rate-limited per IP."
+       ],
+       [
+        "GET /healthz",
+        "Liveness probe."
+       ],
+       [
+        "GET /readyz",
+        "Readiness probe (database reachable)."
+       ],
+       [
+        "GET /auth/providers",
+        "Configured SSO providers."
+       ],
+       [
+        "GET /auth/oidc/{provider}/login",
+        "Start an OIDC sign-in. Rate-limited per IP."
+       ],
+       [
+        "GET /auth/oidc/callback",
+        "OIDC redirect target. Rate-limited per IP."
+       ],
+       [
+        "POST /auth/exchange",
+        "Exchange a one-time CLI code for a token. Rate-limited per IP."
+       ],
+       [
+        "POST /auth/logout",
+        "Revoke the current token."
+       ],
+       [
+        "GET /v1/me",
+        "Current user, auth method and token usage today."
+       ],
+       [
+        "GET /v1/me/prefs",
+        "UI preferences."
+       ],
+       [
+        "PUT /v1/me/prefs",
+        "Replace UI preferences (JSON object, max 16 KiB)."
+       ],
+       [
+        "GET /v1/models",
+        "Models the caller may use."
+       ],
+       [
+        "GET /v1/apikeys",
+        "Caller's API keys."
+       ],
+       [
+        "POST /v1/apikeys",
+        "Create an API key (returned once)."
+       ],
+       [
+        "DELETE /v1/apikeys/{id}",
+        "Revoke an API key."
+       ],
+       [
+        "GET /v1/search",
+        "Search sessions, messages, projects and library (?q=, 2–200 chars; ?all=true for admins)."
+       ],
+       [
+        "GET /v1/plugins",
+        "Tools with policy decisions, and MCP servers."
+       ],
+       [
+        "GET /v1/explore",
+        "Models and templates."
+       ],
+       [
+        "GET /v1/sessions",
+        "List sessions (?limit=, ?all=true for admins)."
+       ],
+       [
+        "POST /v1/sessions",
+        "Create a session (title, model, project_id, config)."
+       ],
+       [
+        "GET /v1/sessions/{id}",
+        "Session details."
+       ],
+       [
+        "PATCH /v1/sessions/{id}",
+        "Rename, move to a project, or change config (system_prompt, verify_commands, auto_approve, disabled_tools)."
+       ],
+       [
+        "DELETE /v1/sessions/{id}",
+        "Delete a session, its history, workspace and change baseline."
+       ],
+       [
+        "POST /v1/sessions/{id}/messages",
+        "Send a message and start a run (409 if one is active)."
+       ],
+       [
+        "POST /v1/sessions/{id}/cancel",
+        "Cancel the active run."
+       ],
+       [
+        "GET /v1/sessions/{id}/messages",
+        "Transcript."
+       ],
+       [
+        "GET /v1/sessions/{id}/events",
+        "Events as JSON, or a Server-Sent Events stream with Accept: text/event-stream (?after=seq)."
+       ],
+       [
+        "GET /v1/sessions/{id}/approvals",
+        "Approvals (?status=pending)."
+       ],
+       [
+        "GET /v1/sessions/{id}/environment",
+        "Session rail: sandbox, workspace, model, instructions, memory and tools."
+       ],
+       [
+        "GET /v1/sessions/{id}/context",
+        "Session rail: context window usage by category."
+       ],
+       [
+        "GET /v1/sessions/{id}/changes",
+        "Session rail: changed files with line counts."
+       ],
+       [
+        "GET /v1/sessions/{id}/changes/diff",
+        "Line diff of one file (?path=)."
+       ],
+       [
+        "POST /v1/sessions/{id}/changes/reset",
+        "Mark changes reviewed (new baseline); audited."
+       ],
+       [
+        "GET /v1/sessions/{id}/files",
+        "List a workspace folder (?path=)."
+       ],
+       [
+        "GET /v1/sessions/{id}/files/content",
+        "Download a workspace file (?path=)."
+       ],
+       [
+        "PUT /v1/sessions/{id}/files/content",
+        "Upload a workspace file (?path=, raw body)."
+       ],
+       [
+        "GET /v1/sessions/{id}/archive",
+        "Download the workspace (or ?path=) as tar.gz."
+       ],
+       [
+        "POST /v1/sessions/{id}/archive",
+        "Upload and extract a tar.gz into the workspace."
+       ],
+       [
+        "POST /v1/approvals/{id}",
+        "Approve or deny a tool call (decision, reason)."
+       ],
+       [
+        "GET /v1/projects",
+        "List projects."
+       ],
+       [
+        "POST /v1/projects",
+        "Create a project."
+       ],
+       [
+        "GET /v1/projects/{id}",
+        "A project and its sessions."
+       ],
+       [
+        "PATCH /v1/projects/{id}",
+        "Update name, description, instructions, memory, default_model or config."
+       ],
+       [
+        "DELETE /v1/projects/{id}",
+        "Delete a project (sessions are kept; its schedules are deleted)."
+       ],
+       [
+        "GET /v1/library",
+        "List library items (?kind=prompt|file)."
+       ],
+       [
+        "POST /v1/library/prompts",
+        "Save a prompt."
+       ],
+       [
+        "PUT /v1/library/files",
+        "Upload a library file (?name=, raw body)."
+       ],
+       [
+        "POST /v1/library/files/from-session",
+        "Save a workspace file to the library."
+       ],
+       [
+        "PATCH /v1/library/{id}",
+        "Edit a library item."
+       ],
+       [
+        "DELETE /v1/library/{id}",
+        "Delete a library item."
+       ],
+       [
+        "GET /v1/library/{id}/content",
+        "Download a library file."
+       ],
+       [
+        "POST /v1/library/{id}/copy-to-session",
+        "Copy a library file into a session workspace."
+       ],
+       [
+        "GET /v1/schedules",
+        "List schedules (?all=true for admins)."
+       ],
+       [
+        "POST /v1/schedules",
+        "Create a schedule."
+       ],
+       [
+        "PATCH /v1/schedules/{id}",
+        "Edit, enable or disable a schedule."
+       ],
+       [
+        "DELETE /v1/schedules/{id}",
+        "Delete a schedule."
+       ],
+       [
+        "POST /v1/schedules/{id}/run",
+        "Run a schedule now; returns the session_id."
+       ],
+       [
+        "GET /v1/admin/users",
+        "List users."
+       ],
+       [
+        "POST /v1/admin/users",
+        "Create a user."
+       ],
+       [
+        "PATCH /v1/admin/users/{id}",
+        "Change a user's role or disable them (revokes their tokens)."
+       ],
+       [
+        "GET /v1/admin/audit",
+        "Audit log, newest first (?limit=)."
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "maintaining-help",
+   "title": "Keeping help current",
+   "blocks": [
+    {
+     "p": "Help lives in `internal/server/ui/help.json`. Tests fail if an API route, a config key, a CLI command or a sidebar item is missing from it, so update it with every feature change."
+    }
+   ]
+  }
+ ]
+}
