@@ -211,12 +211,28 @@ func (t *subagentTool) Spec() llm.ToolSpec {
 	if ms := t.s.toolModels(); len(ms) > 1 {
 		fmt.Fprintf(&b, "\nmodel (optional) picks another model for the subagent, e.g. a faster one for simple searches: %s. Default: %s.", strings.Join(ms, ", "), t.s.model.Alias)
 	}
-	enum, _ := json.Marshal(names)
-	schema := `{"type":"object","properties":{` +
-		`"agent":{"type":"string","enum":` + string(enum) + `,"description":"Which subagent"},` +
-		`"description":{"type":"string","description":"A short label for the task, 3-8 words"},` +
-		`"task":{"type":"string","description":"The complete task: goal, context, paths, constraints and what to report"},` +
-		`"model":{"type":"string","description":"Optional model alias"}},"required":["agent","description","task"]}`
+	type prop struct {
+		Type        string   `json:"type"`
+		Enum        []string `json:"enum,omitempty"`
+		Description string   `json:"description"`
+	}
+	schema, err := json.Marshal(struct {
+		Type       string          `json:"type"`
+		Properties map[string]prop `json:"properties"`
+		Required   []string        `json:"required"`
+	}{
+		Type: "object",
+		Properties: map[string]prop{
+			"agent":       {Type: "string", Enum: names, Description: "Which subagent"},
+			"description": {Type: "string", Description: "A short label for the task, 3-8 words"},
+			"task":        {Type: "string", Description: "The complete task: goal, context, paths, constraints and what to report"},
+			"model":       {Type: "string", Description: "Optional model alias"},
+		},
+		Required: []string{"agent", "description", "task"},
+	})
+	if err != nil {
+		schema = []byte(`{"type":"object"}`)
+	}
 	return llm.ToolSpec{Name: SubagentToolName, Description: b.String(), InputSchema: json.RawMessage(schema)}
 }
 
