@@ -166,3 +166,30 @@ func TestLineDiffAndHunks(t *testing.T) {
 		t.Fatalf("approx count: %d %d", ad, rm)
 	}
 }
+
+func TestBaselineStoreIsConfined(t *testing.T) {
+	store, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ws, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	outside := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(outside, []byte("hi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(outside)
+	var total int64
+	for _, p := range []string{"../x", "a/../../x", outside} {
+		if _, err := copyIn(ws, p, info, store, &total); err == nil {
+			t.Errorf("copyIn(%q) succeeded; paths outside the roots must fail", p)
+		}
+	}
+	if _, err := readStored(filepath.Dir(outside), "../x"); err == nil {
+		t.Error("readStored escaped the baseline")
+	}
+}

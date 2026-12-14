@@ -101,6 +101,17 @@ func safeRel(p string) bool {
 		!strings.HasPrefix(p, "../") && !strings.ContainsAny(p, "\\\x00")
 }
 
+// readStored reads the baseline copy of p through a root, so p can't
+// reach outside the baseline's files/ directory.
+func readStored(dir, p string) ([]byte, error) {
+	store, err := os.OpenRoot(filepath.Join(dir, "files"))
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	return store.ReadFile(filepath.FromSlash(p))
+}
+
 func validID(sid string) bool {
 	return len(sid) == 32 && strings.Trim(sid, "0123456789abcdef") == ""
 }
@@ -180,14 +191,19 @@ func (t *Tracker) snapshot(dir string, ws *os.Root) error {
 	if err := os.MkdirAll(filepath.Join(tmp, "files"), 0o700); err != nil {
 		return err
 	}
+	store, err := os.OpenRoot(filepath.Join(tmp, "files"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
 	m := &manifest{Taken: time.Now().UTC(), Files: map[string]*entry{}}
 	var total int64
-	err := walk(ws, func(p string, info fs.FileInfo) error {
+	err = walk(ws, func(p string, info fs.FileInfo) error {
 		if len(m.Files) >= MaxEntries {
 			m.Partial = true
 			return fs.SkipAll
 		}
-		e, err := copyIn(ws, p, info, filepath.Join(tmp, "files"), &total)
+		e, err := copyIn(ws, p, info, store, &total)
 		if err != nil {
 			return nil // vanished or unreadable mid-walk: skip
 		}
@@ -239,7 +255,11 @@ func (t *Tracker) Update(sid string, ws *os.Root, paths []string) error {
 			total += e.Size
 		}
 	}
-	files := filepath.Join(dir, "files")
+	store, err := os.OpenRoot(filepath.Join(dir, "files"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
 	for _, p := range paths {
 		if !safeRel(p) {
 			continue
@@ -248,12 +268,12 @@ func (t *Tracker) Update(sid string, ws *os.Root, paths []string) error {
 			total -= old.Size
 		}
 		delete(m.Files, p)
-		_ = os.Remove(filepath.Join(files, filepath.FromSlash(p)))
+		_ = store.Remove(filepath.FromSlash(p))
 		info, err := ws.Lstat(p)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if e, err := copyIn(ws, p, info, files, &total); err == nil {
+		if e, err := copyIn(ws, p, info, store, &total); err == nil {
 			m.Files[p] = e
 		}
 	}
@@ -287,8 +307,9 @@ func walk(ws *os.Root, fn func(p string, info fs.FileInfo) error) error {
 }
 
 // copyIn hashes p and, when small enough and within the byte budget,
-// stores a copy under files/.
-func copyIn(ws *os.Root, p string, info fs.FileInfo, files string, total *int64) (*entry, error) {
+// stores a copy in store (the baseline's files/ directory, opened as a root
+// so no path can reach outside it).
+func copyIn(ws *os.Root, p string, info fs.FileInfo, store *os.Root, total *int64) (*entry, error) {
 	f, err := ws.Open(p)
 	if err != nil {
 		return nil, err
@@ -303,11 +324,13 @@ func copyIn(ws *os.Root, p string, info fs.FileInfo, files string, total *int64)
 		e.SHA256 = hex.EncodeToString(h.Sum(nil))
 		return e, nil
 	}
-	dst := filepath.Join(files, filepath.FromSlash(p))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return nil, err
+	dst := filepath.FromSlash(p)
+	if d := filepath.Dir(dst); d != "." {
+		if err := store.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	out, err := store.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +339,7 @@ func copyIn(ws *os.Root, p string, info fs.FileInfo, files string, total *int64)
 		err = cerr
 	}
 	if err != nil || n > MaxFileBytes {
-		os.Remove(dst)
+		store.Remove(dst)
 		return nil, errors.Join(err, errors.New("changes: file grew during copy"))
 	}
 	e.Size, e.SHA256, e.Stored = n, hex.EncodeToString(h.Sum(nil)), true
@@ -419,7 +442,7 @@ func (t *Tracker) contents(dir string, ws *os.Root, p string, old *entry, status
 			fc.TooLarge = true
 			return "", "", false
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, "files", filepath.FromSlash(p)))
+		raw, err := readStored(dir, p)
 		if err != nil {
 			fc.TooLarge = true
 			return "", "", false
