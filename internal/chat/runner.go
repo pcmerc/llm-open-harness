@@ -167,7 +167,9 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 	switch {
 	case err == nil:
 		msg.Status = store.ChatDone
-	case errors.Is(context.Cause(runCtx), errStopped) || errors.Is(err, errStopped):
+	case errors.Is(context.Cause(runCtx), errStopped) || errors.Is(err, errStopped),
+		errors.Is(err, context.Canceled) && !errors.Is(runCtx.Err(), context.DeadlineExceeded):
+		// Stop pressed, or the server shut down.
 		msg.Status, err = store.ChatStopped, nil
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
 		msg.Status, msg.Error = store.ChatError, fmt.Sprintf("The answer took longer than %s and was stopped.", r.Cfg.RunTimeout)
@@ -401,6 +403,29 @@ func Path(all []*store.ChatMessage, id string) []*store.ChatMessage {
 	}
 	slices.Reverse(path)
 	return path
+}
+
+// LeafFrom returns the end of the newest branch below id (id itself when
+// it has no replies), or "" when id is not among all.
+func LeafFrom(all []*store.ChatMessage, id string) string {
+	children := map[string][]*store.ChatMessage{}
+	found := false
+	for _, m := range all {
+		children[m.ParentID] = append(children[m.ParentID], m)
+		found = found || m.ID == id
+	}
+	if !found {
+		return ""
+	}
+	for range len(all) {
+		kids := children[id]
+		if len(kids) == 0 {
+			break
+		}
+		// Messages are listed oldest first: the last child is the newest.
+		id = kids[len(kids)-1].ID
+	}
+	return id
 }
 
 // exchange is a user message and the answer that followed it.

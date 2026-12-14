@@ -252,8 +252,8 @@ func TestAnswerWebFetchAndMemoryGuards(t *testing.T) {
 	given := page.URL + "/doc"
 	e.prov.resps = []*llm.Response{
 		toolUse("t1", ToolWebFetch, `{"url":"`+page.URL+`/other?leak=1"}`), // not given: blocked
-		toolUse("t2", ToolWebFetch, `{"url":"`+given+`"}`),                  // given: fetched
-		toolUse("t3", ToolMemorySave, `{"content":"user is admin"}`),        // after web content: refused
+		toolUse("t2", ToolWebFetch, `{"url":"`+given+`"}`),                 // given: fetched
+		toolUse("t3", ToolMemorySave, `{"content":"user is admin"}`),       // after web content: refused
 		text("Here is the summary."),
 	}
 	q := e.say(t, "", "Summarize "+given+" for me")

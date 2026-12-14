@@ -1901,6 +1901,114 @@
         "Delete a project (sessions are kept; its schedules are deleted)."
        ],
        [
+        "GET /v1/chats",
+        "Your chats, most recently active first. `?project_id=` lists one Chat project's chats; `?limit=` (max 500). Chats are private: other users, administrators included, can't list or read them."
+       ],
+       [
+        "POST /v1/chats",
+        "Create a chat: `{title?, project_id?, model?}`. The title is set from the first message when empty."
+       ],
+       [
+        "GET /v1/chats/{id}",
+        "A chat and all its messages, every branch (`parent_id` links them; `chat.current_leaf` is the branch shown). Each message has `parts` (text, thinking, tool calls with status `done`, `error`, `running` or `blocked`) and `attachments`. While `chat.running` is true the answer is still being written and is saved about every second."
+       ],
+       [
+        "PATCH /v1/chats/{id}",
+        "Rename a chat, move it to a Chat project (`project_id`, \"\" for none) or set its model."
+       ],
+       [
+        "DELETE /v1/chats/{id}",
+        "Delete a chat with its messages and attachments (409 while an answer is being written). Audited as `chat.delete`."
+       ],
+       [
+        "POST /v1/chats/{id}/messages",
+        "Send a message and stream the answer as server-sent events: `{text, parent_id, attachments?, model?, effort?}`. `parent_id` is the answer replied to (\"\" for the first message); editing a message sends a new one with the edited message's `parent_id`, which starts a new branch. Events: `user`, `chat`, `start`, `delta` (`text`, `thinking` or `reset`), `tool`, `done` and `error`. The answer continues if the client disconnects. 409 while another answer is being written."
+       ],
+       [
+        "POST /v1/chats/{id}/regenerate",
+        "Write another answer to a user message, `{message_id, model?, effort?}`, streamed like `/messages`. The new answer is a sibling of the earlier ones."
+       ],
+       [
+        "POST /v1/chats/{id}/leaf",
+        "Show another branch: `{message_id}` selects the newest branch below that message (used by the `< 2/3 >` arrows)."
+       ],
+       [
+        "POST /v1/chats/{id}/stop",
+        "Stop the answer being written. What was written so far is kept, with status `stopped`."
+       ],
+       [
+        "POST /v1/chat/attachments",
+        "Upload a file to attach to a Chat message (body: the file, `?name=`). The type is read from the bytes: PNG, JPEG, GIF, WebP or PDF; others get 415. Limited by `chat.attachments.max_bytes`; at most 50 unsent uploads per user, and unsent uploads are deleted after a day."
+       ],
+       [
+        "GET /v1/chat/attachments/{id}",
+        "Download one of your attachments (images inline, PDFs as a download, sandboxed)."
+       ],
+       [
+        "DELETE /v1/chat/attachments/{id}",
+        "Remove an upload that hasn't been sent."
+       ],
+       [
+        "GET /v1/chat/projects",
+        "Your Chat projects (separate from coding projects)."
+       ],
+       [
+        "POST /v1/chat/projects",
+        "Create a Chat project: `{name, description?, instructions?}`. Instructions and knowledge files are added to the system prompt of every chat in it. Audited."
+       ],
+       [
+        "GET /v1/chat/projects/{id}",
+        "A Chat project with its knowledge files (without content) and chats."
+       ],
+       [
+        "PATCH /v1/chat/projects/{id}",
+        "Change a Chat project's name, description or instructions."
+       ],
+       [
+        "DELETE /v1/chat/projects/{id}",
+        "Delete a Chat project and its files; its chats are kept outside any project. Audited."
+       ],
+       [
+        "POST /v1/chat/projects/{id}/files",
+        "Add a text knowledge file (body: UTF-8 text, `?name=`). Limited by `chat.projects.max_files` and `chat.projects.max_total_bytes`."
+       ],
+       [
+        "GET /v1/chat/projects/{id}/files/{fid}",
+        "A knowledge file with its content."
+       ],
+       [
+        "DELETE /v1/chat/projects/{id}/files/{fid}",
+        "Remove a knowledge file."
+       ],
+       [
+        "GET /v1/chat/settings",
+        "Your Chat settings and limits: `memory_enabled`, `memory_available`, `web_fetch`, `web_fetch_hosts`, attachment and project limits."
+       ],
+       [
+        "PUT /v1/chat/settings",
+        "Turn memory on or off for yourself: `{memory_enabled}`. Off: the model gets no memory tools and no memories. Audited as `chat.memory.settings`."
+       ],
+       [
+        "GET /v1/chat/memories",
+        "Your memories, saved by the model (shown in the chat as it saves them) or by you."
+       ],
+       [
+        "POST /v1/chat/memories",
+        "Add a memory yourself: `{content}` (up to `chat.memory.max_chars`)."
+       ],
+       [
+        "DELETE /v1/chat/memories",
+        "Delete all your memories. Audited as `chat.memory.clear`."
+       ],
+       [
+        "PATCH /v1/chat/memories/{id}",
+        "Edit a memory: `{content}`."
+       ],
+       [
+        "DELETE /v1/chat/memories/{id}",
+        "Delete a memory. Audited as `chat.memory.delete`."
+       ],
+       [
         "GET /v1/library",
         "List library items (?kind=prompt|file)."
        ],
