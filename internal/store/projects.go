@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/pcmerc/llm-open-harness/internal/config"
 )
 
 // ProjectConfig holds defaults applied to sessions in a project.
@@ -18,6 +20,8 @@ type ProjectConfig struct {
 	// Repo is the Git repository new sessions in the project work on
 	// (git.enabled), unless the session names its own.
 	Repo *RepoSpec `json:"repo,omitempty"`
+	// Subagents are the project's own named subagents.
+	Subagents []config.SubagentDef `json:"subagents,omitempty"`
 }
 
 // RepoSpec names a repository on a configured Git host, and optionally

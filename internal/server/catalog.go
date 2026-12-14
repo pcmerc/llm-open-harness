@@ -58,6 +58,11 @@ func (s *Server) toolsFor(role string, autoApprove []string) []toolInfo {
 		ti.Decision, ti.Reason = string(d.Decision), d.Reason
 		out = append(out, ti)
 	}
+	if !s.Cfg.Agent.Subagents.Disabled {
+		d := s.Runner.Policy.Decide(policy.Input{Role: role, Tool: agent.SubagentToolName, ReadOnly: true, AutoApprove: autoApprove})
+		out = append(out, toolInfo{Name: agent.SubagentToolName, Source: "built-in", ReadOnly: true, Decision: string(d.Decision), Reason: d.Reason,
+			Description: "Hand a task to a subagent that works in the same workspace and reports back (each of its tool calls follows the same policy)."})
+	}
 	if s.Runner.Search != nil {
 		// Offered only for messages sent with Search on.
 		t := agent.WebSearchTool(s.Runner.Search)
@@ -138,7 +143,17 @@ func (s *Server) plugins(w http.ResponseWriter, r *http.Request) {
 		network["allowed_hosts"] = s.Cfg.Sandbox.Egress.AllowedHosts
 		network["allowed_ports"] = s.Cfg.Sandbox.Egress.AllowedPorts
 	}
-	writeJSON(w, 200, map[string]any{"tools": tools, "servers": servers, "policy_default": s.Cfg.Policy.Default, "sandbox_network": network})
+	// Subagents every session can use; projects add their own.
+	subs := []map[string]any{}
+	if !s.Cfg.Agent.Subagents.Disabled {
+		subs = append(subs,
+			map[string]any{"name": agent.SubagentExplore, "description": "Reads, lists and searches files; several run at once.", "built_in": true},
+			map[string]any{"name": agent.SubagentGeneral, "description": "All the session's tools, one at a time.", "built_in": true})
+		for _, d := range s.Cfg.Agent.Subagents.Definitions {
+			subs = append(subs, map[string]any{"name": d.Name, "description": d.Description, "tools": d.Tools, "model": d.Model})
+		}
+	}
+	writeJSON(w, 200, map[string]any{"tools": tools, "servers": servers, "policy_default": s.Cfg.Policy.Default, "sandbox_network": network, "subagents": subs})
 }
 
 // explore lists models and starter templates.

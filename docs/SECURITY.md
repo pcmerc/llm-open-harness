@@ -557,6 +557,25 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * Every change is audited with the actor `scim` (`scim.*`, `team.sync`,
   `user.delete` with `via: scim`).
 
+### Subagents
+* `run_subagent` starts a helper loop inside the same run: same sandbox,
+  workspace, user, role and session policy. Its tool set is a subset of the
+  session's (tools turned off for the session or project stay off), and
+  read-only subagents get only read-only tools and no Git tools, so the
+  ones that run in parallel can't race on files. Unknown or withheld tools
+  fail as unknown; subagents can't start subagents.
+* Every tool call a subagent makes goes through the same policy decision,
+  approval gate (marked as a subagent's), audit and output limits as the
+  main agent's. Unattended runs deny approvals for subagents too.
+* A subagent only gets the task text the main agent writes, not the
+  conversation; its report comes back as an ordinary tool result (data, not
+  instructions). Models are limited to those the user's role may use that
+  call tools; their tokens count against the user's daily budget.
+* Bounded by `agent.subagents.max_per_run`, `max_iterations` (the last
+  call has no tools), `timeout` and the run's own timeout and cancellation.
+  Project subagent definitions are validated (names, sizes, known tools,
+  models the editing user may use).
+
 ### Git repositories
 * Off by default, and refused at start-up without `encryption.key_env`:
   each user's access and refresh tokens are sealed per row and column, never

@@ -25,9 +25,16 @@ route(/^#\/plugins$/, async () => {
     el("div", { class: "card-head" }, el("div", { class: "card-icon" }, icon("shield")), el("h3", { text: "Sandbox network" }), badge(net.mode)),
     el("p", { class: "muted sm", text: netText[net.mode] || net.mode }),
     net.mode === "proxy" ? el("div", { class: "host-list" }, (net.allowed_hosts || []).map((h) => el("code", { text: h }))) : null);
+  const subs = data.subagents || [];
+  const subagents = subs.length ? el("div", { class: "tool-list card" }, subs.map((a) => el("div", { class: "tool-row" },
+    el("div", { class: "tool-main" }, el("code", { text: a.name }), a.built_in ? badge("built-in") : badge("server"),
+      el("p", { class: "muted sm", text: [a.description, a.model ? `model ${a.model}` : "", a.tools && a.tools.length ? `tools: ${a.tools.join(", ")}` : ""].filter(Boolean).join(" · ") })))))
+    : el("p", { class: "muted", text: "Subagents are turned off on this server." });
   setMain(page("Plugins", [helpLink("plugins")],
     el("p", { class: "lead", text: `Tools the agent can call. The policy decides whether each call runs, asks you first or is blocked (default for unlisted tools: ${data.policy_default}). MCP tools always go through the same policy.` }),
     el("section", {}, el("h2", { text: "Built-in tools" }), el("div", { class: "tool-list card" }, builtin.map(toolRow))),
+    el("section", {}, el("div", { class: "title-row" }, el("h2", { text: "Subagents" }), helpLink("subagents")),
+      el("p", { class: "muted sm", text: "The agent can hand a task to a subagent with run_subagent. Projects can add their own under Projects → Subagents." }), subagents),
     el("section", {}, el("h2", { text: "Sandbox network" }), network),
     el("section", {}, el("h2", { text: "MCP servers" }), servers)));
 });

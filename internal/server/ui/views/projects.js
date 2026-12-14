@@ -1,7 +1,7 @@
 // Projects: group sessions and share instructions, memory and defaults.
 "use strict";
 
-import { el, icon, api, seg, relTime, form, field, toast, errorText, modal, confirmDialog, emptyState, tabs, linesToList, badge } from "../lib.js";
+import { el, fill, icon, api, seg, relTime, form, field, toast, errorText, modal, confirmDialog, emptyState, tabs, linesToList, badge } from "../lib.js";
 import { state, route, setMain, page, go, canCreate, refreshRecents, helpLink } from "../shell.js";
 import { sessionRow } from "./account.js";
 import { gitOn, pickRepo, repoLabel } from "./git.js";
@@ -93,7 +93,7 @@ route(/^#\/projects\/([^/]+)$/, async ([id], q) => {
         verify_commands: linesToList(verify.value),
         auto_approve: [...f.querySelectorAll("input[name=auto]:checked")].map((c) => c.value),
         disabled_tools: [...f.querySelectorAll("input[name=off]:checked")].map((c) => c.value),
-        egress_hosts: egressHosts(f) } });
+        egress_hosts: egressHosts(f), subagents: p.config.subagents } });
       title.textContent = p.name;
     },
     field("Name", name), field("Description", desc),
@@ -104,6 +104,57 @@ route(/^#\/projects\/([^/]+)$/, async ([id], q) => {
     el("fieldset", {}, el("legend", { text: "Turn off tools" }), el("p", { class: "hint", text: "Checked tools are hidden from the agent in every session of this project." }), off),
     network,
     el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: "Save settings" })));
+  };
+
+  // Subagents: named helpers the agent can hand tasks to in this
+  // project's sessions. Saved straight away, with the rest of the config.
+  const subagentsTab = () => {
+    const box = el("div", {});
+    const saveSubs = async (list, msg) => {
+      await save({ config: { ...p.config, subagents: list } }, msg);
+      paint();
+    };
+    const usable = tools.tools.filter((t) => t.name !== "run_subagent" && t.name !== "update_plan");
+    const editor = (cur) => modal(cur ? `Edit ${cur.name}` : "New subagent", (close) => {
+      const name = el("input", { name: "name", required: true, maxlength: 32, pattern: "[a-z][a-z0-9_\\-]{0,31}", value: cur ? cur.name : "", placeholder: "e.g. reviewer", autocomplete: "off", spellcheck: "false" });
+      const desc = el("input", { name: "desc", required: true, maxlength: 300, value: cur ? cur.description : "", placeholder: "What it's for: the agent reads this to decide when to use it" });
+      const instr = el("textarea", { name: "instr", rows: 6, maxlength: 20000, value: cur ? cur.instructions || "" : "", placeholder: "How it should work, e.g. Review the given files for SQL injection and missing auth checks. Report file:line and a fix." });
+      const model = el("select", { name: "model" }, el("option", { value: "", text: "The session's model" }),
+        models.filter((m) => m.tools !== false).map((m) => el("option", { value: m.alias, text: m.alias, selected: cur && cur.model === m.alias })));
+      const picks = el("div", { class: "check-grid" }, usable.map((t) =>
+        el("label", { class: "check" }, el("input", { type: "checkbox", name: "tool", value: t.name, checked: !!(cur && (cur.tools || []).includes(t.name)) }), el("code", { text: t.name }))));
+      return form({}, async (f) => {
+        const d = { name: name.value.trim(), description: desc.value.trim(), instructions: instr.value, model: model.value,
+          tools: [...f.querySelectorAll("input[name=tool]:checked")].map((c) => c.value) };
+        const list = (p.config.subagents || []).filter((x) => !cur || x.name !== cur.name);
+        list.push(d);
+        await saveSubs(list, `Subagent ${d.name} saved`);
+        close(true);
+      },
+      field("Name", name, "Lowercase letters, digits, - and _. explore and general are built in."),
+      field("Description", desc),
+      field("Instructions", instr, "Added to the subagent's system prompt."),
+      field("Model", model, "Only models that can call tools. A cheaper or local model suits simple searches."),
+      el("fieldset", {}, el("legend", { text: "Tools" }), el("p", { class: "hint", text: "None ticked: the read-only tools. Subagents with only read-only tools can run several at once." }), picks),
+      el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: "Save subagent" })));
+    }, { wide: true });
+    function paint() {
+      const list = p.config.subagents || [];
+      fill(box,
+        el("p", { class: "hint", text: "Besides the built-in explore (read-only, several at once) and general (all tools, one at a time), the agent in this project's sessions can hand tasks to these subagents. Every tool call a subagent makes follows the same policy and approvals." }),
+        list.length ? el("div", { class: "subagent-list" }, list.map((d) => el("div", { class: "subagent-row" },
+          el("div", { class: "grow" }, el("code", { text: d.name }), el("p", { class: "muted sm", text: d.description }),
+            el("p", { class: "muted sm", text: [d.model ? `model ${d.model}` : "session model", d.tools && d.tools.length ? `tools: ${d.tools.join(", ")}` : "read-only tools"].join(" · ") })),
+          el("button", { type: "button", class: "btn sm", text: "Edit", onclick: () => editor(d).catch((e) => toast(errorText(e), "error")) }),
+          el("button", { type: "button", class: "btn sm ghost", text: "Delete", onclick: async () => {
+            if (!await confirmDialog("Delete subagent", `Delete ${d.name}?`, "Delete", true)) return;
+            try { await saveSubs(list.filter((x) => x.name !== d.name), "Subagent deleted"); } catch (e) { toast(errorText(e), "error"); }
+          } }))))
+          : emptyState("users", "No project subagents", "Add one for work this project repeats, such as reviewing or writing tests."),
+        el("div", { class: "actions" }, el("button", { type: "button", class: "btn primary", onclick: () => editor(null).catch((e) => toast(errorText(e), "error")) }, icon("plus"), el("span", { text: "New subagent" }))));
+    }
+    paint();
+    return box;
   };
 
   const dangerTab = () => el("div", { class: "danger-zone" },
@@ -119,6 +170,7 @@ route(/^#\/projects\/([^/]+)$/, async ([id], q) => {
     { id: "instructions", label: "Instructions", render: textTab("instructions", "Instructions", "Added to the system prompt of every session in this project: conventions, how to build and test, what to avoid.", "e.g. Use Go 1.24. Run `make test` before finishing. Never edit generated files under gen/.") },
     { id: "memory", label: "Memory", render: textTab("memory", "Memory", "Notes that carry over between this project's sessions. Only you edit memory; the agent reads it but can't change it.", "e.g. The staging database is read-only. The flaky test TestUpload is tracked in issue 42.") },
     { id: "settings", label: "Settings", render: defaultsTab },
+    { id: "subagents", label: "Subagents", render: subagentsTab },
     { id: "delete", label: "Delete", render: dangerTab });
   setMain(page(el("div", { class: "page-title" }, el("a", { class: "crumb", href: "#/projects", text: "Projects /" }), title),
     [helpLink("projects")],

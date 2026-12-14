@@ -156,6 +156,9 @@ type RunOptions struct {
 
 	// extra are tools offered for this run only.
 	extra map[string]tools.Tool
+	// agent is the id of the run_subagent call whose subagent makes these
+	// tool calls ("" for the main agent); events carry it.
+	agent string
 }
 
 var ErrBusy = errors.New("session is already running")
@@ -169,6 +172,9 @@ func (r *Runner) Emit(ctx context.Context, sessionID, typ string, data any) {
 
 // emit persists an event and wakes listeners.
 func (r *Runner) emit(ctx context.Context, sessionID, typ string, data any) {
+	mu := emitLock(sessionID)
+	mu.Lock()
+	defer mu.Unlock()
 	if _, err := r.Store.AppendEvent(context.WithoutCancel(ctx), sessionID, typ, data); err != nil {
 		slog.Error("append event", "session", sessionID, "err", err)
 	}
@@ -357,6 +363,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 	}
 	env.ProxyURL = r.proxyURL(sessionID, user.ID, project)
 	prompt := r.SystemPrompt(project, sess)
+	subBase := prompt.Text() // subagents get no skills list or invoked skill
 	disabled := DisabledTools(project, sess)
 	r.addSkills(ctx, env, &prompt, user.ID, userText, model.ToolsEnabled(), disabled)
 	system := prompt.Text()
@@ -382,6 +389,30 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 			opts.extra[name] = t
 			toolSpecs = append(toolSpecs, t.Spec())
 		}
+	}
+	var sa *subagents
+	if !r.Cfg.Subagents.Disabled && model.ToolsEnabled() && !disabled[SubagentToolName] {
+		sa = &subagents{r: r, sess: sess, user: user, env: env, model: model, disabled: disabled, base: subBase,
+			extra: map[string]tools.Tool{}, repo: map[string]bool{}, deny: opts.DenyApprovals}
+		for n, t := range opts.extra {
+			sa.extra[n] = t
+		}
+		if repo != nil {
+			sa.repoNote = repo.Prompt
+			for _, t := range repo.Tools {
+				sa.repo[t.Spec().Name] = true
+			}
+		}
+		sa.defs = append(sa.defs, r.Cfg.Subagents.Definitions...)
+		if project != nil {
+			sa.defs = append(sa.defs, project.Config.Subagents...)
+		}
+		st := &subagentTool{s: sa}
+		if opts.extra == nil {
+			opts.extra = map[string]tools.Tool{}
+		}
+		opts.extra[SubagentToolName] = st
+		toolSpecs = append(toolSpecs, st.Spec())
 	}
 	if !model.ToolsEnabled() {
 		// The model can't call tools (models[].tools: false): offer none and
@@ -466,13 +497,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 			return nil
 		}
 
-		results := make([]llm.ContentBlock, 0, len(uses))
-		for _, u := range uses {
-			results = append(results, r.executeTool(ctx, sess, user, env, u, disabled, opts))
-			if ctx.Err() != nil {
-				break
-			}
-		}
+		results := r.runTools(ctx, sess, user, env, uses, disabled, opts, sa)
 		if err := r.appendMessage(ctx, sessionID, llm.Message{Role: llm.RoleUser, Content: results}); err != nil {
 			return err
 		}
@@ -690,9 +715,16 @@ func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *sto
 
 func (r *Runner) execTool(ctx context.Context, sess *store.Session, user *store.User, env *tools.Env, u llm.ContentBlock, disabled map[string]bool, opts RunOptions) llm.ContentBlock {
 	result := llm.ContentBlock{Type: llm.BlockToolResult, ToolUseID: u.ToolUseID}
+	// A subagent's events name it, so clients show them inside its call.
+	ev := func(m map[string]any) map[string]any {
+		if opts.agent != "" {
+			m["agent_id"] = opts.agent
+		}
+		return m
+	}
 	fail := func(msg string) llm.ContentBlock {
 		result.ToolOutput, result.IsError = msg, true
-		r.emit(ctx, sess.ID, EvToolResult, map[string]any{"tool_use_id": u.ToolUseID, "tool": u.ToolName, "is_error": true, "output": msg})
+		r.emit(ctx, sess.ID, EvToolResult, ev(map[string]any{"tool_use_id": u.ToolUseID, "tool": u.ToolName, "is_error": true, "output": msg}))
 		return result
 	}
 	tool, ok := opts.extra[u.ToolName]
@@ -703,7 +735,7 @@ func (r *Runner) execTool(ctx context.Context, sess *store.Session, user *store.
 		return fail(fmt.Sprintf("unknown tool %q", u.ToolName))
 	}
 	subject := tool.Subject(u.ToolInput)
-	r.emit(ctx, sess.ID, EvToolCall, map[string]any{"tool_use_id": u.ToolUseID, "tool": u.ToolName, "input": u.ToolInput})
+	r.emit(ctx, sess.ID, EvToolCall, ev(map[string]any{"tool_use_id": u.ToolUseID, "tool": u.ToolName, "input": u.ToolInput}))
 
 	dec := r.Policy.Decide(policy.Input{Role: user.Role, Tool: u.ToolName, Subject: subject, ReadOnly: tool.ReadOnly(), AutoApprove: sess.Config.AutoApprove})
 	switch dec.Decision {
@@ -715,7 +747,7 @@ func (r *Runner) execTool(ctx context.Context, sess *store.Session, user *store.
 			_ = r.Store.Audit(context.WithoutCancel(ctx), user.ID, "tool.denied", sess.ID, "", map[string]any{"tool": u.ToolName, "subject": subject, "reason": "unattended run; approval required"})
 			return fail("this tool call needs approval, and this is an unattended scheduled run, so it was denied automatically. Do not retry it; finish what you can without it and say what needs a person.")
 		}
-		approved, reason, err := r.awaitApproval(ctx, sess.ID, u, subject)
+		approved, reason, err := r.awaitApproval(ctx, sess.ID, u, subject, opts.agent)
 		if err != nil {
 			return fail("approval failed: " + err.Error())
 		}
@@ -729,7 +761,13 @@ func (r *Runner) execTool(ctx context.Context, sess *store.Session, user *store.
 	}
 
 	tctx, cancel := context.WithTimeout(ctx, r.Sandbox.Timeout+30*time.Second)
+	if u.ToolName == SubagentToolName {
+		// A subagent runs many commands; it has its own time limit.
+		cancel()
+		tctx, cancel = context.WithCancel(ctx)
+	}
 	defer cancel()
+	tctx = context.WithValue(tctx, toolUseKey{}, u.ToolUseID)
 	out, err := tool.Run(tctx, env, u.ToolInput)
 	var exitErr *tools.ExitError
 	if err != nil && !errors.As(err, &exitErr) {
@@ -743,15 +781,15 @@ func (r *Runner) execTool(ctx context.Context, sess *store.Session, user *store.
 			r.emit(ctx, sess.ID, EvPlan, map[string]any{"steps": steps})
 		}
 	}
-	r.emit(ctx, sess.ID, EvToolResult, map[string]any{"tool_use_id": u.ToolUseID, "tool": u.ToolName, "is_error": result.IsError,
-		"output": tools.Truncate(out, 8000)})
+	r.emit(ctx, sess.ID, EvToolResult, ev(map[string]any{"tool_use_id": u.ToolUseID, "tool": u.ToolName, "is_error": result.IsError,
+		"output": tools.Truncate(out, 8000)}))
 	return result
 }
 
 // awaitApproval records a pending approval and blocks until a human decides,
 // the approval times out, or the run is cancelled. Decisions may arrive via
 // any replica, so the database is polled; the bus only shortens latency.
-func (r *Runner) awaitApproval(ctx context.Context, sessionID string, u llm.ContentBlock, subject string) (bool, string, error) {
+func (r *Runner) awaitApproval(ctx context.Context, sessionID string, u llm.ContentBlock, subject, agentID string) (bool, string, error) {
 	a := &store.Approval{SessionID: sessionID, ToolName: u.ToolName, ToolInput: u.ToolInput, Subject: subject}
 	if len(a.ToolInput) == 0 {
 		a.ToolInput = json.RawMessage(`{}`)
@@ -760,7 +798,11 @@ func (r *Runner) awaitApproval(ctx context.Context, sessionID string, u llm.Cont
 		return false, "", err
 	}
 	_ = r.Store.SetSessionStatus(ctx, sessionID, StatusWaiting)
-	r.emit(ctx, sessionID, EvApprovalRequest, map[string]any{"approval_id": a.ID, "tool": u.ToolName, "input": u.ToolInput, "subject": subject})
+	req := map[string]any{"approval_id": a.ID, "tool": u.ToolName, "input": u.ToolInput, "subject": subject}
+	if agentID != "" {
+		req["agent_id"] = agentID
+	}
+	r.emit(ctx, sessionID, EvApprovalRequest, req)
 	defer r.Store.SetSessionStatus(context.WithoutCancel(ctx), sessionID, StatusRunning)
 
 	wake, unsub := r.Bus.Subscribe("approval:" + a.ID)

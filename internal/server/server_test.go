@@ -36,6 +36,9 @@ type scripted struct {
 	seen  []llm.Request
 	// pause, when set, blocks a stream after its first delta until closed.
 	pause chan struct{}
+	// route, when set, answers requests it recognizes (ok) before the
+	// script, without the lock, so concurrent callers can be tested.
+	route func(ctx context.Context, req llm.Request) (llm.Message, bool)
 }
 
 // Stream emits the scripted text in small pieces, so every server test also
@@ -60,7 +63,16 @@ func (s *scripted) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc
 }
 
 func (s *scripted) Name() string { return "fake" }
-func (s *scripted) Complete(_ context.Context, req llm.Request) (*llm.Response, error) {
+func (s *scripted) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
+	if s.route != nil {
+		if m, ok := s.route(ctx, req); ok {
+			stop := llm.StopEndTurn
+			if len(m.ToolUses()) > 0 {
+				stop = llm.StopToolUse
+			}
+			return &llm.Response{Message: m, StopReason: stop, Usage: llm.Usage{InputTokens: 7, OutputTokens: 3}}, nil
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.seen = append(s.seen, req)

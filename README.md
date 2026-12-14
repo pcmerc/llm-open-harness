@@ -25,6 +25,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Usage and metrics** | Tokens are counted per user, day, model and Chat/Code. **Admin → Usage** (and `harness usage`) shows them by user, model, day or source, with CSV export and estimated costs from per-model prices. Optional Prometheus metrics (requests, latency, model tokens, tool calls, runs, rate limiting, email) on a separate address, with no user data in them. |
 | **Teams** | Administrators group users into teams, by hand or linked to an SSO group so members follow sign-ins (or SCIM). People share chats, sessions and chat projects read-only with their teams; administrators give skills to teams. |
 | **SCIM provisioning** | Optional SCIM 2.0 at `/scim/v2`: Entra ID, Okta and other identity providers create, update, disable and delete accounts and keep teams in step with their groups; group-to-role mapping optional. |
+| **Subagents** | The agent hands self-contained tasks to helper agents with `run_subagent`: read-only **explore** subagents run several at once, **general** ones use all tools one at a time, and projects (or admins) define their own with instructions, tools and a model, e.g. a cheap local model for searching. Each subagent's tool calls follow the same policy and approvals and show nested in the transcript. |
 | **Git repositories** | Optional: a Code session starts from a GitHub or GitLab repository (cloud or self-hosted), and the agent pushes a new `harness/…` branch and opens a pull or merge request, with your approval. Users connect through a GitHub App / GitLab app or a token; tokens are encrypted and used only by the server, never in the sandbox. Projects can set a default repository for their sessions and scheduled runs. |
 | **Your data and retention** | Users download everything they own as one zip (**Your data** in the account menu, `harness export`). Deleting a user disables them at once and erases their data after a grace period, with **Restore** until then. Optional retention limits delete idle chats and coding sessions, old audit entries and old usage records. |
 | **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Skills, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Repository, Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
@@ -504,6 +505,22 @@ restorable until the purge). Its groups fill teams whose SSO group equals the
 group's display name or external id; with SCIM on, sign-ins no longer change
 teams. With `scim.role_mapping`, group changes also set the user's role to the
 highest mapped role. Admin → Users marks SCIM-managed accounts with a badge.
+
+## Subagents
+
+In a Code session the agent can call `run_subagent` to hand a task to a
+helper that works in the same workspace and returns a report, keeping long
+investigations out of the main context. `explore` gets the read-only tools,
+and several explore calls in one reply run at the same time
+(`agent.subagents.max_parallel`); `general` gets all the session's tools and
+runs one at a time. Projects add named subagents (**Projects → Subagents**:
+description, instructions, tools, model), and admins add them for everyone
+under `agent.subagents.definitions`. The agent may run a subagent on another
+model the user's role may use, such as a fast local one. Every tool call a
+subagent makes goes through the same policy, approvals and audit; subagents
+can't start subagents, and `max_per_run`, `max_iterations` and `timeout`
+bound them. Turn them off with `agent.subagents.disabled: true`, per session
+or project by turning off `run_subagent`, or per role with a deny rule.
 
 ## Git repositories
 

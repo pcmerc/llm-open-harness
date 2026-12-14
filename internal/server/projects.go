@@ -10,6 +10,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/egress"
 	"github.com/pcmerc/llm-open-harness/internal/gitrepo"
 	"github.com/pcmerc/llm-open-harness/internal/store"
@@ -64,14 +65,62 @@ func (s *Server) validateRunConfig(role string, verify, autoApprove, disabled []
 			return "too many tools listed"
 		}
 		for _, t := range list {
-			if t == agent.WebSearchName && s.Runner.Search != nil {
-				continue
-			}
-			if s.Cfg.Git.Enabled && slices.Contains(GitToolNames, t) {
+			if s.extraToolName(t) {
 				continue
 			}
 			if _, ok := s.Runner.Tools.Get(t, role); !ok {
 				return "unknown tool " + t
+			}
+		}
+	}
+	return ""
+}
+
+// extraToolName reports whether name is a tool offered per run rather
+// than from the registry: web search, subagents and Git.
+func (s *Server) extraToolName(name string) bool {
+	switch {
+	case name == agent.WebSearchName && s.Runner.Search != nil:
+		return true
+	case name == agent.SubagentToolName && !s.Cfg.Agent.Subagents.Disabled:
+		return true
+	case s.Cfg.Git.Enabled && slices.Contains(GitToolNames, name):
+		return true
+	}
+	return false
+}
+
+// validateSubagents checks a project's subagent definitions: names,
+// text, tools the role has and models it may use with tools.
+func (s *Server) validateSubagents(role string, defs []config.SubagentDef) string {
+	if len(defs) > 20 {
+		return "at most 20 subagents"
+	}
+	modelOK := func(alias string) bool {
+		m, ok := s.Models.Model(alias)
+		return ok && m.AllowedFor(role) && m.ToolsEnabled()
+	}
+	seen := map[string]bool{}
+	for i := range defs {
+		d := &defs[i]
+		d.Name = strings.TrimSpace(d.Name)
+		d.Description = strings.TrimSpace(d.Description)
+		if msg := config.ValidateSubagent(*d, modelOK); msg != "" {
+			return msg
+		}
+		if !textOK(d.Instructions, 20000) || !textOK(d.Description, 300) {
+			return "subagent " + d.Name + ": text is not valid"
+		}
+		if seen[d.Name] {
+			return "duplicate subagent " + d.Name
+		}
+		seen[d.Name] = true
+		for _, t := range d.Tools {
+			if t == agent.SubagentToolName {
+				return "subagents can't start subagents"
+			}
+			if _, ok := s.Runner.Tools.Get(t, role); !ok && !s.extraToolName(t) {
+				return "subagent " + d.Name + ": unknown tool " + t
 			}
 		}
 	}
@@ -177,6 +226,12 @@ func (s *Server) applyProject(r *http.Request, p *store.Project, in projectInput
 			return msg
 		}
 		if msg := s.validateProjectRepo(in.Config.Repo); msg != "" {
+			return msg
+		}
+		if len(in.Config.Subagents) > 0 && s.Cfg.Agent.Subagents.Disabled {
+			return "subagents are turned off on this server"
+		}
+		if msg := s.validateSubagents(role, in.Config.Subagents); msg != "" {
 			return msg
 		}
 		p.Config = *in.Config
