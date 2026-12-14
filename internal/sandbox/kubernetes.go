@@ -62,7 +62,7 @@ func newKubernetes(ctx context.Context, cfg config.Sandbox) (*Kubernetes, error)
 	case k.TokenEnv != "":
 		ex.token = os.Getenv(k.TokenEnv)
 		if ex.token == "" {
-			return nil, fmt.Errorf("sandbox: %s is empty", k.TokenEnv)
+			return nil, errors.New("sandbox: the variable named by kubernetes.token_env is empty")
 		}
 	case k.TokenFile != "":
 		ex.tokenFile = k.TokenFile

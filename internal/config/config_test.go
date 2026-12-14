@@ -67,3 +67,28 @@ func TestDSNExpansion(t *testing.T) {
 		t.Fatalf("%v %v", c, err)
 	}
 }
+
+// A secret pasted into a *_env field is rejected without echoing it, so it
+// never reaches the logs.
+func TestEnvFieldRejectsPastedSecret(t *testing.T) {
+	const secret = "sk-ant-api03-Zx9Q-not-a-variable-name"
+	cases := map[string]string{
+		"provider": "providers: [{name: a, type: anthropic, api_key_env: '" + secret + "'}]\n",
+		"pepper":   "auth: {token_pepper_env: '" + secret + "'}\n",
+		"redis":    "rate_limit: {backend: redis, redis_url_env: '" + secret + "'}\n",
+		"oidc":     "server: {public_url: https://x}\nauth: {oidc: [{name: a, issuer: 'https://idp', client_id: c, client_secret_env: '" + secret + "'}]}\n",
+	}
+	for name, y := range cases {
+		_, err := Parse([]byte(y))
+		if err == nil {
+			t.Errorf("%s: expected error", name)
+			continue
+		}
+		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "Zx9Q") {
+			t.Errorf("%s: error echoes the secret: %v", name, err)
+		}
+	}
+	if _, err := Parse([]byte("providers: [{name: a, type: anthropic, api_key_env: ANTHROPIC_API_KEY}]\n")); err != nil {
+		t.Errorf("valid name rejected: %v", err)
+	}
+}

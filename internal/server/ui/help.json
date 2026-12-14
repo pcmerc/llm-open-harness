@@ -786,7 +786,7 @@
        ],
        [
         "sandbox.image",
-        "Container image for commands. Default alpine:3.20."
+        "Container image for commands. Default alpine:3.25."
        ],
        [
         "sandbox.memory",

@@ -43,7 +43,7 @@ cp harness.example.yaml harness.yaml   # trim providers/models/oidc to what you 
 ```
 
 ```bash
-make sandbox-image                      # or set sandbox.image: alpine:3.20
+make sandbox-image                      # or set sandbox.image: alpine:3.25
 ```
 
 ```bash

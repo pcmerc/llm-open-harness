@@ -3,12 +3,14 @@
 # replica can resume any session.
 services:
   db:
-    image: postgres:17
+    # PostgreSQL 18 images keep data under /var/lib/postgresql/18; upgrading
+    # an existing 17 volume needs pg_upgrade (or dump and restore) first.
+    image: postgres:18
     environment:
       POSTGRES_USER: harness
       POSTGRES_DB: harness
       POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes: [pgdata:/var/lib/postgresql]
   harness:
     build: ..
     deploy: {replicas: 2}

@@ -40,7 +40,7 @@ func NewOIDC(ctx context.Context, cfg *config.Config, st *store.Store, tokens *T
 	for _, pc := range cfg.Auth.OIDC {
 		secret := config.Secret(pc.ClientSecretEnv)
 		if pc.ClientSecretEnv != "" && secret == "" {
-			return nil, fmt.Errorf("oidc %s: %s is empty", pc.Name, pc.ClientSecretEnv)
+			return nil, fmt.Errorf("oidc %s: the variable named by client_secret_env is empty", pc.Name)
 		}
 		p, err := oidc.NewProvider(ctx, pc.Issuer)
 		if err != nil {

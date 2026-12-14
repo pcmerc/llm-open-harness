@@ -73,7 +73,7 @@ func TestKubernetesExecutor(t *testing.T) {
 	fk := &fakeKube{root: root, logs: map[string]string{}, exit: map[string]int{}, authOK: true}
 	srv := httptest.NewTLSServer(fk)
 	defer srv.Close()
-	cfg := config.Sandbox{Image: "alpine:3.20", Memory: "512m", CPUs: "1", Network: "none", Timeout: 30 * time.Second,
+	cfg := config.Sandbox{Image: "alpine:3.25", Memory: "512m", CPUs: "1", Network: "none", Timeout: 30 * time.Second,
 		WorkspaceRoot: root, Runtime: "gvisor",
 		Kubernetes: config.KubernetesSandbox{Namespace: "sbx", WorkspacePVC: "ws"}}
 	k := NewKubernetesForTest(cfg, srv.URL, srv.Client(), "test-token")
