@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/pcmerc/llm-open-harness/internal/egress"
 )
 
 type Config struct {
@@ -213,13 +215,29 @@ type Sandbox struct {
 	Memory        string        `yaml:"memory"`
 	CPUs          string        `yaml:"cpus"`
 	PidsLimit     int           `yaml:"pids_limit"`
-	Network       string        `yaml:"network"` // none (default) | bridge
+	Network       string        `yaml:"network"` // none (default) | bridge | proxy
 	Timeout       time.Duration `yaml:"timeout"`
 	WorkspaceRoot string        `yaml:"workspace_root"`
 	Runtime       string        `yaml:"runtime"` // docker --runtime / k8s RuntimeClass, e.g. runsc (gVisor)
 
 	Kubernetes  KubernetesSandbox  `yaml:"kubernetes"`
 	Firecracker FirecrackerSandbox `yaml:"firecracker"`
+	Egress      Egress             `yaml:"egress"`
+}
+
+// Egress configures network: proxy. Sandboxes then have no route out
+// except the harness egress proxy, which allows only these hosts and ports.
+type Egress struct {
+	AllowedHosts []string `yaml:"allowed_hosts"` // host names, IPs or "*.example.com"
+	AllowedPorts []int    `yaml:"allowed_ports"` // default [443]
+	Listen       string   `yaml:"listen"`        // proxy listen address in the server, default ":3128"
+	// ProxyAddress is the host:port sandboxes connect to: the egress relay
+	// container (docker) or the harness egress Service (kubernetes).
+	ProxyAddress string `yaml:"proxy_address"`
+	// DockerNetwork is the internal network docker sandboxes join. It must
+	// exist, be internal, and have no host gateway (inhibit_ipv4).
+	DockerNetwork  string `yaml:"docker_network"`
+	MaxConnections int    `yaml:"max_connections"` // concurrent connections per command, default 32
 }
 
 // KubernetesSandbox runs commands as pods. Workspaces must live on an RWX
@@ -392,6 +410,16 @@ func (c *Config) applyDefaults() {
 	if c.Sandbox.Network == "" {
 		c.Sandbox.Network = "none"
 	}
+	if len(c.Sandbox.Egress.AllowedPorts) == 0 {
+		c.Sandbox.Egress.AllowedPorts = []int{443}
+	}
+	if c.Sandbox.Egress.Listen == "" {
+		c.Sandbox.Egress.Listen = ":3128"
+	}
+	if c.Sandbox.Egress.DockerNetwork == "" {
+		c.Sandbox.Egress.DockerNetwork = "harness-egress"
+	}
+	def(&c.Sandbox.Egress.MaxConnections, 32)
 	if c.Sandbox.Timeout == 0 {
 		c.Sandbox.Timeout = 2 * time.Minute
 	}
@@ -500,8 +528,14 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("config: sandbox.mode must be docker|kubernetes|firecracker|local|none")
 	}
-	if c.Sandbox.Network != "none" && c.Sandbox.Network != "bridge" {
-		return fmt.Errorf("config: sandbox.network must be none|bridge")
+	switch c.Sandbox.Network {
+	case "none", "bridge":
+	case "proxy":
+		if err := c.Sandbox.Egress.validate(c.Sandbox.Mode); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("config: sandbox.network must be none|bridge|proxy")
 	}
 	if c.Scheduler.MinInterval < time.Minute || c.Scheduler.PollInterval < time.Second {
 		return fmt.Errorf("config: scheduler.min_interval must be >= 1m and poll_interval >= 1s")
@@ -709,4 +743,37 @@ func loopbackHost(h string) bool {
 	}
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
+}
+
+func (e Egress) validate(mode string) error {
+	if mode != "docker" && mode != "kubernetes" {
+		return fmt.Errorf("config: sandbox.network: proxy needs sandbox.mode docker or kubernetes")
+	}
+	if len(e.AllowedHosts) == 0 {
+		return fmt.Errorf("config: sandbox.network: proxy needs sandbox.egress.allowed_hosts")
+	}
+	if len(e.AllowedHosts) > 500 {
+		return fmt.Errorf("config: sandbox.egress.allowed_hosts: at most 500 entries")
+	}
+	for _, h := range e.AllowedHosts {
+		if err := egress.ValidPattern(h); err != nil {
+			return fmt.Errorf("config: sandbox.egress.allowed_hosts: %w", err)
+		}
+	}
+	for _, p := range e.AllowedPorts {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("config: sandbox.egress.allowed_ports: invalid port %d", p)
+		}
+	}
+	if _, _, err := net.SplitHostPort(e.Listen); err != nil {
+		return fmt.Errorf("config: sandbox.egress.listen: %w", err)
+	}
+	host, port, err := net.SplitHostPort(e.ProxyAddress)
+	if err != nil || host == "" || port == "" {
+		return fmt.Errorf("config: sandbox.egress.proxy_address must be host:port")
+	}
+	if e.MaxConnections < 1 {
+		return fmt.Errorf("config: sandbox.egress.max_connections must be positive")
+	}
+	return nil
 }

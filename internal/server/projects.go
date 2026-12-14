@@ -10,6 +10,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/egress"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -69,6 +70,30 @@ func (s *Server) validateRunConfig(role string, verify, autoApprove, disabled []
 	return ""
 }
 
+// validateEgressHosts checks a project's network setting: every host must
+// already be allowed by sandbox.egress.allowed_hosts (projects can only
+// narrow the admin list). An empty list (network off) is always valid.
+func (s *Server) validateEgressHosts(hosts *[]string) string {
+	if hosts == nil || len(*hosts) == 0 {
+		return ""
+	}
+	if s.Cfg.Sandbox.Network != "proxy" {
+		return "sandbox network access is not enabled on this server"
+	}
+	if len(*hosts) > 100 {
+		return "at most 100 network hosts"
+	}
+	for _, h := range *hosts {
+		if err := egress.ValidPattern(h); err != nil {
+			return err.Error()
+		}
+		if !egress.Covered(h, s.Cfg.Sandbox.Egress.AllowedHosts) {
+			return "host " + h + " is not in the server's sandbox network allowlist"
+		}
+	}
+	return ""
+}
+
 type projectInput struct {
 	Name         *string              `json:"name"`
 	Description  *string              `json:"description"`
@@ -111,6 +136,9 @@ func (s *Server) applyProject(r *http.Request, p *store.Project, in projectInput
 	}
 	if in.Config != nil {
 		if msg := s.validateRunConfig(role, in.Config.VerifyCommands, in.Config.AutoApprove, in.Config.DisabledTools); msg != "" {
+			return msg
+		}
+		if msg := s.validateEgressHosts(in.Config.EgressHosts); msg != "" {
 			return msg
 		}
 		p.Config = *in.Config

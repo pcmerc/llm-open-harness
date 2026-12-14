@@ -28,6 +28,9 @@ type Env struct {
 	RootPath  string   // absolute host path (for sandbox mounts only)
 	Exec      sandbox.Executor
 	MaxOutput int
+	// ProxyURL, when set, issues the egress proxy URL (with a grant valid
+	// for about timeout) for one sandboxed command.
+	ProxyURL func(timeout time.Duration) (string, error)
 }
 
 // Tool is a capability exposed to the model.

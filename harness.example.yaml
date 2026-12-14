@@ -94,10 +94,17 @@ sandbox:
   memory: 1g
   cpus: "2"
   pids_limit: 256
-  network: none                 # none | bridge
+  network: none                 # none | bridge (unrestricted) | proxy (only egress.allowed_hosts)
   timeout: 2m
   workspace_root: ./workspaces
   # runtime: runsc              # docker --runtime / k8s RuntimeClass (gVisor, kata) for a stronger kernel boundary
+  egress:                       # network: proxy — docker or kubernetes; see "Sandbox network access" in docs/SECURITY.md
+    allowed_hosts: [pypi.org, files.pythonhosted.org, registry.npmjs.org, proxy.golang.org, "*.github.com"]
+    allowed_ports: [443]        # default [443]; add 80 for plain-HTTP mirrors
+    listen: ":3128"             # proxy listener in the server
+    proxy_address: egress-relay:3128    # what sandboxes connect to: the relay container (docker) or harness-egress Service (kubernetes)
+    docker_network: harness-egress      # must be internal with no host address (the server checks)
+    max_connections: 32         # concurrent connections per command
   kubernetes:                   # mode: kubernetes — apply deploy/kubernetes/sandbox.yaml first
     namespace: harness-sandbox
     workspace_pvc: harness-workspaces   # RWX; same share mounted at workspace_root in the server

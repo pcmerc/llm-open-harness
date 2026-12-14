@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pcmerc/llm-open-harness/internal/egress"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 )
 
@@ -62,7 +63,15 @@ func RunCommand(ctx context.Context, env *Env, command string, timeout time.Dura
 	if env.Exec == nil {
 		return "", errors.New("no executor configured")
 	}
-	res, err := env.Exec.Exec(ctx, sandboxReq(env, command, timeout))
+	req := sandboxReq(env, command, timeout)
+	if env.ProxyURL != nil {
+		u, err := env.ProxyURL(req.Timeout)
+		if err != nil {
+			return "", fmt.Errorf("egress grant: %w", err)
+		}
+		req.ProxyURL = u
+	}
+	res, err := env.Exec.Exec(ctx, req)
 	if err != nil {
 		return "", err
 	}
@@ -136,29 +145,7 @@ func NewHTTPFetch(allowed []string) *HTTPFetch {
 }
 
 // PublicIP reports whether ip is a globally routable unicast address.
-func PublicIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() || !ip.IsValid() {
-		return false
-	}
-	for _, p := range blockedPrefixes {
-		if p.Contains(ip) {
-			return false
-		}
-	}
-	return true
-}
-
-var blockedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"), // CGNAT
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b::/96"), // NAT64 can map to private v4
-	netip.MustParsePrefix("fc00::/7"),
-}
+func PublicIP(ip netip.Addr) bool { return egress.PublicIP(ip) }
 
 func (h *HTTPFetch) checkURL(u *url.URL) error {
 	if u.Scheme != "https" && u.Scheme != "http" {

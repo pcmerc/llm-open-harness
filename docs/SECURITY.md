@@ -24,7 +24,8 @@ Firecracker executor if that last one matters to you.
 
 ### Execution isolation
 * The Docker sandbox runs each command in a fresh container with
-  `--network none`, `--read-only`, `--cap-drop ALL`,
+  `--network none` (unless `sandbox.network` says otherwise; see *Sandbox
+  network access*), `--read-only`, `--cap-drop ALL`,
   `--security-opt no-new-privileges`, pid, memory and CPU limits, a nofile
   ulimit, a non-root UID, and only the session workspace mounted. A `noexec`
   tmpfs is mounted for `/tmp`.
@@ -92,6 +93,50 @@ Firecracker executor if that last one matters to you.
   and similar ranges, which defeats DNS rebinding. Redirects are re-checked,
   credentials in URLs are rejected, and environment proxies are ignored
   because they would bypass the IP check.
+
+### Sandbox network access
+`sandbox.network` is `none` by default. `bridge` gives commands unrestricted
+access. `proxy` (Docker and Kubernetes) lets commands reach only
+`sandbox.egress.allowed_hosts` on `allowed_ports` (default 443):
+* **No route out.** Docker sandboxes join `sandbox.egress.docker_network`,
+  which the server refuses to use unless it is `internal`, has IPv6 off and
+  gives the host no address (`com.docker.network.bridge.inhibit_ipv4`), so a
+  command can reach neither the internet, nor services on the Docker host,
+  nor Docker's DNS forwarding. The only thing on that network is the
+  `egress-relay` container, which forwards to the proxy port and nothing
+  else, so the harness API stays unreachable. Kubernetes sandboxes keep the
+  namespace's default-deny policy plus one exception, TCP 3128 to the server
+  pods (`deploy/kubernetes/sandbox-egress.yaml`); they get no DNS, since the
+  server hands them the proxy's IP. A command whose project turned network
+  access off gets `--network none` (Docker) or no proxy grant (Kubernetes).
+* **Signed, per-command grants.** Each command's `HTTP(S)_PROXY` URL carries
+  a grant signed with a key derived from the token pepper: session, user,
+  expiry (the command timeout plus two minutes) and, for projects that
+  narrow the list, the hosts it may reach. Any replica's proxy can check it,
+  and a command can't widen it. Requests without a valid grant get 407.
+  A command can read its own grant (and print it into the session), so
+  bind `sandbox.egress.listen` to an interface only the relay or the sandbox
+  pods can reach rather than a public one; a leaked grant still reaches only
+  the allowed hosts, and only until it expires. On
+  Docker the grant is passed to the container through the docker CLI's
+  environment, never its command line.
+* **Checks on every request.** CONNECT and plain-HTTP requests are allowed
+  only when the host matches the admin list (`*.example.com` matches
+  subdomains, not the apex), the project's list if it has one, and an
+  allowed port. The proxy resolves names itself and dials only public
+  addresses (the same rules as `http_fetch`, checked at connect time, so DNS
+  rebinding and allowed names pointing at internal addresses don't work),
+  never chains to another proxy, strips `Proxy-Authorization` before
+  forwarding, caps connections per command (`max_connections`) and closes
+  idle tunnels after 5 minutes and every connection when the grant expires.
+* **Projects can only narrow.** A project's network setting is checked
+  against the admin list when saved (each entry must be covered by an admin
+  entry) and again by the proxy on every request.
+* **Audit.** The first allowed and the first blocked attempt per command and
+  host are recorded as `sandbox.egress_allowed` / `sandbox.egress_blocked`
+  with the user, session, host, port and reason. At most 100 entries are
+  written per command, so a command probing many hosts can't flood the log;
+  beyond that a warning is logged once.
 
 ### MCP servers
 * Only administrators can add servers (config file). Tools are namespaced
@@ -299,7 +344,8 @@ Firecracker executor if that last one matters to you.
 Logins (including failures), API key create and revoke, session
 create/update/run/queue/cancel/delete/share/unshare, changes marked reviewed, workspace uploads
 and downloads, approval decisions, policy denials, project, library and
-schedule changes, scheduled runs and user changes all go to `audit_log` with
+schedule changes, scheduled runs, sandbox network access, MCP servers that
+connect late and user changes all go to `audit_log` with
 actor, target, IP and timestamp. The full list is in the admin help.
 
 ## Known limitations / roadmap
@@ -312,5 +358,7 @@ actor, target, IP and timestamp. The full list is in the admin help.
   when a session is deleted.
 * Workspace contents and tool output are stored unencrypted. Use encrypted
   volumes and database encryption at rest.
-* There's no per-tool network egress inside the sandbox. `network: bridge` is
-  all-or-nothing, so put an egress proxy in front of it if you need one.
+* Sandbox network access (`network: proxy`) filters by host name and port,
+  not by URL path or content: an allowed host is fully usable, including for
+  uploads. Allow only hosts you'd let the agent send workspace data to.
+  Firecracker sandboxes support `network: none` only.

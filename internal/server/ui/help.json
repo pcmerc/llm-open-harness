@@ -328,7 +328,7 @@
        ],
        [
         "Settings",
-        "Name, description, default model, verify commands, auto-approved tools and tools turned off for every session."
+        "Name, description, default model, verify commands, auto-approved tools, tools turned off for every session and, when the server allows sandbox network access, **Network access**: the server allowlist, only some of those hosts, or no network."
        ],
        [
         "Delete",
@@ -366,6 +366,9 @@
    "blocks": [
     {
      "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
+    },
+    {
+     "p": "**Sandbox network** shows what commands in the sandbox can reach: nothing, anything, or only the listed hosts. A blocked host fails with an HTTP 403 from the harness egress proxy; ask your administrator to add it, or check the project's **Network access** setting."
     },
     {
      "p": "Each tool shows the policy decision for your role: **Runs automatically**, **Asks for approval** or **Blocked**. Some rules depend on the input (for example a specific command), so a tool can be allowed for some calls and ask for others. Administrators configure tools and MCP servers."
@@ -661,6 +664,7 @@
     {
      "ul": [
       "`-config` (default harness.yaml) and `-json-logs`.",
+      "`egress-relay -listen :3128 -to <server>:3128` runs the TCP relay for `sandbox.network: proxy` on Docker; it needs no config file or secrets.",
       "`migrate` applies database migrations and exits. Migrations also run at start-up.",
       "`bootstrap` creates the first admin (or reuses an existing admin) and prints a 30-day API key. It refuses to promote an existing non-admin.",
       "`HARNESS_TOKEN_PEPPER` (or the variable named in `auth.token_pepper_env`) is required: tokens are stored as HMAC-SHA256 with this secret. Keep it stable; changing it invalidates every token."
@@ -668,6 +672,21 @@
     },
     {
      "p": "Several replicas can share one Postgres or MySQL database. Use the redis or database rate-limit backend so limits are shared. Each due schedule fires once across replicas."
+    },
+    {
+     "h": "Sandbox network access"
+    },
+    {
+     "p": "With `sandbox.network: proxy`, commands can reach only `sandbox.egress.allowed_hosts` (on `allowed_ports`), through an egress proxy in the server. Each command gets a signed grant in its `HTTP_PROXY`/`HTTPS_PROXY` URL, valid for its timeout plus two minutes; the proxy checks the host against the server list and the project's list, resolves it itself, connects only to public addresses and audits the first allowed and blocked attempt per command and host. The grant key is derived from the token pepper, so every replica accepts every replica's grants. The model is told which hosts its commands can reach."
+    },
+    {
+     "p": "Docker: create the network, then run the relay on it and on a network where the server's port 3128 is reachable (`deploy/docker-compose.yaml` does both with `--profile egress`). The server refuses to start unless the network is internal, has IPv6 off and gives the host no address."
+    },
+    {
+     "code": "docker network create --internal -o com.docker.network.bridge.inhibit_ipv4=true harness-egress"
+    },
+    {
+     "p": "Kubernetes: apply `deploy/kubernetes/sandbox-egress.yaml` (an egress exception to TCP 3128 on the server pods, and the harness-egress Service) and set `proxy_address` to the Service. The server resolves it and hands pods an IP, so they need no DNS."
     }
    ]
   },
@@ -919,7 +938,31 @@
        ],
        [
         "sandbox.network",
-        "none (default) or bridge."
+        "none (default), bridge (unrestricted) or proxy (only `sandbox.egress.allowed_hosts`; docker and kubernetes)."
+       ],
+       [
+        "sandbox.egress.allowed_hosts",
+        "network: proxy. Hosts commands may reach: names, IPs or `*.example.com` (subdomains only). Projects can narrow this list."
+       ],
+       [
+        "sandbox.egress.allowed_ports",
+        "Destination ports allowed through the proxy. Default [443]."
+       ],
+       [
+        "sandbox.egress.listen",
+        "Where the server's egress proxy listens. Default :3128."
+       ],
+       [
+        "sandbox.egress.proxy_address",
+        "host:port sandboxes connect to: the egress-relay container (docker) or the harness-egress Service (kubernetes)."
+       ],
+       [
+        "sandbox.egress.docker_network",
+        "Internal Docker network sandboxes join. Default harness-egress. Must be internal, IPv6 off, with no host address."
+       ],
+       [
+        "sandbox.egress.max_connections",
+        "Concurrent proxy connections per command. Default 32."
        ],
        [
         "sandbox.timeout",
@@ -1266,6 +1309,7 @@
       "Sharing looks users up by exact email, so an operator can tell whether an address has an account here. Keep that in mind if account existence is sensitive in your organization.",
       "Queued messages run as the session owner, with the owner's role, budget and concurrency limit, exactly like a message sent directly. A failed or stopped turn pauses the queue instead of continuing unattended.",
       "The plan is model output: it is validated (at most 50 steps of 300 bytes), shown as plain text, and never executed.",
+      "With `sandbox.network: proxy`, sandboxes have no route out except the egress proxy, which accepts only signed per-command grants, never connects to private, loopback or metadata addresses, and lets projects narrow but never widen the host list. Allowed hosts are fully usable (uploads included), so allow only hosts you'd trust with workspace data.",
       "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value."
      ]
     }
@@ -1290,6 +1334,7 @@
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
       "`user.create`, `user.update`",
       "`mcp.server_connected` (an MCP server that was down at startup connected; lists the tools added)",
+      "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
       "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive` (and `_failed` variants)"
      ]
     }

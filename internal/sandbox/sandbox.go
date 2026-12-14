@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +33,25 @@ type Request struct {
 	Workspace string // absolute host path of the session workspace
 	Timeout   time.Duration
 	MaxOutput int
+	// ProxyURL is the egress proxy URL, carrying this command's grant, when
+	// sandbox.network is proxy. Empty means no network at all.
+	ProxyURL string
+}
+
+// proxyEnvNames are the variables tools read their proxy from.
+var proxyEnvNames = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
+
+// ProxyEnv returns the environment that points a sandbox at the egress
+// proxy (empty when url is empty).
+func ProxyEnv(url string) []string {
+	if url == "" {
+		return nil
+	}
+	env := make([]string, 0, len(proxyEnvNames)+2)
+	for _, n := range proxyEnvNames {
+		env = append(env, n+"="+url)
+	}
+	return append(env, "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1")
 }
 
 // Result of an execution.
@@ -63,7 +84,13 @@ func New(ctx context.Context, cfg config.Sandbox) (Executor, error) {
 		if _, err := exec.LookPath("docker"); err != nil {
 			return nil, fmt.Errorf("sandbox: docker mode selected but docker CLI not found: %w", err)
 		}
-		return &Docker{cfg: cfg}, nil
+		d := &Docker{cfg: cfg}
+		if cfg.Network == "proxy" {
+			if err := d.checkEgressNetwork(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return d, nil
 	case "local":
 		slog.Warn("sandbox.mode=local provides NO isolation; use only for trusted development")
 		return &Local{cfg: cfg}, nil
@@ -131,11 +158,25 @@ func containerUser() string {
 	return strconv.Itoa(uid) + ":" + strconv.Itoa(gid)
 }
 
-// Args builds the docker argv; exported for tests/auditing.
+// network returns the docker network for req.
+func (d *Docker) network(req Request) string {
+	if d.cfg.Network != "proxy" {
+		return d.cfg.Network
+	}
+	if req.ProxyURL == "" {
+		return "none"
+	}
+	return d.cfg.Egress.DockerNetwork
+}
+
+// Args builds the docker argv; exported for tests/auditing. Proxy variables
+// are passed by name only, so the grant never appears in a command line
+// (which other users on the host could read); Exec puts the values in the
+// docker CLI's own environment.
 func (d *Docker) Args(name string, req Request) []string {
 	args := []string{
 		"run", "--rm", "-i", "--name", name,
-		"--network", d.cfg.Network,
+		"--network", d.network(req),
 		"--read-only",
 		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
 		"--cap-drop", "ALL",
@@ -152,6 +193,10 @@ func (d *Docker) Args(name string, req Request) []string {
 	}
 	if d.cfg.Runtime != "" {
 		args = append(args, "--runtime", d.cfg.Runtime)
+	}
+	for _, kv := range ProxyEnv(req.ProxyURL) {
+		n, _, _ := strings.Cut(kv, "=")
+		args = append(args, "--env", n)
 	}
 	// Command goes through stdin-free `sh -c` argv: no host shell involved.
 	return append(args, d.cfg.Image, "sh", "-c", req.Command)
@@ -178,6 +223,9 @@ func (d *Docker) Exec(ctx context.Context, req Request) (*Result, error) {
 	if v := os.Getenv("DOCKER_HOST"); v != "" {
 		cmd.Env = append(cmd.Env, "DOCKER_HOST="+v)
 	}
+	if d.network(req) != "none" {
+		cmd.Env = append(cmd.Env, ProxyEnv(req.ProxyURL)...)
+	}
 	res, err := run(ctx2, cmd, req)
 	if res != nil && res.TimedOut {
 		// Killing the CLI does not stop the container; do it explicitly.
@@ -186,6 +234,54 @@ func (d *Docker) Exec(ctx context.Context, req Request) (*Result, error) {
 		kcancel()
 	}
 	return res, err
+}
+
+// checkEgressNetwork refuses to start unless the egress network exists, is
+// internal (no route out) and gives the host no address on it, so
+// sandboxes can reach neither the internet nor services on the host.
+func (d *Docker) checkEgressNetwork(ctx context.Context) error {
+	name := d.cfg.Egress.DockerNetwork
+	ictx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ictx, "docker", "network", "inspect", "--format", "{{json .}}", name)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.TempDir()}
+	if v := os.Getenv("DOCKER_HOST"); v != "" {
+		cmd.Env = append(cmd.Env, "DOCKER_HOST="+v)
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("sandbox: network: proxy needs docker network %q (%v); create it with: %s", name, err, egressNetworkCmd(name))
+	}
+	return CheckEgressNetwork(name, out)
+}
+
+func egressNetworkCmd(name string) string {
+	return "docker network create --internal -o com.docker.network.bridge.inhibit_ipv4=true " + name
+}
+
+// CheckEgressNetwork validates `docker network inspect` output for the
+// egress network; exported for tests.
+func CheckEgressNetwork(name string, inspect []byte) error {
+	var n struct {
+		Driver     string            `json:"Driver"`
+		Internal   bool              `json:"Internal"`
+		EnableIPv6 bool              `json:"EnableIPv6"`
+		Options    map[string]string `json:"Options"`
+	}
+	if err := json.Unmarshal(inspect, &n); err != nil {
+		return fmt.Errorf("sandbox: inspect docker network %q: %w", name, err)
+	}
+	switch {
+	case n.Driver != "bridge":
+		return fmt.Errorf("sandbox: docker network %q must use the bridge driver; recreate it with: %s", name, egressNetworkCmd(name))
+	case !n.Internal:
+		return fmt.Errorf("sandbox: docker network %q is not internal, so sandboxes could bypass the egress proxy; recreate it with: %s", name, egressNetworkCmd(name))
+	case n.EnableIPv6:
+		return fmt.Errorf("sandbox: docker network %q has IPv6 enabled, which gives the host an address on it; recreate it with: %s", name, egressNetworkCmd(name))
+	case n.Options["com.docker.network.bridge.inhibit_ipv4"] != "true":
+		return fmt.Errorf("sandbox: docker network %q gives the host an address, so sandboxes could reach services on the host; recreate it with: %s", name, egressNetworkCmd(name))
+	}
+	return nil
 }
 
 func chownTree(root string, uid, gid int) error {

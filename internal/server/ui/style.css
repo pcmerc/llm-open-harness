@@ -589,3 +589,4 @@ a.card:hover { border-color: var(--accent); text-decoration: none; }
   .row-time { display: none; }
   .sched { flex-wrap: wrap; }
 }
+.host-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

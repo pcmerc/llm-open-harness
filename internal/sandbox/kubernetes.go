@@ -32,7 +32,7 @@ const (
 // create/get/list/delete, pods/log get, and networkpolicies list in its
 // namespace (see deploy/kubernetes/sandbox.yaml).
 //
-// Network isolation for network=none is enforced by a default-deny
+// Network isolation for network=none (and proxy) is enforced by a default-deny
 // NetworkPolicy in the namespace (pod specs cannot disable networking);
 // New refuses to start if it can see that no such policy exists.
 type Kubernetes struct {
@@ -178,9 +178,10 @@ func (k *Kubernetes) do(ctx context.Context, method, path string, body any, out 
 func (k *Kubernetes) ns() string { return url.PathEscape(k.k.Namespace) }
 
 // checkNetworkPolicy verifies a default-deny egress policy exists when the
-// sandbox is configured without network access.
+// sandbox is configured without network access, or with access only
+// through the egress proxy.
 func (k *Kubernetes) checkNetworkPolicy(ctx context.Context) error {
-	if k.cfg.Network != "none" {
+	if k.cfg.Network != "none" && k.cfg.Network != "proxy" {
 		return nil
 	}
 	var list struct {
@@ -215,7 +216,7 @@ func (k *Kubernetes) checkNetworkPolicy(ctx context.Context) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("sandbox: network=none but namespace %q has no default-deny egress NetworkPolicy; apply deploy/kubernetes/sandbox.yaml", k.k.Namespace)
+	return fmt.Errorf("sandbox: network=%s but namespace %q has no default-deny egress NetworkPolicy; apply deploy/kubernetes/sandbox.yaml", k.cfg.Network, k.k.Namespace)
 }
 
 // subPath maps a workspace host path to its sub-path on the shared volume.
@@ -250,6 +251,13 @@ func (k *Kubernetes) PodSpec(req Request) (map[string]any, error) {
 	}
 	f := false
 	t := true
+	env := []any{map[string]string{"name": "HOME", "value": "/workspace"}}
+	if k.cfg.Network == "proxy" {
+		for _, kv := range ProxyEnv(req.ProxyURL) {
+			n, v, _ := strings.Cut(kv, "=")
+			env = append(env, map[string]string{"name": n, "value": v})
+		}
+	}
 	resources := map[string]any{"cpu": k.cfg.CPUs, "memory": k8sQuantity(k.cfg.Memory), "ephemeral-storage": "256Mi"}
 	spec := map[string]any{
 		"restartPolicy":                 "Never",
@@ -271,7 +279,7 @@ func (k *Kubernetes) PodSpec(req Request) (map[string]any, error) {
 			"image":      k.cfg.Image,
 			"command":    []string{"sh", "-c", req.Command},
 			"workingDir": "/workspace",
-			"env":        []any{map[string]string{"name": "HOME", "value": "/workspace"}},
+			"env":        env,
 			"securityContext": map[string]any{
 				"allowPrivilegeEscalation": f,
 				"privileged":               f,

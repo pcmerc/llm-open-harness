@@ -56,11 +56,28 @@ route(/^#\/projects\/([^/]+)$/, async ([id], q) => {
       el("label", { class: "check" }, el("input", { type: "checkbox", name: "auto", value: t.name, checked: (p.config.auto_approve || []).includes(t.name) }), el("code", { text: t.name }))));
     const off = el("div", { class: "check-grid" }, tools.tools.map((t) =>
       el("label", { class: "check" }, el("input", { type: "checkbox", name: "off", value: t.name, checked: (p.config.disabled_tools || []).includes(t.name) }), el("code", { text: t.name }))));
+    // Network access narrows the server's sandbox allowlist (sandbox.network: proxy).
+    const net = tools.sandbox_network || { mode: "none" };
+    const cur = p.config.egress_hosts;
+    const netMode = cur == null ? "inherit" : cur.length ? "restrict" : "off";
+    const radio = (value, label) => el("label", { class: "check" }, el("input", { type: "radio", name: "net", value, checked: netMode === value }), el("span", { text: label }));
+    const netHosts = el("textarea", { rows: 3, value: (cur || []).join("\n"), placeholder: "One host per line, e.g. pypi.org" });
+    const network = net.mode === "proxy" ? el("fieldset", {}, el("legend", { text: "Network access" }),
+      el("p", { class: "hint", text: `Hosts sandboxed commands may reach. The server allows: ${(net.allowed_hosts || []).join(", ")}. A project can only narrow that list.` }),
+      el("div", { class: "check-grid" }, radio("inherit", "Server allowlist"), radio("restrict", "Only these hosts"), radio("off", "No network")),
+      netHosts) : null;
+    const egressHosts = (f) => {
+      if (net.mode !== "proxy") return cur; // keep what's stored
+      const mode = (f.querySelector("input[name=net]:checked") || {}).value || "inherit";
+      if (mode === "inherit") return undefined;
+      return mode === "off" ? [] : linesToList(netHosts.value).map((h) => h.toLowerCase());
+    };
     return form({}, async (f) => {
       await save({ name: name.value.trim(), description: desc.value.trim(), default_model: model.value, config: {
         verify_commands: linesToList(verify.value),
         auto_approve: [...f.querySelectorAll("input[name=auto]:checked")].map((c) => c.value),
-        disabled_tools: [...f.querySelectorAll("input[name=off]:checked")].map((c) => c.value) } });
+        disabled_tools: [...f.querySelectorAll("input[name=off]:checked")].map((c) => c.value),
+        egress_hosts: egressHosts(f) } });
       title.textContent = p.name;
     },
     field("Name", name), field("Description", desc),
@@ -68,6 +85,7 @@ route(/^#\/projects\/([^/]+)$/, async ([id], q) => {
     field("Verify commands", verify, "Run when the agent says it's done; failures go back to the agent to fix."),
     el("fieldset", {}, el("legend", { text: "Auto-approve" }), el("p", { class: "hint", text: "These tools normally ask for approval. Checked tools run without asking in this project's new sessions." }), auto),
     el("fieldset", {}, el("legend", { text: "Turn off tools" }), el("p", { class: "hint", text: "Checked tools are hidden from the agent in every session of this project." }), off),
+    network,
     el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: "Save settings" })));
   };
 

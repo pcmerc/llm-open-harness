@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
@@ -15,6 +16,7 @@ import (
 // contributes to the context window.
 type Prompt struct {
 	Base                string
+	Network             string // what sandboxed commands can reach (network: proxy)
 	ProjectInstructions string
 	ProjectMemory       string
 	SessionInstructions string
@@ -25,6 +27,9 @@ type Prompt struct {
 func (p Prompt) Text() string {
 	var b strings.Builder
 	b.WriteString(p.Base)
+	if p.Network != "" {
+		b.WriteString("\n\n" + p.Network)
+	}
 	if p.ProjectInstructions != "" {
 		b.WriteString("\n\nProject instructions (from the user):\n")
 		b.WriteString(p.ProjectInstructions)
@@ -49,7 +54,31 @@ func (r *Runner) SystemPrompt(project *store.Project, sess *store.Session) Promp
 	if project != nil {
 		p.ProjectInstructions, p.ProjectMemory = project.Instructions, project.Memory
 	}
+	p.Network = r.networkNote(project)
 	return p
+}
+
+// networkNote tells the model what sandboxed commands can reach when the
+// egress proxy is on. The hosts are validated patterns from the admin
+// config or the project settings.
+func (r *Runner) networkNote(project *store.Project) string {
+	if r.Egress == nil {
+		return ""
+	}
+	hosts := EgressHosts(project)
+	if hosts == nil {
+		hosts = r.Sandbox.Egress.AllowedHosts
+	}
+	if len(hosts) == 0 {
+		return "Sandbox network: commands in this project have no network access."
+	}
+	ports := make([]string, len(r.Sandbox.Egress.AllowedPorts))
+	for i, p := range r.Sandbox.Egress.AllowedPorts {
+		ports[i] = strconv.Itoa(p)
+	}
+	return "Sandbox network: commands can reach only these hosts (ports " + strings.Join(ports, ", ") +
+		"), through the HTTP(S) proxy already set in the environment: " + strings.Join(hosts, ", ") +
+		". Requests to other hosts fail with HTTP 403 from the proxy; don't try to work around it."
 }
 
 // DisabledTools merges the session's and the project's disabled tools.
@@ -128,7 +157,7 @@ func (r *Runner) Context(ctx context.Context, sess *store.Session, role string) 
 		}
 	}
 	cats := []ContextCategory{
-		{"System prompt", est(len(prompt.Base))},
+		{"System prompt", est(len(prompt.Base) + len(prompt.Network))},
 		{"Instructions", est(len(prompt.ProjectInstructions) + len(prompt.SessionInstructions))},
 		{"Memory", est(len(prompt.ProjectMemory))},
 		{"Tool definitions", est(len(specs))},

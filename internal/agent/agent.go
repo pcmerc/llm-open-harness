@@ -18,6 +18,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/egress"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
@@ -80,6 +81,38 @@ type Runner struct {
 	// Changes, when set, snapshots each workspace before its first run so
 	// the session's file changes can be reviewed.
 	Changes *changes.Tracker
+	// Egress, when set (sandbox.network: proxy), issues each sandboxed
+	// command a grant for the egress proxy.
+	Egress *egress.Issuer
+}
+
+// EgressHosts returns the project's narrowing of the admin egress list:
+// nil to use the admin list as is, otherwise the hosts it allows (an empty
+// list allows none).
+func EgressHosts(p *store.Project) []string {
+	if p == nil || p.Config.EgressHosts == nil {
+		return nil
+	}
+	return append([]string{}, (*p.Config.EgressHosts)...)
+}
+
+// proxyURL returns the per-command grant issuer for a run, or nil.
+func (r *Runner) proxyURL(sessionID, userID string, project *store.Project) func(time.Duration) (string, error) {
+	if r.Egress == nil {
+		return nil
+	}
+	hosts := EgressHosts(project)
+	if hosts != nil && len(hosts) == 0 {
+		// The project turned network access off: no grant, no network.
+		return func(time.Duration) (string, error) { return "", nil }
+	}
+	return func(timeout time.Duration) (string, error) {
+		if timeout <= 0 || timeout > r.Sandbox.Timeout {
+			timeout = r.Sandbox.Timeout
+		}
+		// Margin for pod scheduling and image pulls before the command starts.
+		return r.Egress.ProxyURL(sessionID, userID, hosts, timeout+2*time.Minute)
+	}
 }
 
 // RunOptions adjust one run.
@@ -263,6 +296,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 			return err
 		}
 	}
+	env.ProxyURL = r.proxyURL(sessionID, user.ID, project)
 	system := r.SystemPrompt(project, sess).Text()
 	disabled := DisabledTools(project, sess)
 	toolSpecs := r.ToolSpecs(user.Role, disabled)

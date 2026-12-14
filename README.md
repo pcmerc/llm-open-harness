@@ -151,6 +151,21 @@ menu.
 | `firecracker` | microVM per command | Needs `/dev/kvm`, a kernel and a rootfs with `cmd/fc-agent` as init. See `deploy/firecracker/README.md`. |
 | `local` | None | Development only. |
 
+`sandbox.network` controls what commands can reach: `none` (default),
+`bridge` (anything), or `proxy` (Docker and Kubernetes): only the hosts in
+`sandbox.egress.allowed_hosts`, through an egress proxy built into the
+server that checks each request, refuses internal addresses and audits
+access. Projects can narrow the list or turn network access off. Setup:
+
+* **Docker:** create the network with
+  `docker network create --internal -o com.docker.network.bridge.inhibit_ipv4=true harness-egress`
+  and run the relay container (`harness-server egress-relay -to <server>:3128`)
+  on that network and one where the server's port 3128 is reachable;
+  `deploy/docker-compose.yaml` does both (`--profile egress`). Set
+  `sandbox.egress.proxy_address: egress-relay:3128`.
+* **Kubernetes:** apply `deploy/kubernetes/sandbox-egress.yaml` and set
+  `proxy_address` to the `harness-egress` Service.
+
 ## Streaming and prompt caching
 
 Model output streams to the CLI and web UI as `assistant_delta` events while
