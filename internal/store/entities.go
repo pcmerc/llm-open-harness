@@ -298,17 +298,17 @@ func (s *Store) ListSessionsIn(ctx context.Context, userID, projectID string, li
 	return out, rows.Err()
 }
 
-// UpdateSession saves a session's title, project and config.
+// UpdateSession saves a session's title, project, model and config.
 func (s *Store) UpdateSession(ctx context.Context, x *Session) error {
 	cfg, _ := json.Marshal(x.Config)
 	x.UpdatedAt = time.Now().UTC()
-	return affected(s.exec(ctx, `UPDATE sessions SET title=?, project_id=?, config=?, updated_at=? WHERE id=?`,
-		x.Title, x.ProjectID, string(cfg), ms(x.UpdatedAt), x.ID))
+	return affected(s.exec(ctx, `UPDATE sessions SET title=?, project_id=?, model=?, config=?, updated_at=? WHERE id=?`,
+		x.Title, x.ProjectID, x.Model, string(cfg), ms(x.UpdatedAt), x.ID))
 }
 
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	// Explicit child deletes: MySQL ignores inline REFERENCES clauses.
-	for _, t := range []string{"messages", "events", "approvals"} {
+	for _, t := range []string{"messages", "events", "approvals", "session_shares", "queued_messages"} {
 		if _, err := s.exec(ctx, `DELETE FROM `+t+` WHERE session_id=?`, id); err != nil {
 			return err
 		}

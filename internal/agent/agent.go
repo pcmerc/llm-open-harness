@@ -46,6 +46,8 @@ const (
 	EvApprovalResolved = "approval_resolved"
 	EvCompacted        = "context_compacted"
 	EvVerify           = "verification"
+	EvPlan             = "plan_updated"
+	EvQueued           = "queue_changed"
 	EvRunFinished      = "run_finished"
 	EvError            = "error"
 )
@@ -91,6 +93,12 @@ type RunOptions struct {
 
 var ErrBusy = errors.New("session is already running")
 var ErrBudget = errors.New("daily token budget exhausted")
+
+// Emit persists an event and wakes listeners; for events the server raises
+// outside a run (queue changes).
+func (r *Runner) Emit(ctx context.Context, sessionID, typ string, data any) {
+	r.emit(ctx, sessionID, typ, data)
+}
 
 // emit persists an event and wakes listeners.
 func (r *Runner) emit(ctx context.Context, sessionID, typ string, data any) {
@@ -205,7 +213,10 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		return err
 	}
 	_ = r.Store.SetSessionStatus(ctx, sessionID, StatusRunning)
-	r.emit(ctx, sessionID, EvRunStarted, map[string]any{"user_id": user.ID, "unattended": opts.Unattended})
+	// The text lets live clients show messages they didn't send themselves
+	// (queued follow-ups, scheduled runs); the full text is in the history.
+	r.emit(ctx, sessionID, EvRunStarted, map[string]any{"user_id": user.ID, "unattended": opts.Unattended,
+		"text": tools.Truncate(userText, 20000)})
 
 	finalStatus := StatusIdle
 	defer func() {
@@ -552,6 +563,12 @@ func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *sto
 	}
 	result.ToolOutput = tools.Truncate(out, r.Cfg.MaxToolOutputBytes)
 	result.IsError = exitErr != nil
+	if u.ToolName == tools.PlanToolName && !result.IsError {
+		// Already validated by Run; parse again for the normalised steps.
+		if steps, err := tools.ParsePlan(u.ToolInput); err == nil {
+			r.emit(ctx, sess.ID, EvPlan, map[string]any{"steps": steps})
+		}
+	}
 	r.emit(ctx, sess.ID, EvToolResult, map[string]any{"tool_use_id": u.ToolUseID, "tool": u.ToolName, "is_error": result.IsError,
 		"output": tools.Truncate(out, 8000)})
 	return result

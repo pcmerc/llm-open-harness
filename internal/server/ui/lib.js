@@ -30,6 +30,14 @@ export function el(tag, attrs, ...children) {
   return n;
 }
 
+// fill replaces n's children, skipping null/undefined/false (which
+// replaceChildren would otherwise turn into the text "null").
+export function fill(n, ...children) {
+  n.replaceChildren();
+  append(n, children);
+  return n;
+}
+
 function append(n, children) {
   for (const c of children.flat(Infinity)) {
     if (c === null || c === undefined || c === false) continue;
@@ -76,6 +84,12 @@ const ICONS = {
   sparkle: "M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z",
   copy: "M8 8h12v12H8zM4 16V4h12",
   save: "M5 3h11l3 3v15H5zM8 3v5h7M8 14h8v7H8z",
+  share: "M12 15V3M7 8l5-5 5 5M5 12v8h14v-8",
+  activity: "M4 4h16v16H4zM8 9h8M8 13h8M8 17h5",
+  panel: "M4 4h16v16H4zM14 4v16M16.5 8h1M16.5 11h1",
+  plan: "M9 6h11M9 12h11M9 18h11M4 5l1 1 2-2M4 11l1 1 2-2M4.5 18h.01",
+  queue: "M4 6h16M4 12h10M4 18h7M17 15v6M14 18h6",
+  users: "M9 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a6 6 0 0 1 4 7",
 };
 
 const SVGNS = "http://www.w3.org/2000/svg";

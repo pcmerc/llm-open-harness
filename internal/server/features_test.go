@@ -321,8 +321,12 @@ func TestSearchPrefsPluginsExplore(t *testing.T) {
 		Models    []map[string]any `json:"models"`
 		Templates []map[string]any `json:"templates"`
 	}
-	if c := e.call(t, "alice", "GET", "/v1/explore", nil, &ex); c != 200 || len(ex.Models) != 1 || len(ex.Templates) < 3 {
+	// Operators don't see the admin-only model; admins do.
+	if c := e.call(t, "alice", "GET", "/v1/explore", nil, &ex); c != 200 || len(ex.Models) != 2 || len(ex.Templates) < 3 {
 		t.Fatalf("explore: %d %+v", c, ex)
+	}
+	if c := e.call(t, "admin", "GET", "/v1/explore", nil, &ex); c != 200 || len(ex.Models) != 3 {
+		t.Fatalf("admin explore: %d %d models", c, len(ex.Models))
 	}
 }
 

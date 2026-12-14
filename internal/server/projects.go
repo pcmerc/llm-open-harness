@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
@@ -229,6 +230,7 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Title     *string `json:"title"`
 		ProjectID *string `json:"project_id"`
+		Model     *string `json:"model"`
 		Config    *struct {
 			SystemPrompt   *string   `json:"system_prompt"`
 			VerifyCommands *[]string `json:"verify_commands"`
@@ -250,6 +252,18 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sess.Title = strings.TrimSpace(*in.Title)
+	}
+	if in.Model != nil && *in.Model != sess.Model {
+		// Checked against the owner's role: the run is billed to the owner.
+		if m, ok := s.Models.Model(*in.Model); !ok || !m.AllowedFor(owner.Role) {
+			writeErr(w, 400, "unknown or unauthorized model")
+			return
+		}
+		if sess.Status == agent.StatusRunning || sess.Status == agent.StatusWaiting {
+			writeErr(w, 409, "session is running; change the model between turns")
+			return
+		}
+		sess.Model = *in.Model
 	}
 	if in.ProjectID != nil {
 		if _, ok := s.ownedProjectFor(r.Context(), *in.ProjectID, sess.UserID); !ok {
@@ -286,7 +300,7 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	s.audit(r, "session.update", sess.ID, map[string]any{"title": in.Title != nil, "project": in.ProjectID, "config": in.Config != nil,
+	s.audit(r, "session.update", sess.ID, map[string]any{"title": in.Title != nil, "project": in.ProjectID, "model": in.Model, "config": in.Config != nil,
 		"auto_approve": sess.Config.AutoApprove, "disabled_tools": sess.Config.DisabledTools})
 	writeJSON(w, 200, sess)
 }

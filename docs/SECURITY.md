@@ -204,8 +204,11 @@ Firecracker executor if that last one matters to you.
 ### Secrets handling
 * Config files hold no secrets. `*_env` fields name environment variables, and
   `${VAR}` expansion works only in the database DSN.
-* The provider registry fails at startup if a referenced environment variable
-  is empty.
+* Every `*_env` field must be a valid environment variable name; a secret
+  pasted there by mistake fails validation with an error that names the field
+  but never echoes the value. The provider registry, OIDC, Redis and
+  Kubernetes setup fail at startup if a referenced variable is empty, again
+  without printing what was configured.
 * The CLI stores its token at `~/.config/llm-open-harness/credentials.json`
   with mode `0600`, and refuses non-HTTPS servers except on localhost.
 
@@ -224,6 +227,27 @@ Firecracker executor if that last one matters to you.
   can't race a running agent.
 * Search escapes `%`, `_` and the escape character in user input and returns
   only the caller's data unless an admin explicitly asks for everything.
+
+### Session sharing, plans and the queue
+* Sharing is **read-only and explicit**: the owner (or an admin) adds users by
+  email. Guests can read the transcript, events, plan, changes and diffs,
+  outputs and context usage. Every write, workspace file and archive download
+  and the share list return 404 to guests, as does any session they can't
+  read, so ids can't be probed. Environment omits the owner's instructions,
+  project memory and verify commands for guests.
+* Access is checked on every request against `session_shares`, so revoking
+  (or a guest leaving) takes effect immediately; deleting a session deletes
+  its shares. A session can be shared with at most 50 users, and
+  `session.share` / `session.unshare` are audited.
+* Sharing reveals whether an email address has an account on the server to
+  any operator. Treat account existence as visible inside the deployment.
+* Queued messages run as the **session owner**, through the same path as a
+  direct message: the owner's role, rate limits, daily budget and
+  concurrent-run cap apply. Only a cleanly finished turn starts the next
+  message; after a failure or Stop the queue waits for a person. At most 20
+  messages wait per session, and `session.queue` is audited.
+* The plan is model output. `update_plan` input is validated (50 steps of up
+  to 300 bytes, three statuses), rendered as text, and never executed.
 
 ### Change tracking
 * Baselines are stored under `<workspace_root>/.baselines/<session id>`,
@@ -251,7 +275,7 @@ Firecracker executor if that last one matters to you.
 
 ### Audit
 Logins (including failures), API key create and revoke, session
-create/update/run/cancel/delete, changes marked reviewed, workspace uploads
+create/update/run/queue/cancel/delete/share/unshare, changes marked reviewed, workspace uploads
 and downloads, approval decisions, policy denials, project, library and
 schedule changes, scheduled runs and user changes all go to `audit_log` with
 actor, target, IP and timestamp. The full list is in the admin help.

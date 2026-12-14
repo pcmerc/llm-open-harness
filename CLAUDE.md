@@ -15,7 +15,7 @@ Guidance for Claude Code when working in this repository.
 
 - `internal/server/ui/help.json` holds the user help (`#/help`) and admin help
   (`#/help/admin`). Whenever you add, change or remove a feature, update it in
-  the same change: UI options, sidebar items, session rail cards, CLI commands,
+  the same change: UI options, sidebar items, Activity/Side panel content, CLI commands,
   config keys, API routes, roles, audit events and security behaviour.
 - `internal/server/help_test.go` fails when an API route, a config key, a CLI
   command, a sidebar item or a `helpLink(...)` target is missing from the help,

@@ -195,3 +195,89 @@ func TestCompactEventsKeepsSequence(t *testing.T) {
 		})
 	}
 }
+
+func TestSharesQueueAndLatestEvent(t *testing.T) {
+	for driver, dsn := range dialects(t) {
+		t.Run(driver, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := Open(ctx, driver, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			owner := &User{Email: NewID() + "@example.com", Role: "operator"}
+			guest := &User{Email: NewID() + "@example.com", Name: "Guest", Role: "viewer"}
+			for _, u := range []*User{owner, guest} {
+				if err := s.CreateUser(ctx, u); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sess := &Session{UserID: owner.ID, Model: "m", Title: "shared"}
+			if err := s.CreateSession(ctx, sess); err != nil {
+				t.Fatal(err)
+			}
+			if ok, _ := s.IsSharedWith(ctx, sess.ID, guest.ID); ok {
+				t.Fatal("shared before AddShare")
+			}
+			for range 2 { // idempotent
+				if err := s.AddShare(ctx, sess.ID, guest.ID, owner.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sh, err := s.ListShares(ctx, sess.ID)
+			if err != nil || len(sh) != 1 || sh[0].Email != guest.Email || sh[0].Name != "Guest" {
+				t.Fatalf("shares: %v %+v", err, sh)
+			}
+			list, err := s.ListSharedWith(ctx, guest.ID, 10)
+			if err != nil || len(list) != 1 || list[0].Title != "shared" {
+				t.Fatalf("shared with: %v %+v", err, list)
+			}
+
+			var ids []string
+			for _, txt := range []string{"a", "b", "c"} {
+				q := &QueuedMessage{SessionID: sess.ID, UserID: owner.ID, Text: txt}
+				if err := s.EnqueueMessage(ctx, q); err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, q.ID)
+				time.Sleep(2 * time.Millisecond)
+			}
+			if err := s.DeleteQueued(ctx, sess.ID, ids[1]); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DeleteQueued(ctx, "other", ids[2]); err == nil {
+				t.Fatal("deleted another session's queued message")
+			}
+			first, err := s.PopQueued(ctx, sess.ID)
+			if err != nil || first == nil || first.Text != "a" {
+				t.Fatalf("pop: %v %+v", err, first)
+			}
+			if err := s.RequeueMessage(ctx, first); err != nil {
+				t.Fatal(err)
+			}
+			if q, _ := s.ListQueue(ctx, sess.ID); len(q) != 2 || q[0].Text != "a" || q[1].Text != "c" {
+				t.Fatalf("queue order after requeue: %+v", q)
+			}
+
+			if ev, err := s.LatestEvent(ctx, sess.ID, "plan_updated"); err != nil || ev != nil {
+				t.Fatalf("latest with none: %v %+v", err, ev)
+			}
+			s.AppendEvent(ctx, sess.ID, "plan_updated", map[string]any{"n": 1})
+			s.AppendEvent(ctx, sess.ID, "plan_updated", map[string]any{"n": 2})
+			s.AppendEvent(ctx, sess.ID, "run_finished", map[string]any{})
+			if ev, err := s.LatestEvent(ctx, sess.ID, "plan_updated"); err != nil || ev == nil || !strings.Contains(string(ev.Data), "2") {
+				t.Fatalf("latest: %v %+v", err, ev)
+			}
+
+			if err := s.DeleteSession(ctx, sess.ID); err != nil {
+				t.Fatal(err)
+			}
+			if ok, _ := s.IsSharedWith(ctx, sess.ID, guest.ID); ok {
+				t.Fatal("share outlived session")
+			}
+			if q, _ := s.ListQueue(ctx, sess.ID); len(q) != 0 {
+				t.Fatal("queue outlived session")
+			}
+		})
+	}
+}

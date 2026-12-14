@@ -25,6 +25,9 @@ import (
 var ErrNotFound = errors.New("not found")
 var ErrConflict = errors.New("conflict")
 
+// ErrLimit means a per-session limit (shares, queued messages) is reached.
+var ErrLimit = errors.New("limit reached")
+
 type Store struct {
 	db      *sql.DB
 	dialect string

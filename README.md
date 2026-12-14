@@ -15,13 +15,13 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | Area | What you get |
 |---|---|
 | **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server (vLLM, llama.cpp, LM Studio, OpenRouter, Groq…), Ollama, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** is on by default for Claude on Anthropic and Vertex, opt-in for Bedrock. |
-| **Tools** | `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, and `http_fetch` (host allowlist + SSRF-safe). Inputs are decoded strictly against JSON Schema. |
+| **Tools** | `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `update_plan` (the agent's step checklist, shown live) and `http_fetch` (host allowlist + SSRF-safe). Inputs are decoded strictly against JSON Schema. |
 | **MCP** | Admin-configured Model Context Protocol servers over streamable HTTP or stdio (run in a hardened container). Tools are role-scoped, need approval by default, and their output is treated as untrusted. |
 | **Sandbox** | Each command runs in a fresh, isolated environment: a **Docker** container, a **Kubernetes** pod, or a **Firecracker** microVM. No network, read-only rootfs, all capabilities dropped, non-root, resource-limited. gVisor is optional. |
 | **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, and per-tool output caps. |
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database), a concurrent-run cap, daily token budgets, and model access by role. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
-| **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Plugins, Scheduled, Explore), a **session rail** on the right (Environment, Context, Changes with diffs, Outputs), live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
+| **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
 | **Projects** | Group sessions with shared instructions, user-edited memory, a default model, verify commands, auto-approved and disabled tools. |
 | **Library and search** | Private saved prompts and files you can reuse in any session; full-text search over sessions, messages, projects and the library. |
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
@@ -106,19 +106,39 @@ stored in the browser.
 
 The UI lives at `/ui/`. The **left sidebar** holds New, Search, Projects, Your
 library, Plugins, Scheduled and Explore; **Edit menu** hides or reorders them.
-In a session, the **session rail** on the right shows:
+Below the menu, **Recents** lists your sessions (each with a ⋯ menu to rename
+or delete) and **Shared with you** lists sessions others shared with you.
 
-- **Environment**: where commands run (sandbox type, isolation, limits), the
-  `/workspace` folder with a file browser, the model, editable instructions and
-  project memory, and per-session tool switches.
-- **Context**: how full the context window is, with a per-category breakdown.
-- **Changes**: files the agent changed, with +/− line counts and a diff view.
-- **Outputs**: tool calls of the current or last run, with status and output.
+At the top right of a session are **Share**, **Activity panel** and **Show side
+panel**. The right side shows one panel at a time:
 
-Hide either sidebar with the buttons in the title bars, the session's ⋯ menu
-(**View options**), Ctrl+B (left) or Ctrl+. (rail). Preferences are stored on
-the server per user. Full user and admin documentation is built in under
-**Help** and **Admin help** in the account menu.
+- **Activity panel**
+  - **Environment**: where commands run (sandbox type, isolation, limits), the
+    `/workspace` folder with a file browser, the model, editable instructions
+    and project memory, and per-session tool switches.
+  - **Context**: how full the context window is, with a per-category breakdown.
+  - **Changes**: files the agent changed, with +/− line counts and a diff view.
+  - **Outputs**: tool calls of the current or last run, with status and output.
+- **Side panel**: the agent's **plan**, a checklist it publishes with the
+  `update_plan` tool and ticks off as it works. The plan also shows as a card
+  in the transcript.
+
+In the transcript, consecutive tool calls collapse into one line ("Ran 3
+commands, read 1 file") and a status line shows what the agent is doing and
+for how long. While it works, Enter **queues** a follow-up (Ctrl/⌘+Enter
+queues any time); queued messages run in order after each turn. Chips under
+the message box show the workspace, sandbox and project, and switch the
+model between turns.
+
+**Share** gives other users on the server read-only access: they see the
+transcript, plan, changes and outputs live, but can't send messages, approve
+tools, change settings, see your instructions or download files.
+
+Hide the left sidebar with its button or Ctrl+B; toggle the panels with their
+buttons, the ⋯ menu (**View options**), Ctrl+. (Activity) or Ctrl+Shift+.
+(Side). Preferences are stored on the server per user. Full user and admin
+documentation is built in under **Help** and **Admin help** in the account
+menu.
 
 ## Sandboxes
 
@@ -171,6 +191,9 @@ GET  /v1/sessions/{id}/events         Accept: text/event-stream for live SSE
 GET  /v1/sessions/{id}/approvals?status=pending
 POST /v1/approvals/{id}               {decision: approve|deny, reason}
 POST /v1/sessions/{id}/cancel
+GET|POST /v1/sessions/{id}/queue · POST /v1/sessions/{id}/queue/next · DELETE /v1/sessions/{id}/queue/{qid}
+GET|POST /v1/sessions/{id}/shares {email} · DELETE /v1/sessions/{id}/shares/{user_id}
+GET  /v1/sessions/{id}/plan · GET /v1/sessions?scope=shared
 GET  /v1/sessions/{id}/files?path=DIR              list a workspace directory
 GET  /v1/sessions/{id}/files/content?path=FILE     download one file (attachment)
 PUT  /v1/sessions/{id}/files/content?path=FILE     upload one file (raw body)

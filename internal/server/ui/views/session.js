@@ -1,10 +1,11 @@
-// Session view: transcript, composer and the session rail (Environment,
-// Context, Changes, Outputs).
+// Session view: transcript, composer, and the two right-hand panels: the
+// Activity panel (Environment, Context, Changes, Outputs) and the Side panel
+// (the agent's plan). Only one panel shows at a time.
 "use strict";
 
-import { el, icon, api, seg, relTime, fmtSize, fmtNum, pretty, richText, toast, errorText, modal, confirmDialog,
+import { el, fill, icon, api, seg, relTime, fmtSize, fmtNum, pretty, richText, toast, errorText, modal, confirmDialog,
   menu, badge, form, field, debounce, csrfToken, APIError } from "../lib.js";
-import { state, route, setMain, go, leftToggle, toggleRail, setPref, refreshRecents, helpLink } from "../shell.js";
+import { state, route, setMain, go, leftToggle, togglePanel, setPref, refreshRecents, helpLink } from "../shell.js";
 import { pickPrompt } from "./new.js";
 
 // summary of a tool call for display ("go test ./...", "src/main.go").
@@ -15,13 +16,99 @@ function subject(name, input) {
   return String(v.command || v.path || v.url || v.pattern || v.query || "").split("\n")[0].slice(0, 120);
 }
 
+const PLAN_TOOL = "update_plan";
+
+// Tool kinds for grouped summaries ("Read 2 files, ran 3 commands").
+const KINDS = {
+  bash: ["ran", "command", "commands"],
+  read_file: ["read", "file", "files"],
+  write_file: ["wrote", "file", "files"],
+  edit_file: ["edited", "file", "files"],
+  list_dir: ["listed", "folder", "folders"],
+  search_files: ["searched", "time", "times"],
+  http_fetch: ["fetched", "page", "pages"],
+};
+function groupLabel(calls) {
+  const order = [];
+  const count = new Map();
+  for (const c of calls) {
+    const k = KINDS[c.name] ? c.name : "other";
+    if (!count.has(k)) order.push(k);
+    count.set(k, (count.get(k) || 0) + 1);
+  }
+  if (calls.length === 1) {
+    const c = calls[0];
+    const k = KINDS[c.name];
+    const verb = k ? k[0] : `used ${c.name}`;
+    return cap(c.subject ? `${verb} ${c.subject}` : k ? `${verb} a ${k[1]}` : verb);
+  }
+  return cap(order.map((k) => {
+    const n = count.get(k);
+    if (k === "other") return `used ${n} other tool${n === 1 ? "" : "s"}`;
+    const [verb, one, many] = KINDS[k];
+    return `${verb} ${n} ${n === 1 ? one : many}`;
+  }).join(", "));
+}
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// What the agent is doing, for the live status line.
+function activityFor(name, input) {
+  const s = subject(name, input);
+  switch (name) {
+    case "bash": return `Running ${s || "a command"}`;
+    case "read_file": return `Reading ${s}`;
+    case "write_file": return `Writing ${s}`;
+    case "edit_file": return `Editing ${s}`;
+    case "list_dir": case "search_files": return "Searching the workspace";
+    case "http_fetch": return `Fetching ${s}`;
+    case PLAN_TOOL: return "Updating the plan";
+    default: return `Using ${name}`;
+  }
+}
+
+function elapsed(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`;
+}
+
+// renderPlan draws plan steps. collapse folds completed steps before the
+// current one into "N earlier steps".
+function renderPlan(steps, collapse) {
+  const row = (s) => el("li", { class: `plan-step ${s.status}` },
+    el("span", { class: "plan-mark", "aria-hidden": "true" }, s.status === "completed" ? icon("check") : null),
+    el("span", { class: "plan-title", text: s.title }),
+    el("span", { class: "sr-only", text: ` (${s.status.replace("_", " ")})` }));
+  let firstOpen = steps.findIndex((s) => s.status !== "completed");
+  if (firstOpen < 0) firstOpen = steps.length;
+  const fold = collapse ? Math.max(0, firstOpen - 1) : 0;
+  const list = el("ol", { class: "plan-list" });
+  if (fold > 1) {
+    const earlier = el("li", { class: "plan-earlier" });
+    const btn = el("button", { type: "button", class: "link sm", text: `${fold} earlier step${fold === 1 ? "" : "s"}`, onclick: () => {
+      earlier.replaceWith(...steps.slice(0, fold).map(row));
+    } });
+    earlier.append(btn);
+    list.append(earlier, ...steps.slice(fold).map(row));
+  } else {
+    list.append(...steps.map(row));
+  }
+  return list;
+}
+
 route(/^#\/s\/([^/]+)$/, async ([id]) => {
   const base = `/v1/sessions/${seg(id)}`;
   let sess = await api("GET", base);
   let projects = [];
   try { projects = await api("GET", "/v1/projects"); } catch (_) { /* viewers */ }
-  const mine = sess.user_id === state.me.user.id;
-  const canRun = state.me.user.role !== "viewer" && (mine || state.me.user.role === "admin");
+  const role = state.me.user.role;
+  const access = sess.access || (sess.user_id === state.me.user.id ? "owner" : "admin");
+  const shared = access === "shared";
+  const canRun = !shared && role !== "viewer" && (access === "owner" || role === "admin");
+  const canShare = !shared && (access === "owner" ? role !== "viewer" : role === "admin");
+  const app = document.getElementById("app");
+  const timers = [];
+  state.cleanup.push(() => timers.forEach(clearInterval));
 
   // ---------- header ----------
   const titleEl = el("h1", { class: "session-title", text: sess.title || "Untitled session" });
@@ -31,7 +118,10 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     try { await api("POST", `${base}/cancel`); toast("Cancelling…"); } catch (e) { toast(errorText(e), "error"); }
   } }, icon("stop"), el("span", { text: "Stop" }));
   const moreBtn = el("button", { type: "button", class: "icon-btn", title: "More", "aria-label": "Session menu", "aria-haspopup": "menu" }, icon("more"));
-  const railBtn = el("button", { type: "button", class: "icon-btn rail-toggle", title: "Hide or show session rail (Ctrl+.)", "aria-label": "Session rail", "aria-pressed": String(document.getElementById("app").dataset.rail !== "hidden"), onclick: toggleRail }, icon("rail"));
+  const panelBtn = (name, iconName, label, keys) => el("button", { type: "button", class: "icon-btn panel-toggle", "data-panel": name,
+    title: `${label} (${keys})`, "aria-label": label, "aria-pressed": String(app.dataset.panel === name), onclick: () => togglePanel(name) }, icon(iconName));
+  const shareBtn = canShare ? el("button", { type: "button", class: "btn sm", title: "Share read-only with other users", onclick: () => shareDialog(base) }, icon("share"), el("span", { text: "Share" })) : null;
+  const sharedBadge = shared ? el("span", { class: "badge info", title: "Someone shared this session with you. You can read it but not change it." }, "Shared with you · read-only") : null;
 
   const renderCrumb = () => {
     const p = projects.find((x) => x.id === sess.project_id);
@@ -53,16 +143,23 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
       el("p", { class: "hint", text: "The session picks up the project's instructions, memory and disabled tools on its next run." }),
       el("div", { class: "actions" }, el("a", { class: "btn ghost", href: "#/projects", text: "Manage projects" }), el("button", { type: "submit", class: "btn primary", text: "Move" }))));
     if (pid === undefined) return;
-    try { sess = { ...sess, ...(await api("PATCH", base, { project_id: pid })) }; renderCrumb(); envCard.refresh(); ctxCard.refresh(); toast("Moved"); } catch (e) { toast(errorText(e), "error"); }
+    try { sess = { ...sess, ...(await api("PATCH", base, { project_id: pid })) }; renderCrumb(); renderChips(); envCard.refresh(); ctxCard.refresh(); toast("Moved"); } catch (e) { toast(errorText(e), "error"); }
   };
   moreBtn.addEventListener("click", (ev) => {
     ev.stopPropagation();
     const items = [];
     if (canRun) items.push({ label: "Rename", icon: "edit", onclick: rename }, { label: "Move to project", icon: "folder", onclick: move });
-    items.push({ label: "Workspace files", icon: "file", onclick: () => filesDialog(sess, canRun) },
-      { label: "Download workspace (.tar.gz)", icon: "download", onclick: () => { location.href = `${base}/archive`; } });
+    if (canShare) items.push({ label: "Share", icon: "share", onclick: () => shareDialog(base) });
+    if (!shared) {
+      items.push({ label: "Workspace files", icon: "file", onclick: () => filesDialog(sess, canRun) },
+        { label: "Download workspace (.tar.gz)", icon: "download", onclick: () => { location.href = `${base}/archive`; } });
+    }
     items.push("-", { heading: "View options" },
-      { label: document.getElementById("app").dataset.rail === "hidden" ? "Show session rail" : "Hide session rail", icon: "rail", onclick: toggleRail });
+      { label: app.dataset.panel === "activity" ? "Hide activity panel" : "Show activity panel", icon: "activity", onclick: () => togglePanel("activity") },
+      { label: app.dataset.panel === "side" ? "Hide side panel" : "Show side panel", icon: "panel", onclick: () => togglePanel("side") });
+    if (shared) items.push("-", { label: "Leave shared session", icon: "logout", danger: true, onclick: async () => {
+      try { await api("DELETE", `${base}/shares/${seg(state.me.user.id)}`); refreshRecents(); go("#/new"); } catch (e) { toast(errorText(e), "error"); }
+    } });
     if (canRun) items.push("-", { label: "Delete session", icon: "trash", danger: true, onclick: async () => {
       if (!await confirmDialog("Delete session", "Delete this session, its history and its workspace record? This can't be undone.", "Delete", true)) return;
       try { await api("DELETE", base); refreshRecents(); go("#/sessions"); } catch (e) { toast(errorText(e), "error"); }
@@ -72,31 +169,58 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
 
   // ---------- transcript ----------
   const transcript = el("div", { class: "transcript", "aria-live": "polite" });
+  const planDock = el("div", { class: "plan-dock", hidden: true });
+  const statusLine = el("div", { class: "status-line", hidden: true, role: "status" });
   const approvals = el("div", { class: "approvals" });
-  const toolChips = new Map(); // tool_use_id -> {box, out, state}
-  const scroller = el("div", { class: "scroller" }, transcript, approvals);
+  const toolChips = new Map(); // tool_use_id -> {box, out, st, group}
+  const planCalls = new Set(); // update_plan tool_use ids: shown as the plan, not as chips
+  const scroller = el("div", { class: "scroller" }, transcript, planDock, approvals, statusLine);
   const atBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   const stick = (fn) => { const b = atBottom(); fn(); if (b) scroller.scrollTop = scroller.scrollHeight; };
 
+  // Consecutive tool calls share one collapsible group ("Ran 3 commands").
+  let group = null;
+  function currentGroup() {
+    if (group && transcript.lastElementChild === group.node) return group;
+    const label = el("span", { class: "group-label" });
+    const marks = el("span", { class: "group-marks" });
+    const body = el("div", { class: "group-body" });
+    const node = el("details", { class: "tool-group" }, el("summary", {}, icon("terminal"), label, marks, icon("chevron")), body);
+    group = { node, label, marks, body, calls: [] };
+    transcript.append(node);
+    return group;
+  }
+  function paintGroup(g) {
+    g.label.textContent = groupLabel(g.calls);
+    const running = g.calls.filter((c) => c.chip.st.classList.contains("running")).length;
+    const failed = g.calls.filter((c) => c.chip.st.classList.contains("err")).length;
+    fill(g.marks, running ? el("span", { class: "tool-state running", title: "Running" }) : null,
+      failed ? el("span", { class: "group-err", text: `${failed} failed` }) : null);
+  }
   function toolChip(id, name, input) {
     const out = el("pre", { class: "tool-out", hidden: true });
     const st = el("span", { class: "tool-state running", title: "Running" });
     const box = el("details", { class: "tool" },
-      el("summary", {}, st, icon("terminal"), el("code", { class: "tool-name", text: name }), el("span", { class: "tool-subj", text: subject(name, input) })),
+      el("summary", {}, st, el("code", { class: "tool-name", text: name }), el("span", { class: "tool-subj", text: subject(name, input) })),
       el("div", { class: "tool-body" }, el("div", { class: "label sm", text: "Input" }), el("pre", { text: pretty(typeof input === "string" ? safeParse(input) : input) }), out));
-    const chip = { box, out, st };
+    const g = currentGroup();
+    const chip = { box, out, st, group: g };
+    g.calls.push({ name, subject: subject(name, input), chip });
+    g.body.append(box);
+    paintGroup(g);
     if (id) toolChips.set(id, chip);
-    return box;
+    return chip;
   }
   function finishTool(id, output, isError, name) {
+    if (planCalls.has(id)) return;
     let c = toolChips.get(id);
-    if (!c) { transcript.append(toolChip(id, name || "tool", {})); c = toolChips.get(id); }
-    if (!c) return;
+    if (!c) c = toolChip(id, name || "tool", {});
     c.st.className = `tool-state ${isError ? "err" : "ok"}`;
     c.st.title = isError ? "Failed" : "Done";
     c.out.hidden = false;
     c.out.textContent = output || "(no output)";
     c.out.before(el("div", { class: "label sm", text: isError ? "Error" : "Output" }));
+    paintGroup(c.group);
   }
   function msgBox(role, ...body) {
     const who = { user: "You", assistant: "Agent" }[role] || role;
@@ -110,9 +234,51 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     }
     const texts = blocks.filter((b) => b.type === "text" && b.text);
     if (texts.length) transcript.append(msgBox(role, ...texts.map((b) => role === "assistant" ? richText(b.text) : el("div", { class: "text", text: b.text }))));
-    for (const b of blocks.filter((x) => x.type === "tool_use")) transcript.append(toolChip(b.tool_use_id, b.tool_name, b.tool_input));
+    for (const b of blocks.filter((x) => x.type === "tool_use")) {
+      if (b.tool_name === PLAN_TOOL) { planCalls.add(b.tool_use_id); continue; }
+      toolChip(b.tool_use_id, b.tool_name, b.tool_input);
+    }
   }
   const note = (text, cls) => transcript.append(el("div", { class: `event ${cls || ""}`, text }));
+
+  // ---------- plan ----------
+  let plan = [];
+  const sideBody = el("div", { class: "side-body" });
+  function paintPlan() {
+    const done = plan.filter((s) => s.status === "completed").length;
+    planDock.hidden = !plan.length;
+    if (plan.length) {
+      const fill = el("div", { class: "meter-fill" });
+      fill.style.width = `${(done / plan.length) * 100}%`;
+      planDock.replaceChildren(el("div", { class: "plan-card" },
+        el("div", { class: "plan-head" }, icon("plan"), el("strong", { text: "Plan" }), el("span", { class: "muted sm", text: `${done} of ${plan.length} done` }),
+          el("button", { type: "button", class: "link sm", text: "Open in side panel", onclick: () => { if (app.dataset.panel !== "side") togglePanel("side"); } })),
+        renderPlan(plan, true)));
+      sideBody.replaceChildren(
+        el("div", { class: "plan-progress" }, el("strong", { text: `${done} of ${plan.length} steps done` }),
+          el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": plan.length, "aria-valuenow": done, "aria-label": "Plan progress" }, fill)),
+        renderPlan(plan, false));
+    } else {
+      sideBody.replaceChildren(el("div", { class: "side-empty" }, icon("plan"),
+        el("p", { text: "No plan yet." }),
+        el("p", { class: "muted sm", text: "For multi-step tasks the agent publishes its plan here and ticks steps off as it works." })));
+    }
+  }
+  const loadPlan = async () => { try { plan = (await api("GET", `${base}/plan`)).steps || []; } catch (_) { plan = []; } paintPlan(); };
+
+  // ---------- live status ----------
+  let runStart = null;
+  let activity = "";
+  function paintStatus() {
+    const on = sess.status === "running" || sess.status === "waiting_approval" || sess.status === "cancelling";
+    statusLine.hidden = !on;
+    if (!on) return;
+    fill(statusLine, el("span", { class: "spinner", "aria-hidden": "true" }),
+      el("span", { class: "status-text", text: sess.status === "waiting_approval" ? "Waiting for approval" : sess.status === "cancelling" ? "Stopping" : activity || "Thinking" }),
+      runStart ? el("span", { class: "status-time", text: elapsed(Date.now() - runStart) }) : null);
+  }
+  timers.push(setInterval(() => { if (!statusLine.hidden) paintStatus(); }, 1000));
+  const setActivity = (a) => { activity = a; paintStatus(); };
 
   const cards = new Map();
   function addApproval(a) {
@@ -134,8 +300,30 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   }
   function removeApproval(aid) { const c = cards.get(aid); if (c) { c.remove(); cards.delete(aid); } }
 
+  // ---------- queue ----------
+  const queueBox = el("div", { class: "queue", hidden: true });
+  let queue = [];
+  const busy = () => sess.status === "running" || sess.status === "waiting_approval" || sess.status === "cancelling";
+  function paintQueue() {
+    queueBox.hidden = !queue.length;
+    if (!queue.length) return;
+    const paused = !busy();
+    fill(queueBox, 
+      el("div", { class: "queue-head" }, icon("queue"),
+        el("span", { text: paused ? `Queue paused · ${queue.length} waiting` : `Queued · runs after this turn` }),
+        paused && canRun ? el("button", { type: "button", class: "btn sm", onclick: async () => {
+          try { await api("POST", `${base}/queue/next`); } catch (e) { toast(errorText(e), "error"); }
+        } }, icon("play"), el("span", { text: "Run next" })) : null),
+      el("ol", { class: "queue-list" }, queue.map((q) => el("li", { class: "queue-item" },
+        el("span", { class: "queue-text", text: q.text, title: q.text }),
+        canRun ? el("button", { type: "button", class: "icon-btn sm", title: "Remove from queue", "aria-label": "Remove from queue", onclick: async () => {
+          try { await api("DELETE", `${base}/queue/${seg(q.id)}`); loadQueue(); } catch (e) { toast(errorText(e), "error"); }
+        } }, icon("x")) : null))));
+  }
+  const loadQueue = async () => { try { queue = await api("GET", `${base}/queue`); } catch (_) { queue = []; } paintQueue(); };
+
   // ---------- composer ----------
-  const input = el("textarea", { class: "composer-input", rows: 1, maxlength: 200000, placeholder: canRun ? "Message the agent…  (Enter to send, Shift+Enter for a new line)" : "Read-only", disabled: !canRun, "aria-label": "Message" });
+  const input = el("textarea", { class: "composer-input", rows: 1, maxlength: 200000, disabled: !canRun, "aria-label": "Message" });
   const autosize = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 260)}px`; };
   input.addEventListener("input", autosize);
   const sendBtn = el("button", { type: "submit", class: "btn primary icon-only", title: "Send", "aria-label": "Send", disabled: !canRun }, icon("up"));
@@ -148,28 +336,74 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     }
     changesCard.refresh();
   } });
+  let localEcho = null; // text this tab sent and already shows
+  let forceQueue = false;
   const composer = form({ class: "composer" }, async () => {
     const text = input.value;
     if (!text.trim()) return;
+    const queueIt = forceQueue || busy();
+    forceQueue = false;
+    if (queueIt) {
+      const r = await api("POST", `${base}/queue`, { text });
+      input.value = "";
+      autosize();
+      if (!r.started) toast("Queued");
+      loadQueue();
+      return;
+    }
     const mineBox = msgBox("user", el("div", { class: "text", text }));
     stick(() => transcript.append(mineBox));
+    localEcho = text;
     try { await api("POST", `${base}/messages`, { text }); }
-    catch (e) { mineBox.remove(); throw e; }
+    catch (e) { mineBox.remove(); localEcho = null; throw e; }
     input.value = "";
     autosize();
     setStatus("running");
-  }, el("div", { class: "composer-box" }, input,
+  }, queueBox, el("div", { class: "composer-box" }, input,
     el("div", { class: "composer-bar" },
       el("div", { class: "composer-tools" },
-        el("button", { type: "button", class: "icon-btn", title: "Attach files to the workspace", "aria-label": "Attach files", disabled: !canRun, onclick: () => attach.click() }, icon("upload")),
+        el("button", { type: "button", class: "icon-btn", title: "Attach files to the workspace", "aria-label": "Attach files", disabled: !canRun, onclick: () => attach.click() }, icon("plus")),
         el("button", { type: "button", class: "icon-btn", title: "Insert a saved prompt", "aria-label": "Insert a saved prompt", disabled: !canRun, onclick: async () => {
           const t = await pickPrompt().catch((e) => toast(errorText(e), "error"));
           if (t) { input.value = input.value ? `${input.value}\n\n${t}` : t; autosize(); input.focus(); }
         } }, icon("book")), attach),
-      el("div", { class: "composer-tools" }, stopBtn, sendBtn))));
+      el("div", { class: "composer-tools" }, el("span", { class: "composer-hint" }), stopBtn, sendBtn))));
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); composer.requestSubmit(); }
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    forceQueue = e.ctrlKey || e.metaKey;
+    composer.requestSubmit();
   });
+
+  // Chips under the composer: model, workspace folder, sandbox, project.
+  const chips = el("div", { class: "composer-chips" });
+  let models = null;
+  let sandboxMode = "";
+  async function chooseModel(anchor) {
+    if (!models) { try { models = await api("GET", "/v1/models"); } catch (e) { toast(errorText(e), "error"); return; } }
+    menu(anchor, [{ heading: "Model for the next turn" }, ...models.map((m) => ({
+      label: `${m.alias}${m.alias === sess.model ? " ✓" : ""}`, icon: "sparkle", onclick: async () => {
+        if (m.alias === sess.model) return;
+        try { sess = { ...sess, ...(await api("PATCH", base, { model: m.alias })) }; renderChips(); envCard.refresh(); ctxCard.refresh(); toast(`Model: ${m.alias}`); }
+        catch (e) { toast(errorText(e), "error"); }
+      },
+    }))]);
+  }
+  function renderChips() {
+    const p = projects.find((x) => x.id === sess.project_id);
+    const modelChip = el("button", { type: "button", class: "chip", title: canRun ? "Change the model (between turns)" : "Model", disabled: !canRun || busy() },
+      icon("sparkle"), el("span", { text: sess.model }), canRun ? icon("down") : null);
+    modelChip.addEventListener("click", (ev) => { ev.stopPropagation(); chooseModel(modelChip); });
+    fill(chips, 
+      shared ? el("span", { class: "chip static" }, icon("folder"), el("span", { text: "/workspace" }))
+        : el("button", { type: "button", class: "chip", title: "Browse workspace files", onclick: () => filesDialog(sess, canRun) }, icon("folder"), el("span", { text: "/workspace" })),
+      el("button", { type: "button", class: "chip", title: "Where commands run (opens the activity panel)", onclick: () => { if (app.dataset.panel !== "activity") togglePanel("activity"); } },
+        icon("cpu"), el("span", { text: sandboxMode || "sandbox" })),
+      p ? el("a", { class: "chip", href: `#/projects/${seg(p.id)}`, title: "Project" }, icon("book"), el("span", { text: p.name }))
+        : canRun ? el("button", { type: "button", class: "chip ghost", title: "Move into a project", onclick: move }, icon("book"), el("span", { text: "No project" })) : null,
+      el("span", { class: "grow" }),
+      modelChip);
+  }
 
   function setStatus(s) {
     sess.status = s;
@@ -177,26 +411,40 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     statusEl.className = `badge ${s}`;
     stopBtn.hidden = !(canRun && (s === "running" || s === "waiting_approval"));
     outCard.setRunning(s === "running" || s === "waiting_approval");
+    const running = busy();
+    input.placeholder = !canRun ? (shared ? "Read-only: shared with you" : "Read-only") : running
+      ? "Queue a follow-up… (Enter to queue)" : "Message the agent… (Enter to send, Shift+Enter for a new line)";
+    composer.querySelector(".composer-hint").textContent = canRun ? (running ? "↵ to queue" : "Ctrl/⌘↵ to queue") : "";
+    sendBtn.replaceChildren(icon(running ? "queue" : "up"));
+    sendBtn.title = running ? "Queue" : "Send";
+    sendBtn.setAttribute("aria-label", sendBtn.title);
+    if (!running) { runStart = null; activity = ""; }
+    paintStatus();
+    paintQueue();
+    renderChips();
   }
 
-  // ---------- rail ----------
-  const envCard = environmentCard(sess, canRun, () => projects, (s) => { sess = { ...sess, ...s }; renderCrumb(); });
+  // ---------- panels ----------
+  const envCard = environmentCard(sess, canRun, shared, (s) => { sess = { ...sess, ...s }; renderCrumb(); }, (mode) => { sandboxMode = mode; renderChips(); });
   const ctxCard = contextCard(base);
-  const changesCard = changesCardFor(base, canRun);
+  const changesCard = changesCardFor(base, canRun, shared);
   const outCard = outputsCard();
-  const rail = el("aside", { class: "rail", "aria-label": "Session details" },
-    el("div", { class: "rail-head" }, el("span", { class: "rail-title", text: "Session details" }), helpLink("session-rail"),
-      el("button", { type: "button", class: "icon-btn", title: "Hide session rail (Ctrl+.)", "aria-label": "Hide session rail", onclick: toggleRail }, icon("x"))),
-    envCard.node, ctxCard.node, changesCard.node, outCard.node);
+  const panelHead = (title, help, name) => el("div", { class: "panel-head" }, el("span", { class: "panel-title", text: title }), help,
+    el("button", { type: "button", class: "icon-btn", title: `Hide ${title.toLowerCase()}`, "aria-label": `Hide ${title.toLowerCase()}`, onclick: () => togglePanel(name) }, icon("x")));
+  const activityPanel = el("aside", { class: "panel activity-panel", "aria-label": "Activity" },
+    panelHead("Activity panel", helpLink("activity-panel"), "activity"), envCard.node, ctxCard.node, changesCard.node, outCard.node);
+  const sidePanel = el("aside", { class: "panel side-panel", "aria-label": "Side panel" },
+    panelHead("Side panel", helpLink("side-panel"), "side"), el("div", { class: "side-section-title" }, icon("plan"), el("span", { text: "Plan" })), sideBody);
 
   setMain(el("div", { class: "session" },
     el("div", { class: "session-main" },
       el("header", { class: "session-head" }, leftToggle(), el("div", { class: "session-heading" }, crumb, titleEl), statusEl,
-        el("div", { class: "page-actions" }, railBtn, moreBtn)),
+        el("div", { class: "page-actions" }, sharedBadge, shareBtn,
+          panelBtn("activity", "activity", "Activity panel", "Ctrl+."), panelBtn("side", "panel", "Side panel", "Ctrl+Shift+."), moreBtn)),
       scroller,
-      el("div", { class: "composer-wrap" }, composer)),
-    rail));
-  document.getElementById("app").dataset.view = "session";
+      el("div", { class: "composer-wrap" }, composer, chips)),
+    activityPanel, sidePanel));
+  app.dataset.view = "session";
   titleEl.addEventListener("dblclick", () => { if (canRun) rename(); });
   setStatus(sess.status);
 
@@ -208,25 +456,27 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     renderMessage(m.role, blocks);
   }
   // Tool chips with no result yet were interrupted, unless a run is active.
-  if (sess.status !== "running" && sess.status !== "waiting_approval") {
-    for (const c of toolChips.values()) if (c.st.classList.contains("running")) { c.st.className = "tool-state err"; c.st.title = "Interrupted"; }
+  if (!busy()) {
+    for (const c of toolChips.values()) if (c.st.classList.contains("running")) { c.st.className = "tool-state err"; c.st.title = "Interrupted"; paintGroup(c.group); }
   }
   for (const a of await api("GET", `${base}/approvals?status=pending`)) addApproval({ id: a.id, tool: a.tool_name, input: a.tool_input });
   // Page through stored events to find where the live stream starts; keep
-  // only the latest run for the Outputs card.
+  // only the latest run for the Outputs card and the status line.
   let last = 0;
   let runEvents = [];
   for (let i = 0; i < 40; i++) {
     let page;
     try { page = await api("GET", `${base}/events?after=${last}`); } catch (_) { break; }
     for (const e of page) {
-      if (e.type === "run_started") runEvents = [];
+      if (e.type === "run_started") { runEvents = []; runStart = new Date(e.created_at).getTime(); }
       runEvents.push(e);
       last = e.seq;
     }
     if (page.length < 500) break;
   }
   outCard.load(runEvents);
+  await Promise.all([loadPlan(), loadQueue()]);
+  paintStatus();
   scroller.scrollTop = scroller.scrollHeight;
   if (!msgs.length && canRun) input.focus();
 
@@ -241,9 +491,17 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   let live = null;
   const dropLive = () => { if (live) { live.box.remove(); live = null; } };
   const refreshAfterTools = debounce(() => { changesCard.refresh(); ctxCard.refresh(); }, 800);
-  on("run_started", (d) => { setStatus("running"); outCard.runStarted(d); });
+  on("run_started", (d) => {
+    if (d.text && d.text !== localEcho) stick(() => transcript.append(msgBox("user", el("div", { class: "text", text: d.text }))));
+    localEcho = null;
+    runStart = Date.now();
+    setActivity("Thinking");
+    setStatus("running");
+    outCard.runStarted(d);
+  });
   on("assistant_delta", (d) => {
     if (d.reset) { dropLive(); return; }
+    if (activity !== "Writing a response") setActivity("Writing a response");
     stick(() => {
       if (!live) {
         const text = el("div", { class: "text" });
@@ -256,16 +514,26 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   });
   on("assistant_message", (d) => {
     stick(() => { dropLive(); renderMessage("assistant", d.content); });
+    setActivity("Thinking");
     if (d.usage && (d.usage.cache_read_tokens || d.usage.cache_write_tokens)) {
       ctxCard.setUsage(d.usage);
     }
   });
-  on("tool_call", (d) => outCard.toolCall(d));
-  on("tool_result", (d) => { stick(() => finishTool(d.tool_use_id, d.output, d.is_error, d.tool)); outCard.toolResult(d); refreshAfterTools(); });
+  on("tool_call", (d) => { setActivity(activityFor(d.tool, d.input)); if (d.tool !== PLAN_TOOL) outCard.toolCall(d); });
+  on("tool_result", (d) => {
+    setActivity("Thinking");
+    if (d.tool === PLAN_TOOL) return;
+    stick(() => finishTool(d.tool_use_id, d.output, d.is_error, d.tool));
+    outCard.toolResult(d);
+    refreshAfterTools();
+  });
+  on("plan_updated", (d) => { plan = d.steps || []; stick(paintPlan); });
+  on("queue_changed", () => loadQueue());
   on("approval_requested", (d) => { setStatus("waiting_approval"); addApproval({ id: d.approval_id, tool: d.tool, input: d.input }); });
   on("approval_resolved", (d) => { removeApproval(d.approval_id); stick(() => note(`Approval ${d.status}`)); setStatus("running"); });
   on("context_compacted", (d) => { stick(() => note(`Earlier messages were summarized to free context (${d.messages_compacted} messages)`)); ctxCard.refresh(); });
   on("verification", (d) => {
+    setActivity(`Verifying: ${d.command}`);
     stick(() => {
       note(`Verify ${d.passed ? "passed" : "failed"}: ${d.command}`, d.passed ? "ok" : "error");
       if (!d.passed && d.output) transcript.append(el("pre", { class: "verify-out", text: d.output }));
@@ -275,13 +543,41 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   on("error", (d) => { dropLive(); stick(() => note(`Error: ${d.error}`, "error")); });
   on("run_finished", (d) => {
     setStatus(d.status);
-    stick(() => note(`Run finished · ${d.status}`));
+    stick(() => note(`Run finished · ${d.status}${runStart ? ` · ${elapsed(Date.now() - runStart)}` : ""}`));
     outCard.runFinished(d);
     changesCard.refresh();
     ctxCard.refresh();
     refreshRecents();
+    loadQueue();
   });
 });
+
+// ---------- share dialog ----------
+
+async function shareDialog(base) {
+  const list = el("ul", { class: "share-list" });
+  async function load() {
+    let sh;
+    try { sh = await api("GET", `${base}/shares`); } catch (e) { list.replaceChildren(el("li", { class: "error", text: errorText(e) })); return; }
+    if (!sh.length) { list.replaceChildren(el("li", { class: "muted sm", text: "Not shared with anyone yet." })); return; }
+    list.replaceChildren(...sh.map((x) => el("li", { class: "share-row" },
+      el("span", { class: "avatar sm", text: (x.name || x.email || "?").slice(0, 1).toUpperCase() }),
+      el("span", { class: "share-who" }, el("span", { text: x.name || x.email }), x.name ? el("span", { class: "muted sm", text: x.email }) : null),
+      el("span", { class: "muted sm", text: `added ${relTime(x.created_at)}` }),
+      el("button", { type: "button", class: "btn sm danger-ghost", text: "Remove", onclick: async () => {
+        try { await api("DELETE", `${base}/shares/${seg(x.user_id)}`); load(); } catch (e) { toast(errorText(e), "error"); }
+      } }))));
+  }
+  load();
+  await modal("Share session", () => el("div", {},
+    el("p", { class: "muted", text: "People you add can read this session: the transcript, plan, changes and outputs. They can't send messages, approve tool calls, change settings, see your private instructions or download workspace files." }),
+    form({ class: "share-form" }, async (f) => {
+      try { await api("POST", `${base}/shares`, { email: f.elements.email.value }); f.reset(); load(); toast("Shared"); }
+      catch (e) { toast(errorText(e), "error"); }
+    }, el("input", { name: "email", type: "email", required: true, maxlength: 320, placeholder: "Email address of a user on this server", "aria-label": "Email address", autofocus: true }),
+    el("button", { type: "submit", class: "btn primary" }, icon("share"), el("span", { text: "Share" }))),
+    el("div", { class: "label sm", text: "Shared with" }), list));
+}
 
 function safeParse(s) { try { return JSON.parse(s); } catch (_) { return s; } }
 
@@ -317,7 +613,7 @@ function kv(rows) {
     [el("dt", { text: k }), el("dd", {}, v instanceof Node ? v : String(v))]));
 }
 
-function environmentCard(sess, canRun, getProjects, onSession) {
+function environmentCard(sess, canRun, shared, onSession, onMode) {
   const c = railCard("environment", "Environment", "cpu");
   const base = `/v1/sessions/${seg(sess.id)}`;
   async function refresh() {
@@ -325,7 +621,19 @@ function environmentCard(sess, canRun, getProjects, onSession) {
     try { env = await api("GET", base + "/environment"); } catch (e) { c.body.replaceChildren(el("p", { class: "error", text: errorText(e) })); return; }
     const sb = env.sandbox;
     c.extra.textContent = sb.mode;
+    onMode(sb.mode);
     const instrSrc = env.project ? "project" : "session";
+    const where = el("div", { class: "env-where" }, icon("shield"), el("div", {}, el("strong", { text: { docker: "Docker container", kubernetes: "Kubernetes pod", firecracker: "Firecracker microVM", local: "Local (no isolation)", none: "No command execution" }[sb.mode] || sb.mode }),
+      el("p", { class: "muted sm", text: sb.isolation })));
+    if (shared) {
+      // Guests see where it runs, not the owner's instructions or memory.
+      c.body.replaceChildren(where,
+        kv([["Folder", el("code", { text: env.workspace.path })], ["Image", sb.image], ["Network", sb.network],
+          ["Limits", sb.cpus ? `${sb.cpus} CPU · ${sb.memory} · ${sb.pids_limit} procs` : ""], ["Command timeout", sb.timeout],
+          ["Model", `${env.model.alias}${env.model.model ? ` (${env.model.model})` : ""}`], ["Project", env.project ? env.project.name : "none"]]),
+        el("p", { class: "hint", text: "Shared with you read-only. Instructions, memory and tool settings are visible to the owner only." }));
+      return;
+    }
     const instr = el("textarea", { rows: 4, maxlength: 20000, disabled: !canRun, "aria-label": "Instructions",
       value: env.project ? env.project.instructions : env.session.instructions, placeholder: env.project ? "Instructions for every session in this project" : "Instructions for this session" });
     const saveInstr = async () => {
@@ -350,8 +658,7 @@ function environmentCard(sess, canRun, getProjects, onSession) {
         t.disabled_by_project ? badge("off in project") : badge(t.decision === "allow" ? "auto" : t.decision === "ask" ? "asks" : "blocked", t.decision));
     }));
     c.body.replaceChildren(
-      el("div", { class: "env-where" }, icon("shield"), el("div", {}, el("strong", { text: { docker: "Docker container", kubernetes: "Kubernetes pod", firecracker: "Firecracker microVM", local: "Local (no isolation)", none: "No command execution" }[sb.mode] || sb.mode }),
-        el("p", { class: "muted sm", text: sb.isolation }))),
+      where,
       kv([["Folder", el("span", {}, el("code", { text: env.workspace.path }), " ", el("button", { type: "button", class: "link sm", text: "Browse", onclick: () => filesDialog(sess, canRun) }))],
         ["Image", sb.image], ["Network", sb.network], ["Limits", sb.cpus ? `${sb.cpus} CPU · ${sb.memory} · ${sb.pids_limit} procs` : ""],
         ["Runtime", sb.runtime], ["Command timeout", sb.timeout],
@@ -401,7 +708,7 @@ function contextCard(base) {
   return { node: c.node, refresh, setUsage: (u) => { lastUsage = u; refresh(); } };
 }
 
-function changesCardFor(base, canRun) {
+function changesCardFor(base, canRun, shared) {
   const c = railCard("changes", "Changes", "diff");
   async function refresh() {
     let ch;
@@ -413,7 +720,7 @@ function changesCardFor(base, canRun) {
       c.body.replaceChildren(el("p", { class: "muted sm", text: `No changes since ${relTime(ch.since)}.` }));
       return;
     }
-    const list = el("div", { class: "change-list" }, ch.files.map((f) => el("button", { type: "button", class: "change", title: `View diff of ${f.path}`, onclick: () => diffDialog(base, f) },
+    const list = el("div", { class: "change-list" }, ch.files.map((f) => el("button", { type: "button", class: "change", title: `View diff of ${f.path}`, onclick: () => diffDialog(base, f, shared) },
       el("span", { class: `st ${f.status}`, text: { added: "A", modified: "M", deleted: "D" }[f.status], title: f.status }),
       el("span", { class: "change-path", text: f.path }),
       f.binary ? badge("binary") : f.too_large ? badge("large") : el("span", { class: "change-num" }, el("span", { class: "add", text: `+${f.added}` }), " ", el("span", { class: "del", text: `−${f.removed}` })))));
@@ -421,7 +728,7 @@ function changesCardFor(base, canRun) {
       el("p", { class: "muted sm", text: `${ch.files.length} file${ch.files.length === 1 ? "" : "s"} changed since ${relTime(ch.since)}${ch.partial ? " (large workspace: some files compared by size only)" : ""}` }),
       list,
       el("div", { class: "row-actions" },
-        el("a", { class: "btn sm", href: `${base}/archive`, download: "" }, icon("download"), el("span", { text: "Download all" })),
+        shared ? null : el("a", { class: "btn sm", href: `${base}/archive`, download: "" }, icon("download"), el("span", { text: "Download all" })),
         canRun ? el("button", { type: "button", class: "btn sm", title: "Start counting changes from now", onclick: async () => {
           if (!await confirmDialog("Mark as reviewed", "Clear this list and track changes from now on? Files are not changed.", "Mark reviewed")) return;
           try { await api("POST", base + "/changes/reset"); refresh(); } catch (e) { toast(errorText(e), "error"); }
@@ -431,7 +738,7 @@ function changesCardFor(base, canRun) {
   return { node: c.node, refresh };
 }
 
-async function diffDialog(base, f) {
+async function diffDialog(base, f, shared) {
   let d;
   try { d = await api("GET", `${base}/changes/diff?path=${encodeURIComponent(f.path)}`); } catch (e) { toast(errorText(e), "error"); return; }
   await modal(f.path, () => {
@@ -447,7 +754,7 @@ async function diffDialog(base, f) {
     return el("div", {},
       el("p", { class: "muted sm" }, `${d.status} · `, el("span", { class: "add", text: `+${d.added}` }), " ", el("span", { class: "del", text: `−${d.removed}` }), d.truncated ? " · diff truncated" : ""),
       el("div", { class: "diff-wrap" }, el("table", { class: "diff" }, rows)),
-      el("div", { class: "actions" }, d.status !== "deleted" ? el("a", { class: "btn", href: `${base}/files/content?path=${encodeURIComponent(f.path)}`, download: "" }, icon("download"), el("span", { text: "Download file" })) : null));
+      el("div", { class: "actions" }, d.status !== "deleted" && !shared ? el("a", { class: "btn", href: `${base}/files/content?path=${encodeURIComponent(f.path)}`, download: "" }, icon("download"), el("span", { text: "Download file" })) : null));
   }, { wide: true });
 }
 
@@ -480,6 +787,7 @@ function outputsCard() {
         let d = {};
         try { d = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch (_) { continue; }
         const t = new Date(e.created_at).getTime();
+        if ((e.type === "tool_call" || e.type === "tool_result") && d.tool === PLAN_TOOL) continue; // shown as the plan
         if (e.type === "run_started") { items.clear(); started = t; runInfo = `Last run started ${relTime(e.created_at)}${d.unattended ? " (scheduled)" : ""}`; }
         if (e.type === "tool_call") items.set(d.tool_use_id, { tool: d.tool, subject: subject(d.tool, d.input), status: "running", start: t });
         if (e.type === "tool_result") { const x = items.get(d.tool_use_id) || { tool: d.tool, subject: "", start: t }; Object.assign(x, { status: d.is_error ? "err" : "ok", output: d.output, end: t }); items.set(d.tool_use_id, x); }

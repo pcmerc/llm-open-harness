@@ -23,7 +23,7 @@ var isolation = map[string]string{
 }
 
 func (s *Server) environment(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	sess, access, ok := s.loadReadableSession(w, r)
 	if !ok {
 		return
 	}
@@ -83,11 +83,20 @@ func (s *Server) environment(w http.ResponseWriter, r *http.Request) {
 	if project != nil {
 		out["project"] = map[string]any{"id": project.ID, "name": project.Name, "instructions": project.Instructions, "memory": project.Memory}
 	}
+	if access == accessShared {
+		// Read-only guests see where the session runs, not the owner's
+		// private instructions, project memory or verify commands.
+		out["session"] = map[string]any{"auto_approve": sess.Config.AutoApprove}
+		if project != nil {
+			out["project"] = map[string]any{"name": project.Name}
+		}
+	}
+	out["access"] = access
 	writeJSON(w, 200, out)
 }
 
 func (s *Server) contextUsage(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	sess, _, ok := s.loadReadableSession(w, r)
 	if !ok {
 		return
 	}
@@ -105,7 +114,7 @@ func (s *Server) contextUsage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listChanges(w http.ResponseWriter, r *http.Request) {
-	_, root, ok := s.openWorkspace(w, r, auth.PermSessionReadAll)
+	_, root, ok := s.openReadableWorkspace(w, r)
 	if !ok {
 		return
 	}
@@ -133,7 +142,7 @@ func (s *Server) changeDiff(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid path")
 		return
 	}
-	_, root, ok := s.openWorkspace(w, r, auth.PermSessionReadAll)
+	_, root, ok := s.openReadableWorkspace(w, r)
 	if !ok {
 		return
 	}
