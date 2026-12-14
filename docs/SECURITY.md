@@ -298,9 +298,9 @@ actor, target, IP and timestamp. The full list is in the admin help.
 
 ## Known limitations / roadmap
 * Rate limits are shared across replicas only with the `redis` or `database`
-  backend; `memory` is per replica. By default the limiter fails open if Redis
-  or the database is unreachable; set `rate_limit.fail_closed: true` to reject
-  requests instead.
+  backend; `memory` is per replica. If Redis or the database is unreachable,
+  requests are rejected (HTTP 503) by default; set `rate_limit.fail_closed:
+  false` to allow them instead, favouring availability over enforcement.
 * MCP tool lists are discovered at startup. A server that is down then stays
   disabled until restart (set `required: true` to refuse to start instead).
 * SQLite is for a single node. Use Postgres or MySQL for multiple replicas.

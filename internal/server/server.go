@@ -265,22 +265,33 @@ func (s *Server) clientIP(r *http.Request) string {
 	return host
 }
 
-// allow applies a rate limit, honoring the fail-open/closed setting when
-// the shared backend is unavailable.
-func (s *Server) allow(r *http.Request, key string) bool {
+// limit applies a rate limit for key. When the request may not proceed it
+// writes the response (429 when the limit is hit, 503 when the shared
+// backend is down and rate_limit.fail_closed is on) and returns false.
+func (s *Server) limit(w http.ResponseWriter, r *http.Request, key, retryAfter string) bool {
 	ok, err := s.Limiter.Allow(r.Context(), key)
 	if err != nil {
-		slog.Warn("rate limiter unavailable", "backend", s.Limiter.Name(), "err", err, "fail_closed", s.Cfg.RateLimit.FailClosed)
-		return !s.Cfg.RateLimit.FailClosed
+		closed := s.Cfg.RateLimit.FailsClosed()
+		slog.Warn("rate limiter unavailable", "backend", s.Limiter.Name(), "err", err, "fail_closed", closed)
+		if !closed {
+			return true
+		}
+		w.Header().Set("Retry-After", "30")
+		writeErr(w, 503, "rate limiter unavailable")
+		return false
+	}
+	if !ok {
+		if retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
+		writeErr(w, 429, "rate limit exceeded")
 	}
 	return ok
 }
 
 func (s *Server) ipLimited(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.allow(r, "ip:"+s.clientIP(r)) {
-			w.Header().Set("Retry-After", "10")
-			writeErr(w, 429, "rate limit exceeded")
+		if !s.limit(w, r, "ip:"+s.clientIP(r), "10") {
 			return
 		}
 		h(w, r)
@@ -301,8 +312,7 @@ func (s *Server) authed(perm auth.Permission, h http.HandlerFunc) http.HandlerFu
 			writeErr(w, 403, "CSRF check failed")
 			return
 		}
-		if !s.allow(r, "ip:"+s.clientIP(r)) {
-			writeErr(w, 429, "rate limit exceeded")
+		if !s.limit(w, r, "ip:"+s.clientIP(r), "") {
 			return
 		}
 		p, err := s.Tokens.Verify(r.Context(), tok)
@@ -316,9 +326,7 @@ func (s *Server) authed(perm auth.Permission, h http.HandlerFunc) http.HandlerFu
 			writeErr(w, 401, "invalid or expired credentials")
 			return
 		}
-		if !s.allow(r, "user:"+p.User.ID) {
-			w.Header().Set("Retry-After", "5")
-			writeErr(w, 429, "rate limit exceeded")
+		if !s.limit(w, r, "user:"+p.User.ID, "5") {
 			return
 		}
 		if perm != "" && !p.Can(perm) {

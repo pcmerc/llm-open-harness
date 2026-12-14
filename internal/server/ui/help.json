@@ -1019,7 +1019,7 @@
        ],
        [
         "rate_limit.fail_closed",
-        "Reject requests when the shared limiter is down (default: allow and log)."
+        "Reject requests while the shared limiter backend is down (default `true`). Set `false` to allow and log them instead."
        ],
        [
         "rate_limit.requests_per_minute",

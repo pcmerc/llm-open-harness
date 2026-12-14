@@ -262,14 +262,19 @@ type RateLimit struct {
 	// redis_url_env is set, else database for postgres/mysql, else memory.
 	Backend     string `yaml:"backend"`
 	RedisURLEnv string `yaml:"redis_url_env"` // env var holding redis:// or rediss:// URL
-	// FailClosed rejects requests when the shared backend is unreachable
-	// (default: fail open and log, favoring availability).
-	FailClosed        bool `yaml:"fail_closed"`
-	RequestsPerMinute int  `yaml:"requests_per_minute"`
-	Burst             int  `yaml:"burst"`
-	TokensPerDay      int  `yaml:"tokens_per_day"`
-	MaxConcurrentRuns int  `yaml:"max_concurrent_runs"`
+	// FailClosed rejects requests when the shared backend is unreachable.
+	// Unset means true: an outage must not lift the limits. Set it to false
+	// to favour availability (requests are then allowed and logged).
+	FailClosed        *bool `yaml:"fail_closed"`
+	RequestsPerMinute int   `yaml:"requests_per_minute"`
+	Burst             int   `yaml:"burst"`
+	TokensPerDay      int   `yaml:"tokens_per_day"`
+	MaxConcurrentRuns int   `yaml:"max_concurrent_runs"`
 }
+
+// FailsClosed reports whether requests are rejected while the shared
+// limiter backend is unreachable. It defaults to true.
+func (r RateLimit) FailsClosed() bool { return r.FailClosed == nil || *r.FailClosed }
 
 // PolicyRule is evaluated in order; first match wins.
 type PolicyRule struct {

@@ -119,7 +119,7 @@ tools:
 rate_limit:
   backend: auto                 # auto | memory | redis | database (auto: redis if redis_url_env, else database for postgres/mysql)
   # redis_url_env: REDIS_URL    # env var with rediss://user:pass@host:6380/0 (TLS recommended)
-  fail_closed: false            # true = reject requests when the shared backend is down
+  fail_closed: true             # default; false = allow (and log) requests while the shared backend is down
   requests_per_minute: 120
   burst: 30
   tokens_per_day: 5000000       # per user, 0 = unlimited

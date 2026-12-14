@@ -397,7 +397,7 @@ func (s *Server) launchRun(sess *store.Session, owner *store.User, text string, 
 	release, ok, err := s.Limiter.Acquire(ctx, "runs:"+owner.ID, s.Cfg.Agent.RunTimeout+5*time.Minute)
 	if err != nil {
 		slog.Warn("concurrency limiter unavailable", "err", err)
-		if s.Cfg.RateLimit.FailClosed {
+		if s.Cfg.RateLimit.FailsClosed() {
 			return errLimiterDown
 		}
 		release, ok = func() {}, true
