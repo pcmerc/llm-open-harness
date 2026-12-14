@@ -36,7 +36,7 @@ var BuiltinTemplates = []config.Template{
 type toolInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	Source      string `json:"source"` // built-in | mcp
+	Source      string `json:"source"` // built-in | mcp | git
 	Server      string `json:"server,omitempty"`
 	ReadOnly    bool   `json:"read_only"`
 	Decision    string `json:"decision"` // allow | ask | deny for a typical call
@@ -68,10 +68,31 @@ func (s *Server) toolsFor(role string, autoApprove []string) []toolInfo {
 	return out
 }
 
+// gitToolsFor lists the Git tools a session with a repository gets
+// (git.enabled), so they can be auto-approved or turned off.
+func (s *Server) gitToolsFor(role string, autoApprove []string) []toolInfo {
+	var out []toolInfo
+	for _, t := range []struct {
+		name, desc string
+		ro         bool
+	}{
+		{gitFetchName, "Fetch a branch of the session's repository into the workspace (runs on the server).", true},
+		{gitPushName, "Push the workspace's latest commit to the session's own new branch (runs on the server with your Git account).", false},
+		{gitPRName, "Open a pull or merge request from the session's pushed branch (runs on the server with your Git account).", false},
+	} {
+		d := s.Runner.Policy.Decide(policy.Input{Role: role, Tool: t.name, ReadOnly: t.ro, AutoApprove: autoApprove})
+		out = append(out, toolInfo{Name: t.name, Description: t.desc, Source: "git", ReadOnly: t.ro, Decision: string(d.Decision), Reason: d.Reason})
+	}
+	return out
+}
+
 // plugins lists tools and MCP servers available to the caller.
 func (s *Server) plugins(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	tools := s.toolsFor(p.User.Role, nil)
+	if s.Cfg.Git.Enabled {
+		tools = append(tools, s.gitToolsFor(p.User.Role, nil)...)
+	}
 	counts := map[string]int{}
 	for _, t := range tools {
 		if t.Server != "" {

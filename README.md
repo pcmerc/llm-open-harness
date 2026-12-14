@@ -25,8 +25,9 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Usage and metrics** | Tokens are counted per user, day, model and Chat/Code. **Admin → Usage** (and `harness usage`) shows them by user, model, day or source, with CSV export and estimated costs from per-model prices. Optional Prometheus metrics (requests, latency, model tokens, tool calls, runs, rate limiting, email) on a separate address, with no user data in them. |
 | **Teams** | Administrators group users into teams, by hand or linked to an SSO group so members follow sign-ins (or SCIM). People share chats, sessions and chat projects read-only with their teams; administrators give skills to teams. |
 | **SCIM provisioning** | Optional SCIM 2.0 at `/scim/v2`: Entra ID, Okta and other identity providers create, update, disable and delete accounts and keep teams in step with their groups; group-to-role mapping optional. |
+| **Git repositories** | Optional: a Code session starts from a GitHub or GitLab repository (cloud or self-hosted), and the agent pushes a new `harness/…` branch and opens a pull or merge request, with your approval. Users connect through a GitHub App / GitLab app or a token; tokens are encrypted and used only by the server, never in the sandbox. Projects can set a default repository for their sessions and scheduled runs. |
 | **Your data and retention** | Users download everything they own as one zip (**Your data** in the account menu, `harness export`). Deleting a user disables them at once and erases their data after a grace period, with **Restore** until then. Optional retention limits delete idle chats and coding sessions, old audit entries and old usage records. |
-| **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Skills, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
+| **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Skills, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Repository, Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
 | **Chat** | A second harness on the same server and models: a conversation UI (switch with the Chat / Code icons at the top of the sidebar) with Markdown answers, web search on request (SearXNG, Brave or Tavily, for every model), attachments (documents such as PDF, Word, Excel and PowerPoint, old and new, OpenDocument, RTF, EPUB, Outlook .msg and text are read for every model and cut to the best-matching passages when long; images for models that see them, or read by a configured vision model such as gemma3 for text-only models, which also reads scanned PDFs), edit and regenerate with kept versions (‹ 2/3 ›), reading the web pages you link with any model, local or cloud (SSRF-safe; models with tool calling can also read pages on request, with your approval for links you didn't give), chat projects with instructions and knowledge files, and memory that every model uses (you save memories, or a model with tool calling proposes them). Chats are private to their owner, who can share one read-only with named users; Search covers your chats' titles and message text. |
 | **Skills** | Reusable instructions (a `SKILL.md` with optional references, templates and scripts, the format Claude Code uses) that models load when a task calls for them, in Chat and in coding sessions, with every model: models with tool calling load them themselves, others get the one you start with `/name` or that one short extra call picks. Write or import (zip) your own, private until an administrator shares them; administrators install them from GitHub at a pinned commit. Bundled scripts run only when turned on, in the sandbox without network. |
 | **Projects** | Group sessions with shared instructions, user-edited memory, a default model, verify commands, auto-approved and disabled tools. |
@@ -503,6 +504,42 @@ restorable until the purge). Its groups fill teams whose SSO group equals the
 group's display name or external id; with SCIM on, sign-ins no longer change
 teams. With `scim.role_mapping`, group changes also set the user's role to the
 highest mapped role. Admin → Users marks SCIM-managed accounts with a badge.
+
+## Git repositories
+
+Off by default. Set `encryption.key_env`, then `git.enabled: true` and one
+entry per host under `git.hosts` (`type: github` or `gitlab`, plus `url` for
+GitHub Enterprise or self-managed GitLab). Users connect under **Git
+accounts** in the account menu (or `harness git token HOST`), either by
+signing in through an app you register (`oauth.client_id`,
+`oauth.client_secret_env`; callback `<server.public_url>/auth/git/callback`)
+or with a pasted access token (`tokens: true`, the default). For GitHub, a
+GitHub App with **Contents** and **Pull requests** read/write and
+**Metadata** read, installed only where people may work, keeps access
+narrow; `allowed_repos` (e.g. `acme/*`) narrows it further.
+
+Pick a repository on **New** (or `harness new -repo github:acme/api@main`, or a
+project's default repository). The server clones it into the workspace at the
+first run. The agent commits with `git` in the sandbox; the server-side tools
+`git_fetch`, `git_push` and `create_pull_request` use the user's token, which
+never enters the sandbox. Pushes go only to a new branch named with
+`git.branch_prefix` (default `harness/`), never with force, and push and
+pull-request calls ask for approval unless auto-approved; a policy rule must
+name them to allow them. Clones, fetches and pushes are limited by
+`git.max_repo_bytes` and `git.timeout`.
+
+```yaml
+git:
+  enabled: true
+  hosts:
+    - name: github
+      type: github
+      oauth: {client_id: Iv1.0123456789abcdef, client_secret_env: HARNESS_GITHUB_APP_SECRET}
+      allowed_repos: ["acme/*"]
+    - name: gitlab
+      type: gitlab
+      url: https://gitlab.example.com
+```
 
 ## API sketch
 

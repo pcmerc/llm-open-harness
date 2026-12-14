@@ -316,10 +316,11 @@ export function renderSidebar() {
     ev.stopPropagation();
     const items = [
       { label: "API keys", icon: "key", onclick: () => go("#/keys") },
+      state.me.git ? { label: "Git accounts", icon: "git", onclick: () => go("#/git") } : null,
       { label: "Notifications", icon: "bell", onclick: () => go("#/notifications") },
       { label: "Your data", icon: "download", onclick: () => go("#/data") },
       { label: "Help", icon: "help", onclick: () => go("#/help") },
-    ];
+    ].filter(Boolean);
     if (isAdmin()) items.push({ label: "Admin", icon: "shield", onclick: () => go("#/admin") }, { label: "Admin help", icon: "help", onclick: () => go("#/help/admin") });
     items.push("-", { heading: "Theme" });
     for (const t of ["system", "light", "dark"]) {

@@ -284,8 +284,12 @@ func (s *Server) putGitToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login, err := p.User(r.Context(), tok)
+	if errors.Is(err, gitrepo.ErrUnauthorized) {
+		writeErr(w, 400, "the host didn't accept that token: check that it's current and has the scopes the help lists")
+		return
+	}
 	if err != nil {
-		writeErr(w, 400, "the host didn't accept that token: "+err.Error())
+		writeErr(w, 502, "couldn't check the token with the host: "+err.Error())
 		return
 	}
 	if err := s.Store.PutGitAccount(r.Context(), &store.GitAccount{UserID: uid, Host: p.Host.Name, Kind: store.GitToken, Login: login, Token: tok}); err != nil {
@@ -445,6 +449,7 @@ func (s *Server) cloneRepo(ctx context.Context, sess *store.Session, user *store
 	fail := func(err error) error {
 		sr.State, sr.Error = store.RepoFailed, err.Error()
 		_ = s.Store.UpdateSessionRepo(context.WithoutCancel(ctx), sr)
+		s.Runner.Emit(context.WithoutCancel(ctx), sess.ID, "repo", map[string]any{"state": "failed", "repo": sr.Repo, "error": sr.Error})
 		return fmt.Errorf("cloning %s failed: %w", sr.Repo, err)
 	}
 	if _, err := root.Lstat(".git"); err == nil {

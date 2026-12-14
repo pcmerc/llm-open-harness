@@ -4,6 +4,7 @@
 import { el, icon, api, seg, relTime, form, field, toast, errorText, modal, confirmDialog, emptyState, tabs, linesToList, badge } from "../lib.js";
 import { state, route, setMain, page, go, canCreate, refreshRecents, helpLink } from "../shell.js";
 import { sessionRow } from "./account.js";
+import { gitOn, pickRepo, repoLabel } from "./git.js";
 
 async function createProject() {
   const p = await modal("New project", (close) => form({}, async (f) => {
@@ -72,8 +73,23 @@ route(/^#\/projects\/([^/]+)$/, async ([id], q) => {
       if (mode === "inherit") return undefined;
       return mode === "off" ? [] : linesToList(netHosts.value).map((h) => h.toLowerCase());
     };
+    // Default repository: cloned into new sessions and scheduled runs.
+    let repo = p.config.repo || null;
+    const repoText = el("span", {});
+    const syncRepo = () => { repoText.textContent = repo ? `${repo.host}: ${repoLabel(repo)}` : "None"; };
+    syncRepo();
+    const repoField = gitOn() || repo ? el("div", { class: "field" }, el("span", { class: "label", text: "Default repository" }),
+      el("div", { class: "row-actions" }, el("code", {}, repoText),
+        gitOn() ? el("button", { type: "button", class: "btn sm", text: "Choose…", onclick: async () => {
+          let r;
+          try { r = await pickRepo(repo); } catch (e) { toast(errorText(e), "error"); return; }
+          if (r !== undefined) { repo = r; syncRepo(); }
+        } }) : null,
+        el("button", { type: "button", class: "btn sm ghost", text: "Clear", onclick: () => { repo = null; syncRepo(); } })),
+      el("p", { class: "hint", text: "New sessions and scheduled runs in this project clone this repository unless another is picked. Each person needs their own Git account connected." })) : null;
     return form({}, async (f) => {
       await save({ name: name.value.trim(), description: desc.value.trim(), default_model: model.value, config: {
+        repo: repo || undefined,
         verify_commands: linesToList(verify.value),
         auto_approve: [...f.querySelectorAll("input[name=auto]:checked")].map((c) => c.value),
         disabled_tools: [...f.querySelectorAll("input[name=off]:checked")].map((c) => c.value),
@@ -82,6 +98,7 @@ route(/^#\/projects\/([^/]+)$/, async ([id], q) => {
     },
     field("Name", name), field("Description", desc),
     field("Default model", model, "New sessions in this project start with this model."),
+    repoField,
     field("Verify commands", verify, "Run when the agent says it's done; failures go back to the agent to fix."),
     el("fieldset", {}, el("legend", { text: "Auto-approve" }), el("p", { class: "hint", text: "These tools normally ask for approval. Checked tools run without asking in this project's new sessions." }), auto),
     el("fieldset", {}, el("legend", { text: "Turn off tools" }), el("p", { class: "hint", text: "Checked tools are hidden from the agent in every session of this project." }), off),

@@ -69,7 +69,9 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	repo := func(name string, push bool) map[string]any {
 		return map[string]any{"full_name": name, "default_branch": "main", "private": true, "permissions": map[string]bool{"push": push}}
 	}
-	mux.HandleFunc("GET /api/user", api(func(w http.ResponseWriter, r *http.Request, login string) { js(w, 200, map[string]string{"login": login}) }))
+	mux.HandleFunc("GET /api/user", api(func(w http.ResponseWriter, r *http.Request, login string) {
+		js(w, 200, map[string]string{"login": login})
+	}))
 	mux.HandleFunc("GET /api/user/repos", api(func(w http.ResponseWriter, r *http.Request, _ string) {
 		js(w, 200, []any{repo("acme/app", true), repo("other/secret", true)})
 	}))
@@ -200,6 +202,20 @@ func TestGitSessions(t *testing.T) {
 	var hosts []gitHostView
 	if c := e.call(t, "alice", "GET", "/v1/git/hosts", nil, &hosts); c != 200 || len(hosts) != 1 || hosts[0].Connected || !hosts[0].OAuth || !hosts[0].Tokens {
 		t.Fatalf("hosts: %d %+v", c, hosts)
+	}
+	// The Git tools can be auto-approved: they're listed, and they ask.
+	var pl struct{ Tools []toolInfo }
+	e.call(t, "alice", "GET", "/v1/plugins", nil, &pl)
+	asks := map[string]string{}
+	for _, ti := range pl.Tools {
+		asks[ti.Name] = ti.Decision
+	}
+	if asks[gitPushName] != "ask" || asks[gitPRName] != "ask" || asks[gitFetchName] == "" {
+		t.Fatalf("plugins git tools: %v", asks)
+	}
+	var me map[string]any
+	if e.call(t, "alice", "GET", "/v1/me", nil, &me); me["git"] != true {
+		t.Fatalf("me.git: %v", me["git"])
 	}
 	// A session can't use a repository before the account is connected.
 	if c := e.call(t, "alice", "POST", "/v1/sessions", map[string]any{"model": "fake", "repo": map[string]string{"host": "gh", "repo": "acme/app"}}, nil); c != 409 {

@@ -60,6 +60,11 @@ func (s *Server) environment(w http.ResponseWriter, r *http.Request) {
 		search = s.Runner.Search.Name()
 	}
 	tools := s.toolsFor(owner.Role, sess.Config.AutoApprove)
+	if s.Cfg.Git.Enabled {
+		if sr, err := s.Store.GetSessionRepo(r.Context(), sess.ID); err == nil && sr != nil {
+			tools = append(tools, s.gitToolsFor(owner.Role, sess.Config.AutoApprove)...)
+		}
+	}
 	type toolState struct {
 		toolInfo
 		Enabled           bool `json:"enabled"`
