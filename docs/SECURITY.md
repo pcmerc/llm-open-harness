@@ -373,6 +373,17 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   (`chat.share`, `chat.unshare`), capped at 50 per chat and removed with
   the chat. Search only ever covers the caller's own chats, including for
   administrators searching every user's sessions.
+* **MCP tools in Chat.** Only servers with `mcp_servers[].chat: true` are
+  offered, and only to roles in their `allowed_roles`; a call to any other
+  tool name is refused. Each call goes through the same policy as coding
+  sessions (a blanket `*` allow never covers MCP tools). "ask" records a
+  pending approval with the call's arguments (sealed at rest) and waits for
+  the chat's owner: shared readers and administrators can't see or decide
+  it, a decision is accepted once, and the call is skipped after
+  `chat.mcp_approval_timeout` or when the answer stops. At most 20 calls per
+  answer, output is capped at 64 KB and treated as untrusted (memories can't
+  change later in that answer). `chat.mcp` audits the tool and outcome,
+  never the arguments or output; `chat.approval` audits decisions.
 * **Rendering.** Model answers are Markdown rendered by building DOM nodes
   with `textContent`; no model text is ever parsed as HTML. Images in answers
   become links and are never loaded (no tracking pixels or data exfiltration

@@ -387,6 +387,12 @@ servers run in a locked-down container, never directly on the host. A server
 that is unreachable at startup is retried in the background and its tools
 appear once it connects (set `required: true` to refuse to start instead).
 
+Set `chat: true` on a server to offer its tools in Chat as well, to models
+that can call tools. The same roles and policy apply; a call the policy
+answers with "ask" shows **Approve** and **Deny** buttons to the chat's owner
+and waits up to `chat.mcp_approval_timeout` (5 minutes). The result is
+untrusted, so memories can't change later in that answer.
+
 ## SSO login
 
 Configure `auth.oidc` and `server.public_url`, and register

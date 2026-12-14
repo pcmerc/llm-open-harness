@@ -681,6 +681,10 @@ pre.snippet { margin-top: 12px; }
 .tool-card { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); }
 .tool-card > .icon { color: var(--warn); flex: none; }
 .tool-card .tool-body { flex: 1; min-width: 0; padding: 0; }
+.tool-card.approval { align-items: flex-start; }
+.tool-card .tool-args { display: block; margin: 6px 0; white-space: pre-wrap; word-break: break-all; }
+.tool-line .tool-args { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.tool-actions { display: flex; gap: 6px; flex: none; }
 .typing { display: inline-flex; gap: 4px; padding: 6px 0; }
 .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: pulse 1.2s infinite; }
 .typing span:nth-child(2) { animation-delay: .2s; } .typing span:nth-child(3) { animation-delay: .4s; }

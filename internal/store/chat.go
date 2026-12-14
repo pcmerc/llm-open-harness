@@ -116,6 +116,9 @@ func (s *Store) DeleteChat(ctx context.Context, id string) error {
 	if _, err := s.exec(ctx, `DELETE FROM chat_shares WHERE chat_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := s.exec(ctx, `DELETE FROM chat_approvals WHERE chat_id=?`, id); err != nil {
+		return err
+	}
 	if _, err := s.exec(ctx, `DELETE FROM chat_attachments WHERE chat_id=?`, id); err != nil {
 		return err
 	}

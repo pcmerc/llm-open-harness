@@ -253,8 +253,20 @@ const hostOf = (u) => { try { return new URL(u).host; } catch (_) { return u; } 
 route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   const base = `/v1/chats/${seg(id)}`;
   const [detail, models, settings] = await Promise.all([api("GET", base), loadModels(), loadSettings()]);
+  // Pending MCP approvals show on their tool calls, also when the answer
+  // runs in another tab and only the stored message is loaded here.
+  const withApprovals = (d) => {
+    for (const a of d.approvals || []) {
+      const m = d.messages.find((x) => x.id === a.message_id);
+      if (!m) continue;
+      const part = { type: "tool", tool_id: a.tool_use_id, name: a.tool, content: a.subject, status: "approval", approval_id: a.id };
+      const i = m.parts.findIndex((x) => x.type === "tool" && x.tool_id === a.tool_use_id);
+      if (i >= 0) m.parts[i] = { ...m.parts[i], status: "approval", approval_id: a.id }; else m.parts.push(part);
+    }
+    return d.messages;
+  };
   let chat = detail.chat;
-  let messages = detail.messages;
+  let messages = withApprovals(detail);
   // Someone else's chat shared with this user: read-only. Branch arrows
   // only change what this page shows, never the owner's chat.
   const shared = detail.access === "shared";
@@ -426,7 +438,47 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
       return el("div", { class: `tool-line ${p.status}` }, icon("wand"), el("span", { text: `${label} ` }), el("code", { text: p.content || "" }),
         p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
     }
+    if (p.name.startsWith("mcp__")) return mcpNode(p);
     return el("div", { class: `tool-line ${p.status}` }, icon("plug"), el("span", { text: p.name }));
+  };
+
+  // A tool from an MCP server the administrator offers in Chat. A call that
+  // needs approval waits here until the chat's owner approves or denies it.
+  const mcpNode = (p) => {
+    const [server, ...rest] = p.name.slice(5).split("__");
+    const tool = rest.join("__") || server;
+    const args = p.content ? el("code", { class: "tool-args", text: p.content }) : null;
+    if (p.status === "approval") {
+      const decide = async (approve, btns) => {
+        btns.forEach((b) => { b.disabled = true; });
+        try {
+          await api("POST", `${base}/approvals/${encodeURIComponent(p.approval_id)}`, { approve });
+          p.status = approve ? "running" : "error";
+          if (!approve) p.detail = "The user denied this tool call.";
+          delete p.approval_id;
+          draw();
+        } catch (e) {
+          btns.forEach((b) => { b.disabled = false; });
+          toast(errorText(e), "error");
+        }
+      };
+      let actions = el("p", { class: "muted sm", text: "Waiting for the chat's owner to approve it." });
+      if (canWrite() && p.approval_id) {
+        const yes = el("button", { type: "button", class: "btn sm primary" }, icon("check"), el("span", { text: "Approve" }));
+        const no = el("button", { type: "button", class: "btn sm" }, icon("x"), el("span", { text: "Deny" }));
+        yes.onclick = () => decide(true, [yes, no]);
+        no.onclick = () => decide(false, [yes, no]);
+        actions = el("div", { class: "tool-actions" }, yes, no);
+      }
+      return el("div", { class: "tool-card approval" }, icon("plug"),
+        el("div", { class: "tool-body" },
+          el("div", {}, "Wants to use ", el("strong", { text: tool }), el("span", { class: "muted", text: ` from ${server}` })), args,
+          el("div", { class: "muted sm", text: "Its result goes back to the model. Approve only if you expect this call." })), actions);
+    }
+    const label = p.status === "running" ? "Using" : p.status === "error" ? "Couldn't use" : "Used";
+    return el("div", { class: `tool-line ${p.status}` }, icon("plug"), el("span", { text: `${label} ` }), el("strong", { text: tool }),
+      el("span", { class: "muted", text: ` (${server}) ` }), args,
+      p.status === "error" && p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
   };
 
   const renderMessage = (m, sibs, isLast) => {
@@ -571,7 +623,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
       streaming = false;
       chat.running = false;
       if (alive) {
-        try { const d = await api("GET", base); chat = d.chat; messages = d.messages; } catch (_) { /* keep local */ }
+        try { const d = await api("GET", base); chat = d.chat; messages = withApprovals(d); } catch (_) { /* keep local */ }
         draw();
         refreshRecents();
       }
@@ -584,7 +636,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     while (alive && chat.running && !streaming) {
       await new Promise((r) => setTimeout(r, 1500));
       if (!alive || streaming) return;
-      try { const d = await api("GET", base); chat = d.chat; messages = d.messages; draw(); } catch (_) { return; }
+      try { const d = await api("GET", base); chat = d.chat; messages = withApprovals(d); draw(); } catch (_) { return; }
     }
   };
 

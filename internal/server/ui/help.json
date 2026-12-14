@@ -410,6 +410,12 @@
      "p": "With memory on, your saved memories are given to every model in every chat. The brain button under your own message saves it (shortened to the fact worth keeping) as a memory, with any model. Models that can use tools may also save a memory when you share something worth keeping; each save shows in the chat as **Saved to memory** with what was saved. Memories can't be saved or deleted in an answer that read a web page, and text that looks like a password or key is refused. Manage them under **Memory**."
     },
     {
+     "h": "Tools from MCP servers"
+    },
+    {
+     "p": "Your administrator can offer the tools of some MCP servers (for example a ticket tracker or an internal search) in Chat. Models that can call tools use them when your message needs them. Each call shows as **Used *tool* (server)** with its arguments. A call that your administrator's policy doesn't allow outright waits with **Approve** and **Deny** buttons that show the tool and exactly what it will be sent; the answer continues once you decide. A call nobody decides on within a few minutes (`chat.mcp_approval_timeout`, 5 minutes by default) does not run. Only the chat's owner can approve: people you share the chat with see the call but not the buttons. A tool's result is untrusted, like a web page, so memories can't be saved or deleted later in that answer."
+    },
+    {
      "h": "Documents"
     },
     {
@@ -419,7 +425,7 @@
      "h": "Privacy"
     },
     {
-     "p": "Chats, attachments, chat projects and memories are only visible to you; administrators can't open them. They are encrypted at rest when the server has an encryption key. The ⋯ menu renames, moves or deletes a chat; deleting removes its messages and files."
+     "p": "Chats, attachments, chat projects and memories are only visible to you and the people you share a chat with; administrators can't open them. They are encrypted at rest when the server has an encryption key. The ⋯ menu renames, moves or deletes a chat; deleting removes its messages and files."
     }
    ]
   },
@@ -629,7 +635,7 @@
      "p": "**Sandbox network** shows what commands in the sandbox can reach: nothing, anything, or only the listed hosts. A blocked host fails with an HTTP 403 from the harness egress proxy; ask your administrator to add it, or check the project's **Network access** setting."
     },
     {
-     "p": "Each tool shows the policy decision for your role: **Runs automatically**, **Asks for approval** or **Blocked**. Some rules depend on the input (for example a specific command), so a tool can be allowed for some calls and ask for others. Administrators configure tools and MCP servers."
+     "p": "Each tool shows the policy decision for your role: **Runs automatically**, **Asks for approval** or **Blocked**. Some rules depend on the input (for example a specific command), so a tool can be allowed for some calls and ask for others. Administrators configure tools and MCP servers. MCP servers your administrator offers in Chat are also listed for Chat, where a call that asks for approval waits for the chat's owner."
     }
    ]
   },
@@ -1477,6 +1483,10 @@
         "Longest time one Chat answer may take before it is stopped. Default 10m."
        ],
        [
+        "chat.mcp_approval_timeout",
+        "How long an MCP tool call in Chat that needs approval waits for the chat's owner before it is skipped. Default 5m; at least 10s and at most chat.run_timeout."
+       ],
+       [
         "chat.attachments.max_bytes",
         "Largest file a user may attach to a Chat message. Default 10 MiB, at most 100 MiB. Documents (PDF; Word, Excel and PowerPoint, current and 97-2003, including macro-enabled files and templates, whose macros never run; OpenDocument; RTF; EPUB; email .eml and Outlook .msg; HTML and text) are read by the server's built-in reader on upload (at most 20 MB, one minute each) and their text is given to every model; which files a model takes itself is set per model with models[].attachments. Files and their text are stored encrypted when encryption at rest is on; uploads never sent are deleted after a day."
        ],
@@ -1801,6 +1811,10 @@
         "Roles that see the server; empty means all."
        ],
        [
+        "mcp_servers[].chat",
+        "Also offer this server's tools in Chat, to models that can call tools and to the roles in allowed_roles. The policy decides each call as in coding sessions; \"ask\" waits for the chat's owner to approve (chat.mcp_approval_timeout). Output is untrusted: memories can't change later in that answer. Default false."
+       ],
+       [
         "mcp_servers[].tools",
         "Allowlist of tool names; empty means all."
        ],
@@ -1955,7 +1969,7 @@
    "title": "Tool policy and approvals",
    "blocks": [
     {
-     "p": "Every tool call, including MCP tools, is checked against `policy.rules` in order; the first match decides allow, ask or deny, otherwise `policy.default`. \"ask\" pauses the run and shows an approval card. Sessions and projects can auto-approve \"ask\" tools for themselves, but never override \"deny\". Users can also turn tools off per session or project, which hides them from the model."
+     "p": "Every tool call, including MCP tools, is checked against `policy.rules` in order; the first match decides allow, ask or deny, otherwise `policy.default`. \"ask\" pauses the run and shows an approval card. Sessions and projects can auto-approve \"ask\" tools for themselves, but never override \"deny\". Users can also turn tools off per session or project, which hides them from the model. MCP tools offered in Chat (`mcp_servers[].chat`) follow the same rules; there \"ask\" waits for the chat's owner, and sessions' auto-approve lists don't apply."
     },
     {
      "code": "policy:\n  default: ask\n  rules:\n    - {tool: read_file, decision: allow}\n    - {tool: bash, match: '^(go|npm) test', decision: allow}\n    - {tool: bash, match: 'curl|wget', decision: deny}\n    - {tool: '*', roles: [viewer], decision: deny}"
@@ -2026,6 +2040,7 @@
       "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive`, `workspace.upload_archive_failed`, `workspace.download_archive_failed`",
       "`chat.delete` (a chat and its messages were deleted)",
       "`chat.share`, `chat.unshare` (a chat was shared read-only with a user, or a share was revoked; the user and, on share, their email)",
+      "`chat.mcp` (an MCP tool call in Chat: the tool and whether it was allowed, approved, denied or expired, and whether it succeeded; never its arguments or output), `chat.approval` (the chat's owner approved or denied an MCP tool call)",
       "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, `search` when it was a search result read for a model without tools, otherwise the model's web_fetch tool; and whether it worked)",
       "`chat.web_search` (Chat searched the web: the provider, whether it worked, the number of results and `by`: `model` for the web_search tool or `auto` when the app searched for a model without tools; never the query or results)",
       "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
@@ -2275,7 +2290,7 @@
        ],
        [
         "GET /v1/chats/{id}",
-        "A chat and all its messages, every branch (`parent_id` links them; `chat.current_leaf` is the branch shown). Each message has `parts` (text, thinking, tool calls with status `done`, `error`, `running` or `blocked`) and `attachments`. While `chat.running` is true the answer is still being written and is saved about every second. The response's `access` is `owner` or `shared`; shared readers also get `owner` (name and email) and can only read: every other chat route answers 404."
+        "A chat and all its messages, every branch (`parent_id` links them; `chat.current_leaf` is the branch shown). Each message has `parts` (text, thinking, tool calls with status `done`, `error`, `running`, `blocked` or `approval`) and `attachments`. While `chat.running` is true the answer is still being written and is saved about every second. The response's `access` is `owner` or `shared`; shared readers also get `owner` (name and email) and can only read: every other chat route answers 404. The owner also gets `approvals`: MCP tool calls waiting for a decision, each with `id`, `message_id`, `tool_use_id`, `tool` and `subject` (the arguments)."
        ],
        [
         "PATCH /v1/chats/{id}",
@@ -2300,6 +2315,10 @@
        [
         "POST /v1/chats/{id}/stop",
         "Stop the answer being written. What was written so far is kept, with status `stopped`."
+       ],
+       [
+        "POST /v1/chats/{id}/approvals/{aid}",
+        "Approve or deny an MCP tool call the answer is waiting for: `{approve: true|false}`. Owner only (404 otherwise); 409 when it was already decided or expired. Audited as `chat.approval`."
        ],
        [
         "GET /v1/chats/{id}/shares",
