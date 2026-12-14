@@ -29,10 +29,43 @@ import (
 // VsockPort is where the guest agent listens.
 const VsockPort = 1024
 
+// EgressVsockPort is the host vsock port the guest reaches the egress
+// proxy on (sandbox.network: proxy). Firecracker hands guest connections
+// to it to the host socket "<uds_path>_1025".
+const EgressVsockPort = 1025
+
+// GuestProxyAddr is where the guest agent accepts proxy connections from
+// the command and forwards them to the host over vsock.
+const GuestProxyAddr = "127.0.0.1:3128"
+
 type Request struct {
 	Command   string `json:"command"`
 	TimeoutMS int64  `json:"timeout_ms"`
 	MaxOutput int    `json:"max_output"`
+	// ProxyURL, when set, is the egress proxy URL (with the command's
+	// signed grant) at GuestProxyAddr. Empty means no network at all.
+	ProxyURL string `json:"proxy_url,omitempty"`
+}
+
+// proxyEnvNames are the variables tools read their proxy from.
+var proxyEnvNames = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
+
+// ProxyEnv returns the environment that points a command at the egress
+// proxy (empty when url is empty).
+func ProxyEnv(url string) []string {
+	if url == "" {
+		return nil
+	}
+	env := make([]string, 0, len(proxyEnvNames)+2)
+	for _, n := range proxyEnvNames {
+		env = append(env, n+"="+url)
+	}
+	return append(env, "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1")
+}
+
+// ProxyEnvNames lists the proxy variables ProxyEnv sets.
+func ProxyEnvNames() []string {
+	return append(append([]string{}, proxyEnvNames...), "NO_PROXY", "no_proxy")
 }
 
 type Response struct {

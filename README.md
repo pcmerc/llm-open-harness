@@ -153,7 +153,8 @@ menu.
 | `local` | None | Development only. |
 
 `sandbox.network` controls what commands can reach: `none` (default),
-`bridge` (anything), or `proxy` (Docker and Kubernetes): only the hosts in
+`bridge` (anything; not Firecracker), or `proxy` (Docker, Kubernetes and
+Firecracker): only the hosts in
 `sandbox.egress.allowed_hosts`, through an egress proxy built into the
 server that checks each request, refuses internal addresses and audits
 access. Projects can narrow the list or turn network access off. Setup:
@@ -166,6 +167,9 @@ access. Projects can narrow the list or turn network access off. Setup:
   `sandbox.egress.proxy_address: egress-relay:3128`.
 * **Kubernetes:** apply `deploy/kubernetes/sandbox-egress.yaml` and set
   `proxy_address` to the `harness-egress` Service.
+* **Firecracker:** nothing to set up: VMs reach the proxy over vsock and the
+  server opens no proxy port (`listen` and `proxy_address` are ignored).
+  Rebuild the rootfs with the current `fc-agent`.
 
 ## Encryption at rest
 

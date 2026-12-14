@@ -700,6 +700,9 @@
     },
     {
      "p": "Kubernetes: apply `deploy/kubernetes/sandbox-egress.yaml` (an egress exception to TCP 3128 on the server pods, and the harness-egress Service) and set `proxy_address` to the Service. The server resolves it and hands pods an IP, so they need no DNS."
+    },
+    {
+     "p": "Firecracker: VMs still get no network device. When a command has a grant, the guest agent brings up loopback and relays connections on 127.0.0.1:3128 over vsock to a socket the server creates in that VM's private directory for the command only; the server serves the egress proxy on it directly and opens no proxy port, so `listen` and `proxy_address` are not used. Rebuild the rootfs with the current `fc-agent`; the guest kernel needs IPv4 for loopback."
     }
    ]
   },
@@ -951,7 +954,7 @@
        ],
        [
         "sandbox.network",
-        "none (default), bridge (unrestricted) or proxy (only `sandbox.egress.allowed_hosts`; docker and kubernetes)."
+        "none (default), bridge (unrestricted; docker and kubernetes) or proxy (only `sandbox.egress.allowed_hosts`; docker, kubernetes and firecracker)."
        ],
        [
         "sandbox.egress.allowed_hosts",
@@ -963,11 +966,11 @@
        ],
        [
         "sandbox.egress.listen",
-        "Where the server's egress proxy listens. Default :3128."
+        "Where the server's egress proxy listens. Default :3128. Not used by firecracker, which serves the proxy over each VM's vsock socket."
        ],
        [
         "sandbox.egress.proxy_address",
-        "host:port sandboxes connect to: the egress-relay container (docker) or the harness-egress Service (kubernetes)."
+        "host:port sandboxes connect to: the egress-relay container (docker) or the harness-egress Service (kubernetes). Not needed for firecracker."
        ],
        [
         "sandbox.egress.docker_network",

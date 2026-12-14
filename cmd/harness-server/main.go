@@ -32,6 +32,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
+	"github.com/pcmerc/llm-open-harness/internal/sandbox/fcproto"
 	"github.com/pcmerc/llm-open-harness/internal/server"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 	"github.com/pcmerc/llm-open-harness/internal/tools"
@@ -183,7 +184,7 @@ func run(cfgPath string, args []string) error {
 	srv.StartScheduler(ctx)
 	var egressSrv *http.Server
 	if cfg.Sandbox.Network == "proxy" {
-		if egressSrv, err = startEgressProxy(cfg, st, runner, pepper); err != nil {
+		if egressSrv, err = startEgressProxy(cfg, st, runner, exec, pepper); err != nil {
 			return err
 		}
 	}
@@ -230,10 +231,14 @@ func run(cfgPath string, args []string) error {
 
 // startEgressProxy serves the sandbox egress proxy (sandbox.network: proxy)
 // and lets the runner issue grants for it.
-func startEgressProxy(cfg *config.Config, st *store.Store, runner *agent.Runner, pepper []byte) (*http.Server, error) {
+func startEgressProxy(cfg *config.Config, st *store.Store, runner *agent.Runner, exec sandbox.Executor, pepper []byte) (*http.Server, error) {
 	e := cfg.Sandbox.Egress
 	key := egress.DeriveKey(pepper)
-	runner.Egress = &egress.Issuer{Key: key, Address: e.ProxyAddress, Resolve: cfg.Sandbox.Mode == "kubernetes"}
+	addr := e.ProxyAddress
+	if cfg.Sandbox.Mode == "firecracker" {
+		addr = fcproto.GuestProxyAddr // the guest agent's relay to the host's vsock socket
+	}
+	runner.Egress = &egress.Issuer{Key: key, Address: addr, Resolve: cfg.Sandbox.Mode == "kubernetes"}
 	p := &egress.Proxy{Key: key, Allowed: e.AllowedHosts, Ports: e.AllowedPorts, MaxConns: e.MaxConnections,
 		Audit: func(d egress.Decision) {
 			action := "sandbox.egress_allowed"
@@ -246,11 +251,21 @@ func startEgressProxy(cfg *config.Config, st *store.Store, runner *agent.Runner,
 				slog.Warn("audit egress", "err", err)
 			}
 		}}
+	hs := egress.NewServer(e.Listen, p)
+	if fc, ok := exec.(*sandbox.Firecracker); ok {
+		// No TCP listener: each VM gets the proxy on its own vsock socket.
+		fc.SetEgress(func(ln net.Listener) {
+			if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+				slog.Warn("sandbox egress proxy (vm)", "err", err)
+			}
+		})
+		slog.Info("sandbox egress proxy serving microVMs over vsock", "hosts", len(e.AllowedHosts))
+		return hs, nil
+	}
 	ln, err := net.Listen("tcp", e.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox egress proxy: %w", err)
 	}
-	hs := egress.NewServer(e.Listen, p)
 	go func() {
 		if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("sandbox egress proxy stopped", "err", err)

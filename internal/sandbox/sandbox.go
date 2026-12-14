@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/sandbox/fcproto"
 )
 
 // Request is one command execution.
@@ -38,21 +39,9 @@ type Request struct {
 	ProxyURL string
 }
 
-// proxyEnvNames are the variables tools read their proxy from.
-var proxyEnvNames = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
-
 // ProxyEnv returns the environment that points a sandbox at the egress
 // proxy (empty when url is empty).
-func ProxyEnv(url string) []string {
-	if url == "" {
-		return nil
-	}
-	env := make([]string, 0, len(proxyEnvNames)+2)
-	for _, n := range proxyEnvNames {
-		env = append(env, n+"="+url)
-	}
-	return append(env, "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1")
-}
+func ProxyEnv(url string) []string { return fcproto.ProxyEnv(url) }
 
 // Result of an execution.
 type Result struct {

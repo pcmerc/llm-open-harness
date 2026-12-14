@@ -277,9 +277,10 @@ type Sandbox struct {
 type Egress struct {
 	AllowedHosts []string `yaml:"allowed_hosts"` // host names, IPs or "*.example.com"
 	AllowedPorts []int    `yaml:"allowed_ports"` // default [443]
-	Listen       string   `yaml:"listen"`        // proxy listen address in the server, default ":3128"
+	Listen       string   `yaml:"listen"`        // proxy listen address in the server, default ":3128" (not used by firecracker)
 	// ProxyAddress is the host:port sandboxes connect to: the egress relay
 	// container (docker) or the harness egress Service (kubernetes).
+	// Firecracker needs neither: VMs reach the proxy over vsock.
 	ProxyAddress string `yaml:"proxy_address"`
 	// DockerNetwork is the internal network docker sandboxes join. It must
 	// exist, be internal, and have no host gateway (inhibit_ipv4).
@@ -576,7 +577,11 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: sandbox.mode must be docker|kubernetes|firecracker|local|none")
 	}
 	switch c.Sandbox.Network {
-	case "none", "bridge":
+	case "none":
+	case "bridge":
+		if c.Sandbox.Mode == "firecracker" {
+			return fmt.Errorf("config: sandbox.firecracker supports network none or proxy (VMs get no network device)")
+		}
 	case "proxy":
 		if err := c.Sandbox.Egress.validate(c.Sandbox.Mode); err != nil {
 			return err
@@ -814,8 +819,8 @@ func loopbackHost(h string) bool {
 }
 
 func (e Egress) validate(mode string) error {
-	if mode != "docker" && mode != "kubernetes" {
-		return fmt.Errorf("config: sandbox.network: proxy needs sandbox.mode docker or kubernetes")
+	if mode != "docker" && mode != "kubernetes" && mode != "firecracker" {
+		return fmt.Errorf("config: sandbox.network: proxy needs sandbox.mode docker, kubernetes or firecracker")
 	}
 	if len(e.AllowedHosts) == 0 {
 		return fmt.Errorf("config: sandbox.network: proxy needs sandbox.egress.allowed_hosts")
@@ -833,15 +838,18 @@ func (e Egress) validate(mode string) error {
 			return fmt.Errorf("config: sandbox.egress.allowed_ports: invalid port %d", p)
 		}
 	}
+	if e.MaxConnections < 1 {
+		return fmt.Errorf("config: sandbox.egress.max_connections must be positive")
+	}
+	if mode == "firecracker" {
+		return nil // served over each VM's vsock: no listener or address
+	}
 	if _, _, err := net.SplitHostPort(e.Listen); err != nil {
 		return fmt.Errorf("config: sandbox.egress.listen: %w", err)
 	}
 	host, port, err := net.SplitHostPort(e.ProxyAddress)
 	if err != nil || host == "" || port == "" {
 		return fmt.Errorf("config: sandbox.egress.proxy_address must be host:port")
-	}
-	if e.MaxConnections < 1 {
-		return fmt.Errorf("config: sandbox.egress.max_connections must be positive")
 	}
 	return nil
 }

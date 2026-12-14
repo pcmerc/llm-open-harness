@@ -96,8 +96,9 @@ Firecracker executor if that last one matters to you.
 
 ### Sandbox network access
 `sandbox.network` is `none` by default. `bridge` gives commands unrestricted
-access. `proxy` (Docker and Kubernetes) lets commands reach only
-`sandbox.egress.allowed_hosts` on `allowed_ports` (default 443):
+access (Docker and Kubernetes only). `proxy` (Docker, Kubernetes and
+Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
+`allowed_ports` (default 443):
 * **No route out.** Docker sandboxes join `sandbox.egress.docker_network`,
   which the server refuses to use unless it is `internal`, has IPv6 off and
   gives the host no address (`com.docker.network.bridge.inhibit_ipv4`), so a
@@ -107,8 +108,13 @@ access. `proxy` (Docker and Kubernetes) lets commands reach only
   else, so the harness API stays unreachable. Kubernetes sandboxes keep the
   namespace's default-deny policy plus one exception, TCP 3128 to the server
   pods (`deploy/kubernetes/sandbox-egress.yaml`); they get no DNS, since the
-  server hands them the proxy's IP. A command whose project turned network
-  access off gets `--network none` (Docker) or no proxy grant (Kubernetes).
+  server hands them the proxy's IP. Firecracker VMs still get no network
+  device: the guest agent brings up loopback only and relays the command's
+  proxy connections over vsock to a socket that exists only while the
+  command runs, private to that VM's directory, on which the server serves
+  the proxy itself (no TCP listener is opened). A command whose project
+  turned network access off gets `--network none` (Docker), no proxy grant
+  (Kubernetes) or no relay and no socket (Firecracker).
 * **Signed, per-command grants.** Each command's `HTTP(S)_PROXY` URL carries
   a grant signed with a key derived from the token pepper: session, user,
   expiry (the command timeout plus two minutes) and, for projects that
@@ -411,4 +417,4 @@ actor, target, IP and timestamp. The full list is in the admin help.
 * Sandbox network access (`network: proxy`) filters by host name and port,
   not by URL path or content: an allowed host is fully usable, including for
   uploads. Allow only hosts you'd let the agent send workspace data to.
-  Firecracker sandboxes support `network: none` only.
+  Firecracker sandboxes support `network: none` or `proxy`, not `bridge`.
