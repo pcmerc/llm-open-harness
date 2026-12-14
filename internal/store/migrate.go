@@ -230,6 +230,86 @@ var migrations = []string{
 		kind {{STR}} NOT NULL,
 		PRIMARY KEY (user_id, kind)
 	)`,
+	// 9: Chat. Separate from coding sessions: chats hold a tree of messages
+	// (edits and regenerations are siblings), attachments, chat projects
+	// with knowledge files, and per-user memories.
+	`CREATE TABLE chat_projects (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name {{TEXT}} NOT NULL,
+		description {{TEXT}} NOT NULL,
+		instructions {{TEXT}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX chat_projects_user ON chat_projects(user_id, updated_at);
+	CREATE TABLE chat_project_files (
+		id {{ID}} PRIMARY KEY,
+		project_id {{ID}} NOT NULL REFERENCES chat_projects(id) ON DELETE CASCADE,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name {{TEXT}} NOT NULL,
+		content {{TEXT}} NOT NULL,
+		size {{BIG}} NOT NULL,
+		created_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX chat_project_files_project ON chat_project_files(project_id, created_at);
+	CREATE TABLE chats (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		project_id {{ID}} NOT NULL DEFAULT '',
+		title {{TEXT}} NOT NULL,
+		model {{STR}} NOT NULL DEFAULT '',
+		current_leaf {{ID}} NOT NULL DEFAULT '',
+		run_until {{BIG}} NOT NULL DEFAULT 0,
+		stop_requested {{BIG}} NOT NULL DEFAULT 0,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX chats_user ON chats(user_id, updated_at);
+	CREATE INDEX chats_project ON chats(project_id);
+	CREATE TABLE chat_messages (
+		id {{ID}} PRIMARY KEY,
+		chat_id {{ID}} NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		parent_id {{ID}} NOT NULL DEFAULT '',
+		role {{STR}} NOT NULL,
+		content {{TEXT}} NOT NULL,
+		attachments {{TEXT}} NOT NULL,
+		model {{STR}} NOT NULL DEFAULT '',
+		status {{STR}} NOT NULL,
+		error {{TEXT}} NOT NULL,
+		input_tokens {{BIG}} NOT NULL DEFAULT 0,
+		output_tokens {{BIG}} NOT NULL DEFAULT 0,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX chat_messages_chat ON chat_messages(chat_id, created_at);
+	CREATE TABLE chat_attachments (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		chat_id {{ID}} NOT NULL DEFAULT '',
+		message_id {{ID}} NOT NULL DEFAULT '',
+		name {{TEXT}} NOT NULL,
+		media_type {{STR}} NOT NULL,
+		size {{BIG}} NOT NULL,
+		data {{TEXT}} NOT NULL,
+		created_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX chat_attachments_chat ON chat_attachments(chat_id);
+	CREATE INDEX chat_attachments_unbound ON chat_attachments(message_id, created_at);
+	CREATE TABLE chat_memories (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		content {{TEXT}} NOT NULL,
+		chat_id {{ID}} NOT NULL DEFAULT '',
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX chat_memories_user ON chat_memories(user_id, created_at);
+	CREATE TABLE chat_settings (
+		user_id {{ID}} PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		memory_enabled {{BIG}} NOT NULL DEFAULT 1,
+		updated_at {{BIG}} NOT NULL
+	)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes
