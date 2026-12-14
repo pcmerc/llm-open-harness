@@ -139,6 +139,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"user": p.User, "auth": p.TokenKind, "tokens_used_today": used,
 		"tokens_per_day": s.Cfg.RateLimit.TokensPerDay, "chat": !s.Cfg.Chat.Disabled, "skills": !s.Cfg.Skills.Disabled,
 		"skill_scripts": s.skillScripts != nil, "skills_github": !s.Cfg.Skills.Disabled && !s.Cfg.Skills.GitHub.Disabled,
+		"git": s.Cfg.Git.Enabled,
 		// Users see how long their chats and sessions are kept (0 = kept).
 		"retention": map[string]int{"chat_days": s.Cfg.Retention.ChatDays, "session_days": s.Cfg.Retention.SessionDays}})
 }
@@ -268,12 +269,15 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		Model     string              `json:"model"`
 		ProjectID string              `json:"project_id"`
 		Config    store.SessionConfig `json:"config"`
+		// Repo is a Git repository to clone at the first run
+		// (git.enabled); the project's repository when omitted.
+		Repo *store.RepoSpec `json:"repo"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	p := principal(r)
-	sess, status, msg := s.newSession(r.Context(), p.User, in.Title, in.Model, in.ProjectID, in.Config)
+	sess, status, msg := s.newSession(r.Context(), p.User, in.Title, in.Model, in.ProjectID, in.Config, in.Repo)
 	if sess == nil {
 		if status == 500 {
 			s.internal(w, r, errors.New(msg))
@@ -282,14 +286,26 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.audit(r, "session.create", sess.ID, map[string]any{"model": sess.Model, "project": sess.ProjectID,
-		"verify_commands": sess.Config.VerifyCommands, "auto_approve": sess.Config.AutoApprove})
-	writeJSON(w, 201, sess)
+	d := map[string]any{"model": sess.Model, "project": sess.ProjectID,
+		"verify_commands": sess.Config.VerifyCommands, "auto_approve": sess.Config.AutoApprove}
+	repo, err := s.sessionRepoView(r.Context(), sess.ID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if repo != nil {
+		d["repo"] = repo.Host + ":" + repo.Repo + "@" + repo.BaseBranch
+	}
+	s.audit(r, "session.create", sess.ID, d)
+	writeJSON(w, 201, struct {
+		*store.Session
+		Repo *repoView `json:"repo,omitempty"`
+	}{sess, repo})
 }
 
 // newSession validates and creates a session for user. A project supplies
 // defaults for the model, verify commands and auto-approved tools.
-func (s *Server) newSession(ctx context.Context, user *store.User, title, model, projectID string, cfg store.SessionConfig) (*store.Session, int, string) {
+func (s *Server) newSession(ctx context.Context, user *store.User, title, model, projectID string, cfg store.SessionConfig, repo *store.RepoSpec) (*store.Session, int, string) {
 	proj, ok := s.ownedProjectFor(ctx, projectID, user.ID)
 	if !ok {
 		return nil, 400, "unknown project"
@@ -303,6 +319,9 @@ func (s *Server) newSession(ctx context.Context, user *store.User, title, model,
 		}
 		if cfg.AutoApprove == nil {
 			cfg.AutoApprove = proj.Config.AutoApprove
+		}
+		if repo == nil && proj.Config.Repo != nil && s.Cfg.Git.Enabled {
+			repo = proj.Config.Repo
 		}
 	}
 	m, ok := s.Models.Model(model)
@@ -321,9 +340,24 @@ func (s *Server) newSession(ctx context.Context, user *store.User, title, model,
 		}
 		return nil, 400, msg
 	}
+	var sr *store.SessionRepo
+	if repo != nil && repo.Host != "" {
+		var status int
+		var msg string
+		if sr, status, msg = s.resolveRepo(ctx, user, repo); sr == nil {
+			return nil, status, msg
+		}
+	}
 	sess := &store.Session{UserID: user.ID, Title: strings.TrimSpace(title), Model: model, ProjectID: projectID, Config: cfg}
 	if err := s.Store.CreateSession(ctx, sess); err != nil {
 		return nil, 500, err.Error()
+	}
+	if sr != nil {
+		sr.SessionID = sess.ID
+		if err := s.Store.PutSessionRepo(ctx, sr); err != nil {
+			_ = s.Store.DeleteSession(context.WithoutCancel(ctx), sess.ID)
+			return nil, 500, err.Error()
+		}
 	}
 	return sess, 201, ""
 }
@@ -338,11 +372,17 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
+	repo, err := s.sessionRepoView(r.Context(), sess.ID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
 	writeJSON(w, 200, struct {
 		*store.Session
-		LastEventSeq int64  `json:"last_event_seq"`
-		Access       string `json:"access"` // owner | admin | shared
-	}{sess, seq, access})
+		LastEventSeq int64     `json:"last_event_seq"`
+		Access       string    `json:"access"` // owner | admin | shared
+		Repo         *repoView `json:"repo,omitempty"`
+	}{sess, seq, access, repo})
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {

@@ -185,8 +185,16 @@ func (x *exporter) account() error {
 			teams = append(teams, t.Name)
 		}
 	}
+	git := []map[string]any{}
+	if as, err := st.ListGitAccounts(ctx, uid); err == nil {
+		for _, a := range as {
+			// Which accounts are connected, never their tokens.
+			git = append(git, map[string]any{"host": a.Host, "login": a.Login, "kind": a.Kind, "connected_at": a.CreatedAt})
+		}
+	}
 	acct := map[string]any{
-		"teams": teams,
+		"teams":        teams,
+		"git_accounts": git,
 		"user": map[string]any{"id": uid, "email": x.user.Email, "name": x.user.Name, "role": x.user.Role,
 			"created_at": x.user.CreatedAt, "last_login_at": x.user.LastLoginAt},
 		"preferences":         json.RawMessage(orJSON(prefs)),

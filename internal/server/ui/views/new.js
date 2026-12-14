@@ -3,6 +3,7 @@
 
 import { el, icon, api, seg, form, field, toast, errorText, modal, linesToList, effortName } from "../lib.js";
 import { state, route, setMain, page, go, canCreate, refreshRecents, helpLink } from "../shell.js";
+import { gitOn, pickRepo, repoLabel } from "./git.js";
 
 // pickPrompt lets the user choose a saved prompt; resolves with its text.
 export async function pickPrompt() {
@@ -53,7 +54,22 @@ route(/^#\/new$/, async (_, q) => {
     effortSel.value = keep;
     effortPill.hidden = levels.length === 0;
   };
-  projectSel.addEventListener("change", () => { syncModel(); syncEffort(); });
+  // Repository: undefined follows the project's default, null is none.
+  let repoChoice = draft.repo;
+  const repoText = el("span", {});
+  const repoBtn = el("button", { type: "button", class: "btn ghost sm", title: "Clone a Git repository into the workspace", hidden: !gitOn() || null, onclick: async () => {
+    let r;
+    try { r = await pickRepo(effectiveRepo()); } catch (e) { toast(errorText(e), "error"); return; }
+    if (r !== undefined) { repoChoice = r; syncRepo(); }
+  } }, icon("git"), repoText);
+  const projectRepo = () => { const p = projects.find((x) => x.id === projectSel.value); return (p && p.config && p.config.repo) || null; };
+  const effectiveRepo = () => (repoChoice === undefined ? projectRepo() : repoChoice);
+  const syncRepo = () => {
+    const r = effectiveRepo();
+    repoText.textContent = r ? `${repoLabel(r)}${repoChoice === undefined ? " (project)" : ""}` : "Repository";
+  };
+  projectSel.addEventListener("change", () => { syncModel(); syncEffort(); syncRepo(); });
+  syncRepo();
   modelSel.addEventListener("change", syncEffort);
   syncModel();
   if (draft.model) modelSel.value = draft.model;
@@ -75,6 +91,7 @@ route(/^#\/new$/, async (_, q) => {
     if (instructions.value.trim()) body.config.system_prompt = instructions.value.trim();
     const aa = [...f.querySelectorAll("input[name=auto]:checked")].map((c) => c.value);
     if (aa.length) body.config.auto_approve = aa;
+    if (gitOn() && repoChoice !== undefined) body.repo = repoChoice || { host: "" };
     const s = await api("POST", "/v1/sessions", body);
     try { await api("POST", `/v1/sessions/${seg(s.id)}/messages`, { text }); } catch (e) { toast(`Session created, but the message failed: ${errorText(e)}`, "error"); }
     refreshRecents();
@@ -86,6 +103,7 @@ route(/^#\/new$/, async (_, q) => {
         el("label", { class: "pill-select" }, icon("folder"), projectSel),
         el("label", { class: "pill-select" }, icon("cpu"), modelSel),
         effortPill,
+        repoBtn,
         el("button", { type: "button", class: "btn ghost sm", title: "Insert a saved prompt", onclick: async () => {
           const t = await pickPrompt().catch((e) => toast(errorText(e), "error"));
           if (t) { prompt.value = prompt.value ? `${prompt.value}\n\n${t}` : t; prompt.focus(); }

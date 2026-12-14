@@ -60,6 +60,28 @@ scim:
   # (group display name or external id -> role).
   role_mapping: {}
 
+# Git repositories in Code sessions: clone from GitHub / GitLab, push a new
+# branch and open a pull (merge) request. Tokens are per user, sealed with
+# encryption.key_env (required) and used only by the server. Off by default.
+git:
+  enabled: false
+  branch_prefix: harness/       # the agent only pushes new branches with this prefix
+  max_repo_bytes: 1073741824    # per clone, fetch or push
+  timeout: 10m
+  hosts: []
+  # - name: github                # shown to users; -repo github:owner/name
+  #   type: github                # github | gitlab
+  #   url: https://github.com     # GitHub Enterprise: https://ghe.example.com
+  #   api_url: ""                 # worked out from url when empty
+  #   oauth:                      # sign-in app; callback <public_url>/auth/git/callback
+  #     client_id: Iv1.0123456789abcdef
+  #     client_secret_env: HARNESS_GITHUB_APP_SECRET
+  #   tokens: true                # also accept pasted access tokens
+  #   allowed_repos: ["acme/*"]   # empty: any repository the user can reach
+  # - name: gitlab
+  #   type: gitlab
+  #   url: https://gitlab.example.com
+
 providers:
   - {name: anthropic, type: anthropic, api_key_env: ANTHROPIC_API_KEY}
   - {name: openai, type: openai, api_key_env: OPENAI_API_KEY}

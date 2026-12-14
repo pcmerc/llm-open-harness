@@ -436,6 +436,44 @@ var migrations = []string{
 		PRIMARY KEY (group_id, user_id)
 	);
 	CREATE INDEX scim_group_members_user ON scim_group_members(user_id)`,
+	// 19: Git repositories in Code sessions. git_accounts holds each
+	// user's sealed token per Git host; git_oauth_states the pending
+	// "connect" sign-ins (state stored hashed); session_repos the
+	// repository a session works on.
+	`CREATE TABLE git_accounts (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL,
+		host {{ID}} NOT NULL,
+		kind {{ID}} NOT NULL,
+		login {{STR}} NOT NULL,
+		token {{TEXT}} NOT NULL,
+		refresh_token {{TEXT}} NOT NULL,
+		expires_at {{BIG}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE UNIQUE INDEX git_accounts_user_host ON git_accounts(user_id, host);
+	CREATE TABLE git_oauth_states (
+		state {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL,
+		host {{ID}} NOT NULL,
+		verifier {{STR}} NOT NULL,
+		expires_at {{BIG}} NOT NULL
+	);
+	CREATE TABLE session_repos (
+		session_id {{ID}} PRIMARY KEY,
+		host {{ID}} NOT NULL,
+		repo {{STR}} NOT NULL,
+		base_branch {{STR}} NOT NULL,
+		branch {{STR}} NOT NULL,
+		state {{ID}} NOT NULL,
+		error {{TEXT}} NOT NULL,
+		head {{ID}} NOT NULL,
+		pushed {{ID}} NOT NULL,
+		pr_url {{STR}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

@@ -4,7 +4,7 @@
 "use strict";
 
 import { el, fill, icon, api, seg, effortName, relTime, fmtSize, fmtNum, pretty, richText, toast, errorText, modal, confirmDialog,
-  menu, badge, form, field, debounce, csrfToken, APIError } from "../lib.js";
+  menu, badge, form, field, debounce, csrfToken, APIError, extLink } from "../lib.js";
 import { state, route, setMain, go, leftToggle, togglePanel, setPref, refreshRecents, helpLink } from "../shell.js";
 import { pickPrompt } from "./new.js";
 
@@ -538,10 +538,11 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   const ctxCard = contextCard(base);
   const changesCard = changesCardFor(base, canRun, shared);
   const outCard = outputsCard();
+  const repoCard = repoCardFor(base, sess.repo);
   const panelHead = (title, help, name) => el("div", { class: "panel-head" }, el("span", { class: "panel-title", text: title }), help,
     el("button", { type: "button", class: "icon-btn", title: `Hide ${title.toLowerCase()}`, "aria-label": `Hide ${title.toLowerCase()}`, onclick: () => togglePanel(name) }, icon("x")));
   const activityPanel = el("aside", { class: "panel activity-panel", "aria-label": "Activity" },
-    panelHead("Activity panel", helpLink("activity-panel"), "activity"), envCard.node, ctxCard.node, changesCard.node, outCard.node);
+    panelHead("Activity panel", helpLink("activity-panel"), "activity"), repoCard.node, envCard.node, ctxCard.node, changesCard.node, outCard.node);
   const sidePanel = el("aside", { class: "panel side-panel", "aria-label": "Side panel" },
     panelHead("Side panel", helpLink("side-panel"), "side"), el("div", { class: "side-section-title" }, icon("plan"), el("span", { text: "Plan" })), sideBody);
 
@@ -594,6 +595,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     setStatus(d.status || "idle");
   }
   outCard.load(runEvents);
+  if (runEvents.some((e) => e.type === "repo")) repoCard.refresh();
   await Promise.all([loadPlan(), loadQueue()]);
   paintStatus();
   scroller.scrollTop = scroller.scrollHeight;
@@ -655,6 +657,13 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     outCard.toolResult(d);
     refreshAfterTools();
   });
+  on("repo", (d) => {
+    const text = { cloning: `Cloning ${d.repo}`, ready: `Cloned ${d.repo}${d.branch ? ` (${d.branch})` : ""}${d.kept ? `; kept your files: ${d.kept.join(", ")}` : ""}`,
+      pushed: `Pushed ${d.branch}`, pull_request: "Opened a pull request", failed: `Couldn't clone ${d.repo}: ${d.error}` }[d.state];
+    if (text) stick(() => note(text, d.state === "failed" ? "error" : ""));
+    if (d.state === "cloning") setActivity(`Cloning ${d.repo}`);
+    repoCard.refresh();
+  });
   on("plan_updated", (d) => { plan = d.steps || []; stick(paintPlan); });
   on("queue_changed", () => loadQueue());
   on("approval_requested", (d) => { setStatus("waiting_approval"); addApproval({ id: d.approval_id, tool: d.tool, input: d.input }); });
@@ -673,6 +682,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     setStatus(d.status);
     stick(() => note(`Run finished · ${d.status}${runStart ? ` · ${elapsed(Date.now() - runStart)}` : ""}`));
     outCard.runFinished(d);
+    repoCard.refresh();
     changesCard.refresh();
     ctxCard.refresh();
     refreshRecents();
@@ -772,6 +782,33 @@ function railCard(id, title, iconName, opts = {}) {
     if (d.open && opts.onOpen) opts.onOpen();
   });
   return { node: d, body, extra };
+}
+
+// repoCardFor shows the session's Git repository: where it came from, the
+// branch the agent pushed and the pull request. Hidden without a repo.
+function repoCardFor(base, initial) {
+  const c = railCard("repo", "Repository", "git");
+  function paint(r) {
+    c.node.hidden = !r;
+    if (!r) return;
+    c.extra.replaceChildren(badge({ pending: "not cloned", ready: "cloned", failed: "failed" }[r.state] || r.state, r.state === "failed" ? "failed" : r.state === "ready" ? "ok" : ""));
+    fill(c.body, kv([
+      ["Repository", r.url ? extLink(r.url, r.repo) : r.repo],
+      ["Host", r.host],
+      ["Starts from", r.base_branch],
+      ["Commit", r.head ? el("code", { text: r.head.slice(0, 12) }) : ""],
+      ["Pushed branch", r.branch ? (r.branch_url ? extLink(r.branch_url, r.branch) : r.branch) : ""],
+      ["Pull request", r.pr_url ? extLink(r.pr_url, "Open") : ""]]),
+    r.error ? el("p", { class: "error sm", text: r.error }) : null,
+    r.state === "pending" ? el("p", { class: "hint", text: "Cloned into the workspace when the first run starts." }) : null);
+  }
+  let shown = !!initial;
+  async function refresh() {
+    if (!shown) return; // a session's repository is fixed at creation
+    try { paint((await api("GET", base)).repo); } catch (_) { /* keep */ }
+  }
+  paint(initial);
+  return { node: c.node, refresh };
 }
 
 function kv(rows) {

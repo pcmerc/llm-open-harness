@@ -4,6 +4,7 @@
 import { setUnauthorizedHandler } from "./lib.js";
 import { state, render, startKeyboard, go } from "./shell.js";
 import "./views/account.js";
+import "./views/git.js";
 import "./views/new.js";
 import "./views/session.js";
 import "./views/search.js";

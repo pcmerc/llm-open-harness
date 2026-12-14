@@ -146,6 +146,7 @@
       "**Project**: the session joins the project and uses its instructions, memory, default model and settings.",
       "**Model**: which model runs the session. A project's default model is picked automatically.",
       "**Effort**: shown when the model offers effort levels. Higher effort lets the model think harder before acting: better on hard tasks, but slower and more tokens. **Default** uses the level your administrator set for the model.",
+      "**Repository**: shown when Git is turned on. Clones a GitHub or GitLab repository into the workspace at the first run; see Git repositories.",
       "**Saved prompts**: insert a prompt from Your library.",
       "**Templates**: the chips below the box fill in a starter task; see Explore for the full gallery."
      ]
@@ -303,7 +304,13 @@
    "title": "Activity panel",
    "blocks": [
     {
-     "p": "The Activity panel shows details of the open session in four cards. Click a card's header to collapse or expand it; your choice is remembered."
+     "p": "The Activity panel shows details of the open session in cards. Click a card's header to collapse or expand it; your choice is remembered."
+    },
+    {
+     "h": "Repository"
+    },
+    {
+     "p": "Shown when the session started from a Git repository: the repository and host, the branch it started from and the commit cloned, the branch the agent pushed and the pull request, with any clone error."
     },
     {
      "h": "Environment"
@@ -536,7 +543,7 @@
        ],
        [
         "Settings",
-        "Name, description, default model, verify commands, auto-approved tools, tools turned off for every session and, when the server allows sandbox network access, **Network access**: the server allowlist, only some of those hosts, or no network."
+        "Name, description, default model, default repository (when Git is on), verify commands, auto-approved tools, tools turned off for every session and, when the server allows sandbox network access, **Network access**: the server allowlist, only some of those hosts, or no network."
        ],
        [
         "Delete",
@@ -727,13 +734,51 @@
    "title": "Your data",
    "blocks": [
     {
-     "p": "Open **Your data** from the account menu to download everything you own in one zip file: your account and settings, chats with their files (as JSON and Markdown), chat projects, memories, coding-session transcripts, projects, schedules, library, your own skills and your token usage. `harness export` does the same."
+     "p": "Open **Your data** from the account menu to download everything you own in one zip file: your account and settings, chats with their files (as JSON and Markdown), chat projects, memories, coding-session transcripts, projects, schedules, library, your own skills, your token usage and which Git hosts you connected (never the tokens). `harness export` does the same."
     },
     {
      "p": "Workspace files aren't included: download them from each session's Files panel. Chats, sessions and skills that other people shared with you aren't included either. You can download once every few minutes."
     },
     {
      "p": "The page also says how long the server keeps chats and coding sessions you no longer use, if your administrator has set a limit. If an administrator deletes your account, you are signed out at once and your data is erased after a grace period, unless they restore it."
+    }
+   ]
+  },
+  {
+   "id": "git",
+   "title": "Git repositories",
+   "blocks": [
+    {
+     "p": "A Code session can start from a GitHub or GitLab repository: the server clones it into the workspace, the agent works on it, then pushes a branch and opens a pull request (a merge request on GitLab) for you to review. It's there when your administrator has turned on Git and added hosts."
+    },
+    {
+     "h": "Connect your account"
+    },
+    {
+     "ul": [
+      "Open **Git accounts** from the account menu.",
+      "**Sign in to …** connects through the app your administrator registered: approve access on GitHub or GitLab and you come back here. Finish in the same browser you started in.",
+      "**Use an access token** connects with a token you paste. On GitHub use a fine-grained token with **Contents** and **Pull requests** set to read and write on the repositories you'll use; on GitLab a token with the `api` scope. The token is checked with the host, then stored encrypted.",
+      "**Disconnect** forgets the connection (and, for a sign-in, revokes it at the host). Each person connects their own account; nobody else's sessions use it."
+     ]
+    },
+    {
+     "h": "Use a repository"
+    },
+    {
+     "ul": [
+      "On **New**, click **Repository**, pick a host, search for or type `owner/name`, and optionally a branch to start from (the repository's default branch otherwise). A project's default repository is picked automatically; choose **No repository** to start without it.",
+      "The repository is cloned when the first run starts. Files you uploaded before then are kept, and a file of the same name from the repository is left out (the session says which).",
+      "The agent commits with `git` in the sandbox as usual. Your token never enters the sandbox: fetching, pushing and opening pull requests happen on the server through three tools, `git_fetch`, `git_push` and `create_pull_request`.",
+      "`git_push` only pushes to a new branch of the session's own, named with the server's prefix (`harness/` by default), never to the default branch or a branch that already exists, and never with force. `git_push` and `create_pull_request` ask for your approval each time unless you auto-approve them for the session or project.",
+      "The **Repository** card in the Activity panel shows where the session came from, the branch it pushed and a link to the pull request."
+     ]
+    },
+    {
+     "p": "A project's **Settings** can set a **Default repository** for its new sessions and scheduled runs. A scheduled run refuses tools that need approval unless its schedule is set to wait, so a run that should push or open a pull request needs `git_push` and `create_pull_request` in the project's auto-approve list."
+    },
+    {
+     "p": "From the CLI: `harness git` lists hosts and your connections, `harness git token HOST` connects with a token read from stdin, and `harness new -repo HOST:OWNER/NAME[@BRANCH]` starts a session from a repository."
     }
    ]
   },
@@ -789,8 +834,8 @@
         "List sessions."
        ],
        [
-        "harness new -model ALIAS [-title T] [-verify CMD]... [-auto-approve TOOL]... [-system TEXT]",
-        "Create a session."
+        "harness new -model ALIAS [-title T] [-verify CMD]... [-auto-approve TOOL]... [-system TEXT] [-repo HOST:OWNER/NAME[@BRANCH]]",
+        "Create a session; `-repo` clones a Git repository into it at the first run."
        ],
        [
         "harness chat SESSION_ID MESSAGE",
@@ -819,6 +864,22 @@
        [
         "harness history SESSION_ID",
         "Print the transcript."
+       ],
+       [
+        "harness git [hosts]",
+        "List the Git hosts and your connection to each."
+       ],
+       [
+        "harness git repos [-q TEXT] HOST",
+        "List repositories you can use on a host."
+       ],
+       [
+        "harness git token HOST",
+        "Connect with an access token read from stdin. Signing in through the host's app is in the web UI."
+       ],
+       [
+        "harness git disconnect HOST",
+        "Forget (and revoke) your connection to a host."
        ],
        [
         "harness ask [-chat ID] [-model ALIAS] [-effort E] [-search] [-attach FILE]... [-project ID] MESSAGE",
@@ -1339,6 +1400,58 @@
        [
         "scim.role_mapping",
         "Map of SCIM group (display name or external id) → role. When set, SCIM group changes set the user's role to the highest mapped role."
+       ],
+       [
+        "git.enabled",
+        "Let Code sessions clone GitHub and GitLab repositories, push a new branch and open pull requests (default false). Needs `encryption.key_env`. See Git repositories."
+       ],
+       [
+        "git.branch_prefix",
+        "Prefix of the branches the agent pushes (default `harness/`). The rest is the session's own name."
+       ],
+       [
+        "git.max_repo_bytes",
+        "Most bytes one clone, fetch or push may transfer (default 1 GiB; 1 MiB to 50 GiB)."
+       ],
+       [
+        "git.timeout",
+        "Longest one clone, fetch or push may take (default `10m`; 10s to 2h)."
+       ],
+       [
+        "git.hosts",
+        "The Git hosts users can connect to (1 to 20)."
+       ],
+       [
+        "git.hosts[].name",
+        "Short id shown to users and used in URLs and `-repo HOST:…` (lowercase letters, digits and dashes)."
+       ],
+       [
+        "git.hosts[].type",
+        "`github` (github.com or GitHub Enterprise Server) or `gitlab` (gitlab.com or self-managed)."
+       ],
+       [
+        "git.hosts[].url",
+        "Web address of the host (default `https://github.com` or `https://gitlab.com`). Must be https."
+       ],
+       [
+        "git.hosts[].api_url",
+        "API address; worked out from `url` when empty (`https://api.github.com`, `<url>/api/v3` or `<url>/api/v4`)."
+       ],
+       [
+        "git.hosts[].oauth.client_id",
+        "Client id of the GitHub App, OAuth App or GitLab application users sign in through. Empty: tokens only."
+       ],
+       [
+        "git.hosts[].oauth.client_secret_env",
+        "Environment variable holding that app's client secret."
+       ],
+       [
+        "git.hosts[].tokens",
+        "Allow pasted access tokens (default true). Set false to require the sign-in app."
+       ],
+       [
+        "git.hosts[].allowed_repos",
+        "Patterns of `owner/name` users may use, e.g. `acme/*` (up to 200). Empty allows any repository their account can reach."
        ],
        [
         "providers",
@@ -2213,6 +2326,54 @@
     },
     {
      "code": "policy:\n  default: ask\n  rules:\n    - {tool: read_file, decision: allow}\n    - {tool: bash, match: '^(go|npm) test', decision: allow}\n    - {tool: bash, match: 'curl|wget', decision: deny}\n    - {tool: '*', roles: [viewer], decision: deny}"
+    },
+    {
+     "p": "`git_push` and `create_pull_request` (see Git repositories) are guarded: only a rule with their exact name can allow them; a `*` rule or `policy.default: allow` makes them ask instead. Sessions and projects can still auto-approve them."
+    }
+   ]
+  },
+  {
+   "id": "git-admin",
+   "title": "Git repositories",
+   "blocks": [
+    {
+     "p": "Code sessions can clone a repository from GitHub (github.com or GitHub Enterprise Server) or GitLab (gitlab.com or self-managed), push a new branch and open a pull or merge request. Off by default. Each user connects their own account; tokens are encrypted at rest and used only by the server, never inside the sandbox."
+    },
+    {
+     "h": "Turning it on"
+    },
+    {
+     "ul": [
+      "Set `encryption.key_env` (required: tokens are sealed with it).",
+      "Set `git.enabled: true` and add one entry to `git.hosts` per host, with a short `name`, its `type` (`github` or `gitlab`) and, for a self-hosted server, its `url`. `api_url` is worked out (`https://api.github.com`, `<url>/api/v3` for GitHub Enterprise, `<url>/api/v4` for GitLab) unless you set it.",
+      "Optionally limit repositories with `allowed_repos`, patterns such as `acme/*` or `acme/billing-*` matched case-insensitively against `owner/name`. Empty allows any repository the user's account can reach.",
+      "Restart. Users connect under **Git accounts** in the account menu."
+     ]
+    },
+    {
+     "h": "Sign-in apps"
+    },
+    {
+     "p": "Without an app, users connect with access tokens (`tokens: true`, the default). To let them sign in instead, register an app at the host and set `oauth.client_id` and `oauth.client_secret_env` (the name of an environment variable holding the secret). `server.public_url` must be set: the callback URL is `<server.public_url>/auth/git/callback`."
+    },
+    {
+     "ul": [
+      "**GitHub**: a GitHub App is best (Settings → Developer settings → GitHub Apps). Set the callback URL, turn on **Expire user authorization tokens**, and give repository permissions **Contents: read and write**, **Pull requests: read and write** and **Metadata: read**. Install it on the organizations or repositories people may use: the app can only reach those. An OAuth App also works, with the `repo` scope (all the user's repositories).",
+      "**GitLab**: Admin area or group → Applications, with the callback URL, **Confidential** on and the scopes `api` and `read_user`.",
+      "Set `tokens: false` on a host to require the app and refuse pasted tokens.",
+      "Disconnecting revokes the sign-in at the host where it can (GitHub Apps and OAuth Apps, GitLab)."
+     ]
+    },
+    {
+     "h": "What the agent can do"
+    },
+    {
+     "ul": [
+      "The repository is cloned at the first run with only the chosen branch and no tags, within `git.max_repo_bytes` (1 GiB by default) and `git.timeout` (10 minutes).",
+      "`git_fetch` (read-only), `git_push` and `create_pull_request` run on the server. Pushes go only to a new branch named with `git.branch_prefix` (default `harness/`) that didn't exist before the session's first push, only as fast-forwards and never with force; the default branch and existing branches can't be touched.",
+      "`git_push` and `create_pull_request` are **guarded** tools: a policy rule that allows them must name them. `policy.default: allow` and `tool: '*'` allow rules still ask. Users and projects can auto-approve them, and policy deny rules always win.",
+      "A project can set a default repository, which its scheduled runs use too, with the schedule owner's account. A schedule set to deny approvals (the default) refuses tools that would ask, so pushing from it needs those tools auto-approved in the project."
+     ]
     }
    ]
   },
@@ -2379,7 +2540,8 @@
       "Prometheus metrics are off by default and served on their own address, which must be loopback unless a scrape token is set. They carry no user names, ids, prompts or paths; the usage report with per-user totals is for administrators only.",
       "Deleting a user signs them out and disables them at once; their data is erased after the grace period, from the database and from disk (workspaces and library files). The data export holds only what the caller owns, file names in it are cleaned so they can't escape the folder they are unpacked into, and spreadsheet-formula cells in `usage.csv` are made inert.",
       "Team shares are read-only and give no more than a share by email. People can share only with teams they are in; other team ids are a 404, so teams can't be probed. Only administrators give skills to teams. Teams linked to an SSO group follow the groups in each sign-in, and a groups claim that Entra ID left out for size leaves memberships unchanged rather than guessing.",
-      "SCIM (off by default) is authenticated with a separate bearer token of at least 32 characters from `scim.token_env`, compared in constant time; failed attempts are rate limited per IP. The token can create, change, disable and delete accounts, and with `scim.role_mapping` it decides roles, admin included: keep it as secret as an admin key, serve SCIM only over TLS, and map groups to admin only when the identity provider's group is as tightly held. Deactivation and every role change revoke the user's tokens at once."
+      "SCIM (off by default) is authenticated with a separate bearer token of at least 32 characters from `scim.token_env`, compared in constant time; failed attempts are rate limited per IP. The token can create, change, disable and delete accounts, and with `scim.role_mapping` it decides roles, admin included: keep it as secret as an admin key, serve SCIM only over TLS, and map groups to admin only when the identity provider's group is as tightly held. Deactivation and every role change revoke the user's tokens at once.",
+      "Git (off by default): each user's Git token is sealed with `encryption.key_env` and used only by the server; it never enters the sandbox. Clones, fetches and pushes use a pure-Go client limited to https to the configured host, with byte and time budgets, and treat the workspace's `.git` as hostile: remotes, URL rewrites and alternates in it are ignored or refused. Pushes go only to new prefixed branches without force, and `git_push` and `create_pull_request` always need approval or a rule that names them. Sign-in uses PKCE and a single-use state bound to the user and the browser."
      ]
     }
    ]
@@ -2419,7 +2581,8 @@
       "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
       "`chat.memory.save`, `chat.memory.update`, `chat.memory.delete`, `chat.memory.clear` (`by`: user or model), `chat.memory.settings` (a user turned their memory on or off)",
       "`chat_project.create`, `chat_project.update`, `chat_project.delete`",
-      "`scim.user_create`, `scim.user_update` (email, name, `active` or a role from `scim.role_mapping`; `tokens_revoked` when the user was signed out), `scim.group_create`, `scim.group_update`, `scim.group_delete`: changes by the identity provider, with the actor `scim`"
+      "`scim.user_create`, `scim.user_update` (email, name, `active` or a role from `scim.role_mapping`; `tokens_revoked` when the user was signed out), `scim.group_create`, `scim.group_update`, `scim.group_delete`: changes by the identity provider, with the actor `scim`",
+      "`git.connect` (host, login, `kind` oauth or token), `git.disconnect`, `git.clone` (repository, branch, commit), `git.push` (branch, commit, `new_branch`), `git.pull_request` (branch, base, URL): never tokens"
      ]
     }
    ]
@@ -3057,6 +3220,30 @@
        [
         "DELETE /scim/v2/Groups/{id}",
         "SCIM: delete a group; its members leave the teams linked to it."
+       ],
+       [
+        "GET /v1/git/hosts",
+        "Git hosts and the caller's connection to each (login, sign-in or token, since when)."
+       ],
+       [
+        "POST /v1/git/hosts/{host}/connect",
+        "Start signing in to a host's app: returns the URL to open. The sign-in is bound to this browser and the caller."
+       ],
+       [
+        "GET /auth/git/callback",
+        "Where the host's app returns after sign-in; checks the state and the browser, saves the connection and redirects to Git accounts."
+       ],
+       [
+        "PUT /v1/git/hosts/{host}/token",
+        "Connect with an access token (`{\"token\": …}`), checked with the host first. Returns the login."
+       ],
+       [
+        "DELETE /v1/git/hosts/{host}",
+        "Forget the caller's connection, revoking a sign-in at the host where possible."
+       ],
+       [
+        "GET /v1/git/hosts/{host}/repos",
+        "Repositories the caller's account can use (`q` filters by name), within `allowed_repos`."
        ]
       ]
      }

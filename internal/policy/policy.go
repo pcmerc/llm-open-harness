@@ -5,7 +5,8 @@
 //  1. Configured rules, first match wins (rules can be scoped to roles).
 //  2. If no rule matches: read-only tools are allowed, everything else falls
 //     to policy.default (ask by default).
-//     MCP tools (prefix "mcp__") are never allowed by a "*" rule or a
+//     MCP tools (prefix "mcp__") and the Guarded tools (pushing to a Git
+//     host, opening a pull request) are never allowed by a "*" rule or a
 //     permissive default: they need a rule naming them, else approval.
 //  3. A session's auto_approve list may upgrade "ask" to "allow" but can
 //     never override "deny".
@@ -89,8 +90,13 @@ func (e *Engine) Decide(in Input) Result {
 	return res
 }
 
+// Guarded tools act outside the server on the user's behalf (publishing
+// code); like MCP tools they need approval unless a rule names them.
+var Guarded = []string{"git_push", "create_pull_request"}
+
 func (e *Engine) evaluate(in Input) Result {
 	mcpTool := strings.HasPrefix(in.Tool, MCPPrefix)
+	guarded := slices.Contains(Guarded, in.Tool)
 	for _, r := range e.rules {
 		if !toolMatches(r.tool, in.Tool) {
 			continue
@@ -98,6 +104,9 @@ func (e *Engine) evaluate(in Input) Result {
 		if mcpTool && r.decision == Allow && !strings.HasPrefix(r.tool, MCPPrefix) {
 			// Third-party MCP tools are only allowed by rules that name them
 			// (or their server) explicitly; a blanket "*" allow never applies.
+			continue
+		}
+		if guarded && r.decision == Allow && r.tool != in.Tool {
 			continue
 		}
 		if len(r.roles) > 0 && !slices.Contains(r.roles, in.Role) {
@@ -123,6 +132,9 @@ func (e *Engine) evaluate(in Input) Result {
 	}
 	if mcpTool && e.def == Allow {
 		return Result{Ask, "MCP tools require approval unless a rule allows them"}
+	}
+	if guarded && e.def == Allow {
+		return Result{Ask, in.Tool + " requires approval unless a rule names it"}
 	}
 	return Result{e.def, "policy default"}
 }

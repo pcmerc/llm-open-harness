@@ -731,3 +731,7 @@ pre.snippet { margin-top: 12px; }
 @keyframes flash { 0%, 30% { background: color-mix(in srgb, var(--accent, #4f6bed) 16%, transparent); } 100% { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .msg.flash { animation: none; outline: 2px solid var(--accent, #4f6bed); } }
 .msg .msg-atts { padding: 6px 0 0; }
+
+/* ---------- Git accounts ---------- */
+.git-host-head { display: flex; align-items: center; gap: 10px; }
+.git-host-head h2 { margin: 0; }

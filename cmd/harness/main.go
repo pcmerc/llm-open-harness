@@ -33,13 +33,19 @@ Auth:
 Agent:
   harness models
   harness sessions [-all]
-  harness new -model ALIAS [-title T] [-verify CMD]... [-auto-approve TOOL]... [-system TEXT]
+  harness new -model ALIAS [-title T] [-verify CMD]... [-auto-approve TOOL]... [-system TEXT] [-repo HOST:OWNER/NAME[@BRANCH]]
   harness chat SESSION_ID MESSAGE                send a message and stream progress (prompts for approvals)
   harness run -model ALIAS [-verify CMD]... MESSAGE   new session + chat
   harness watch SESSION_ID                       stream events
   harness cancel SESSION_ID
   harness approve|deny APPROVAL_ID [reason]
   harness history SESSION_ID
+
+Git:
+  harness git [hosts]                            list Git hosts and your connections
+  harness git repos [-q TEXT] HOST               list repositories you can use
+  harness git token HOST                         connect with an access token read from stdin
+  harness git disconnect HOST                    forget (and revoke) your connection
 
 Chat:
   harness ask [-chat ID] [-model ALIAS] [-effort E] [-search] [-attach FILE]... [-project ID] MESSAGE|-
@@ -266,6 +272,8 @@ func dispatch(cl *client, cmd string, args []string) error {
 			return err
 		}
 		printJSON(v)
+	case "git":
+		return gitCmd(cl, args)
 	case "ask":
 		return ask(cl, args)
 	case "chats":
@@ -357,10 +365,19 @@ func newSession(cl *client, args []string) (string, error) {
 	var verify, auto multi
 	fs.Var(&verify, "verify", "verification command (repeatable)")
 	fs.Var(&auto, "auto-approve", "tool to auto-approve (repeatable)")
+	repo := fs.String("repo", "", "clone HOST:OWNER/NAME[@BRANCH] into the workspace")
 	_ = fs.Parse(args)
+	body := map[string]any{"model": *model, "title": *title,
+		"config": map[string]any{"verify_commands": verify, "auto_approve": auto, "system_prompt": *system}}
+	if *repo != "" {
+		r, err := parseRepo(*repo)
+		if err != nil {
+			return "", err
+		}
+		body["repo"] = r
+	}
 	var s struct{ ID string }
-	err := cl.do("POST", "/v1/sessions", map[string]any{"model": *model, "title": *title,
-		"config": map[string]any{"verify_commands": verify, "auto_approve": auto, "system_prompt": *system}}, &s)
+	err := cl.do("POST", "/v1/sessions", body, &s)
 	return s.ID, err
 }
 

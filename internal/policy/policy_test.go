@@ -78,3 +78,22 @@ func TestMCPToolsNeedExplicitRules(t *testing.T) {
 		t.Fatal("auto-approve must not override deny")
 	}
 }
+
+func TestGuardedToolsNeedNamedRule(t *testing.T) {
+	permissive := New(config.Policy{Default: "allow", Rules: []config.PolicyRule{{Tool: "*", Decision: "allow"}, {Tool: "git_*", Decision: "allow"}}})
+	for _, tool := range Guarded {
+		if d := permissive.Decide(Input{Role: "operator", Tool: tool}); d.Decision != Ask {
+			t.Errorf("%s under blanket allow: %v", tool, d)
+		}
+		if d := permissive.Decide(Input{Role: "operator", Tool: tool, AutoApprove: []string{tool}}); d.Decision != Allow {
+			t.Errorf("%s auto-approved by the session: %v", tool, d)
+		}
+	}
+	named := New(config.Policy{Default: "ask", Rules: []config.PolicyRule{{Tool: "git_push", Decision: "allow"}, {Tool: "create_pull_request", Decision: "deny"}}})
+	if d := named.Decide(Input{Tool: "git_push"}); d.Decision != Allow {
+		t.Errorf("named allow: %v", d)
+	}
+	if d := named.Decide(Input{Tool: "create_pull_request", AutoApprove: []string{"create_pull_request"}}); d.Decision != Deny {
+		t.Errorf("deny overridden: %v", d)
+	}
+}
