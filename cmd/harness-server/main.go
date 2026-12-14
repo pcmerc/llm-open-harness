@@ -23,6 +23,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
+	"github.com/pcmerc/llm-open-harness/internal/mcp"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
@@ -87,9 +88,20 @@ func run(cfgPath string, args []string) error {
 	if cfg.Tools.HTTPFetch.Enabled {
 		allow = cfg.Tools.HTTPFetch.AllowedHosts
 	}
+	toolReg := tools.NewRegistry(tools.Builtins(allow)...)
+	mcpMgr, err := mcp.Start(ctx, cfg.MCPServers, mcp.Options{SandboxRuntime: cfg.Sandbox.Runtime})
+	if err != nil {
+		return err
+	}
+	defer mcpMgr.Close()
+	for _, t := range mcpMgr.Tools() {
+		if !toolReg.Add(t) {
+			slog.Warn("mcp tool name already registered; skipped", "tool", t.Spec().Name)
+		}
+	}
 	host, _ := os.Hostname()
 	runner := &agent.Runner{
-		Store: st, Models: models, Tools: tools.NewRegistry(tools.Builtins(allow)...),
+		Store: st, Models: models, Tools: toolReg,
 		Policy: policy.New(cfg.Policy), Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent,
 		Sandbox: cfg.Sandbox, Budget: cfg.RateLimit.TokensPerDay, Owner: host + "/" + store.NewID()[:8],
 	}

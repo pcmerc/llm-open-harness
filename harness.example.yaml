@@ -118,3 +118,26 @@ policy:
     - {tool: write_file, match: '^\.(github|git)/', decision: deny}
     - {tool: edit_file, match: '^\.(github|git)/', decision: deny}
     - {tool: "*", decision: deny, roles: [viewer]}
+    # MCP tools are never allowed by "*" rules or a permissive default; name them:
+    # - {tool: "mcp__github__get_*", decision: allow}
+
+# Model Context Protocol servers (administrator-configured only). Tools appear
+# as mcp__<name>__<tool>, require approval by default, and their output is
+# labelled untrusted.
+mcp_servers: []
+#  - name: github
+#    transport: http                       # streamable HTTP; https required (http only on loopback)
+#    url: https://api.githubcopilot.com/mcp/
+#    headers_env: {Authorization: GITHUB_MCP_AUTH}   # env var holds "Bearer <token>"
+#    allowed_roles: [admin, operator]      # empty = every role
+#    tools: [get_issue, list_issues, create_issue]   # optional allowlist
+#    timeout: 60s
+#  - name: fetch
+#    transport: stdio                      # runs in a hardened container, never on the host
+#    image: mcp/fetch:latest
+#    command: [mcp-server-fetch]
+#    network: bridge                       # none (default) | bridge
+#    env_from: {}                          # {VAR_IN_CONTAINER: HOST_ENV_VAR}
+#    memory: 256m
+#    trust_annotations: false              # true = honour the server's readOnlyHint
+#    required: false                       # true = refuse to start if unreachable

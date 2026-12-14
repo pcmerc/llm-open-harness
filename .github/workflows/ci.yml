@@ -30,6 +30,12 @@ jobs:
       - uses: actions/setup-go@v5
         with: {go-version-file: go.mod}
       - run: docker pull alpine:3.20
+      - name: Build MCP stdio probe image
+        run: |
+          CGO_ENABLED=0 go build -o probe ./internal/mcp/testdata/stdioserver
+          printf 'FROM scratch\nCOPY probe /probe\n' | docker build -t olh-mcp-probe -f - .
+          rm probe
+          echo HARNESS_TEST_MCP_DOCKER_IMAGE=olh-mcp-probe >> "$GITHUB_ENV"
       - run: make lint
       - run: make test
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

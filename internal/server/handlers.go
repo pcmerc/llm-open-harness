@@ -248,7 +248,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, t := range in.Config.AutoApprove {
-		if _, ok := s.Runner.Tools.Get(t); !ok {
+		if _, ok := s.Runner.Tools.Get(t, p.User.Role); !ok {
 			writeErr(w, 400, "auto_approve references unknown tool "+t)
 			return
 		}

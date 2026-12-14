@@ -26,11 +26,37 @@ func TestValidation(t *testing.T) {
 		"bad policy":         "policy: {rules: [{tool: bash, decision: maybe}]}\n",
 		"bad regex":          "policy: {rules: [{tool: bash, match: '(', decision: deny}]}\n",
 		"bad role map":       "server: {public_url: https://x}\nauth: {oidc: [{name: a, issuer: 'https://idp', client_id: c, role_mapping: {g: root}}]}\n",
+		"mcp bad name":       "mcp_servers: [{name: 'a__b', transport: http, url: 'https://x'}]\n",
+		"mcp upper name":     "mcp_servers: [{name: 'GH', transport: http, url: 'https://x'}]\n",
+		"mcp dup":            "mcp_servers: [{name: a, transport: http, url: 'https://x'}, {name: a, transport: http, url: 'https://y'}]\n",
+		"mcp plain http":     "mcp_servers: [{name: a, transport: http, url: 'http://example.com/mcp'}]\n",
+		"mcp url creds":      "mcp_servers: [{name: a, transport: http, url: 'https://u:p@x/mcp'}]\n",
+		"mcp bad header":     "mcp_servers: [{name: a, transport: http, url: 'https://x', headers_env: {'Bad Header': T}}]\n",
+		"mcp stdio no image": "mcp_servers: [{name: a, transport: stdio, command: [srv]}]\n",
+		"mcp stdio no cmd":   "mcp_servers: [{name: a, transport: stdio, image: i}]\n",
+		"mcp bad network":    "mcp_servers: [{name: a, transport: stdio, image: i, command: [s], network: host}]\n",
+		"mcp bad role":       "mcp_servers: [{name: a, transport: http, url: 'https://x', allowed_roles: [root]}]\n",
+		"mcp transport":      "mcp_servers: [{name: a, transport: sse, url: 'https://x'}]\n",
 	}
 	for name, y := range bad {
 		if _, err := Parse([]byte(y)); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
+	}
+}
+
+func TestMCPConfigValid(t *testing.T) {
+	c, err := Parse([]byte(`mcp_servers:
+  - {name: gh, transport: http, url: 'https://mcp.example.com/mcp', headers_env: {Authorization: GH_TOKEN}, allowed_roles: [admin]}
+  - {name: local, transport: http, url: 'http://127.0.0.1:9000/mcp'}
+  - {name: fs-tools, transport: stdio, image: 'example/mcp:1', command: [srv], env_from: {TOKEN: X_TOKEN}}
+  - {name: dev, transport: stdio, command: [./srv], allow_unsandboxed: true}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := c.MCPServers[2]; m.Network != "none" || m.Timeout == 0 || m.Memory == "" {
+		t.Fatalf("defaults not applied: %+v", m)
 	}
 }
 

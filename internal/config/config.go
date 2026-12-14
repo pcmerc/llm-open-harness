@@ -7,6 +7,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -26,6 +28,43 @@ type Config struct {
 	Tools     Tools            `yaml:"tools"`
 	RateLimit RateLimit        `yaml:"rate_limit"`
 	Policy    Policy           `yaml:"policy"`
+	// MCPServers are Model Context Protocol servers whose tools are offered
+	// to the model. Only administrators (via this file) can add them.
+	MCPServers []MCPServer `yaml:"mcp_servers"`
+}
+
+// MCPServer configures one MCP server. Its tools are exposed as
+// mcp__<name>__<tool> and always go through policy and approval.
+type MCPServer struct {
+	Name      string `yaml:"name"`      // [a-z0-9_-], no "__"
+	Transport string `yaml:"transport"` // http (streamable HTTP) | stdio
+
+	// http: endpoint (https, or http on loopback) and secret headers taken
+	// from environment variables, e.g. {Authorization: GITHUB_MCP_TOKEN}.
+	URL        string            `yaml:"url"`
+	HeadersEnv map[string]string `yaml:"headers_env"`
+
+	// stdio: argv run inside a hardened container from image. The process
+	// gets no workspace mount and no network unless network: bridge.
+	Image   string            `yaml:"image"`
+	Command []string          `yaml:"command"`
+	EnvFrom map[string]string `yaml:"env_from"` // server env var -> host env var
+	Network string            `yaml:"network"`  // none (default) | bridge
+	Memory  string            `yaml:"memory"`
+	CPUs    string            `yaml:"cpus"`
+	// AllowUnsandboxed runs a stdio server directly on the host when
+	// image is empty. Development only.
+	AllowUnsandboxed bool `yaml:"allow_unsandboxed"`
+
+	AllowedRoles []string `yaml:"allowed_roles"` // empty = every role
+	Tools        []string `yaml:"tools"`         // allowlist of server tool names; empty = all
+	// TrustAnnotations honours the server's readOnlyHint, letting policy
+	// auto-allow tools the server claims are read-only. Off by default:
+	// annotations are self-reported by the server.
+	TrustAnnotations bool          `yaml:"trust_annotations"`
+	Timeout          time.Duration `yaml:"timeout"`
+	// Required makes startup fail if the server cannot be reached.
+	Required bool `yaml:"required"`
 }
 
 type Server struct {
@@ -239,6 +278,21 @@ func (c *Config) applyDefaults() {
 	if c.Sandbox.Mode == "" {
 		c.Sandbox.Mode = "docker"
 	}
+	for i := range c.MCPServers {
+		m := &c.MCPServers[i]
+		if m.Timeout == 0 {
+			m.Timeout = 60 * time.Second
+		}
+		if m.Network == "" {
+			m.Network = "none"
+		}
+		if m.Memory == "" {
+			m.Memory = "512m"
+		}
+		if m.CPUs == "" {
+			m.CPUs = "1"
+		}
+	}
 	if c.Sandbox.Image == "" {
 		c.Sandbox.Image = "alpine:3.20"
 	}
@@ -366,6 +420,9 @@ func (c *Config) Validate() error {
 	if len(c.Auth.OIDC) > 0 && c.Server.PublicURL == "" {
 		return fmt.Errorf("config: server.public_url is required for OIDC redirects")
 	}
+	if err := c.validateMCP(); err != nil {
+		return err
+	}
 	for _, r := range c.Policy.Rules {
 		switch r.Decision {
 		case "allow", "ask", "deny":
@@ -392,4 +449,84 @@ func Secret(envName string) string {
 		return ""
 	}
 	return os.Getenv(envName)
+}
+
+var (
+	mcpName    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	envName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	headerName = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]{1,64}$`)
+)
+
+func (c *Config) validateMCP() error {
+	seen := map[string]bool{}
+	for _, m := range c.MCPServers {
+		if !mcpName.MatchString(m.Name) || strings.Contains(m.Name, "__") {
+			return fmt.Errorf("config: mcp server name %q must match [a-z0-9_-]{1,32} without \"__\"", m.Name)
+		}
+		if seen[m.Name] {
+			return fmt.Errorf("config: duplicate mcp server %q", m.Name)
+		}
+		seen[m.Name] = true
+		bad := func(f string, a ...any) error {
+			return fmt.Errorf("config: mcp server %q: "+f, append([]any{m.Name}, a...)...)
+		}
+		for _, r := range m.AllowedRoles {
+			if !validRoles[r] {
+				return bad("unknown role %q", r)
+			}
+		}
+		if m.Timeout < time.Second || m.Timeout > time.Hour {
+			return bad("timeout must be between 1s and 1h")
+		}
+		switch m.Transport {
+		case "http":
+			u, err := url.Parse(m.URL)
+			if err != nil || u.Host == "" {
+				return bad("invalid url")
+			}
+			if u.User != nil {
+				return bad("put credentials in headers_env, not the url")
+			}
+			if u.Scheme != "https" && (u.Scheme != "http" || !loopbackHost(u.Hostname())) {
+				return bad("url must be https (plain http only on loopback)")
+			}
+			for h, e := range m.HeadersEnv {
+				if !headerName.MatchString(h) || !envName.MatchString(e) {
+					return bad("invalid headers_env entry %q", h)
+				}
+			}
+			if len(m.Command) > 0 || m.Image != "" || len(m.EnvFrom) > 0 {
+				return bad("command, image and env_from are for stdio servers")
+			}
+		case "stdio":
+			if len(m.Command) == 0 || m.Command[0] == "" {
+				return bad("stdio needs command")
+			}
+			if m.Image == "" && !m.AllowUnsandboxed {
+				return bad("stdio servers run in a container: set image (or allow_unsandboxed for development)")
+			}
+			if m.Network != "none" && m.Network != "bridge" {
+				return bad("network must be none|bridge")
+			}
+			for k, e := range m.EnvFrom {
+				if !envName.MatchString(k) || !envName.MatchString(e) {
+					return bad("invalid env_from entry %q", k)
+				}
+			}
+			if m.URL != "" || len(m.HeadersEnv) > 0 {
+				return bad("url and headers_env are for http servers")
+			}
+		default:
+			return bad("transport must be http|stdio")
+		}
+	}
+	return nil
+}
+
+func loopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
