@@ -81,7 +81,7 @@ var sealedTables = []struct {
 	{"audit_log", []string{"detail"}, 0},
 	{"chats", []string{"title"}, 0},
 	{"chat_messages", []string{"content", "error"}, 50},
-	{"chat_attachments", []string{"name", "data"}, 4},
+	{"chat_attachments", []string{"name", "data", "extracted"}, 4},
 	{"chat_projects", []string{"name", "description", "instructions"}, 0},
 	{"chat_project_files", []string{"name", "content"}, 20},
 	{"chat_memories", []string{"content"}, 0},

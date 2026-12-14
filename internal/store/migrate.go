@@ -310,6 +310,12 @@ var migrations = []string{
 		memory_enabled {{BIG}} NOT NULL DEFAULT 1,
 		updated_at {{BIG}} NOT NULL
 	)`,
+	// 10: Chat attachments keep text read from them (sealed): a document's
+	// text, or what a vision model read in a picture or scanned pages, so
+	// models that can't take the file itself can still use it.
+	`ALTER TABLE chat_attachments ADD COLUMN extracted {{TEXT}};
+	ALTER TABLE chat_attachments ADD COLUMN pages {{BIG}} NOT NULL DEFAULT 0;
+	ALTER TABLE chat_attachments ADD COLUMN text_source {{STR}} NOT NULL DEFAULT ''`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

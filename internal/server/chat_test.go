@@ -236,9 +236,43 @@ func TestChatAttachments(t *testing.T) {
 	if len(d.Messages[0].Attachments) != 1 || d.Messages[0].Attachments[0].Name != "cat.png" {
 		t.Fatalf("attachments: %+v", d.Messages[0])
 	}
-	req, _ := http.NewRequest("GET", e.srv.URL+"/v1/chat/attachments/"+id, nil)
+
+	// Documents are read on upload and work with a text-only model.
+	e.server.Models = reg
+	code, doc := e.upload(t, "alice", "/v1/chat/attachments?name=page.html", []byte("<html><title>T</title><body><p>Launch on <b>Tuesday</b></p><script>evil()</script></body></html>"))
+	if code != 201 || doc["media_type"] != "text/html" || doc["read"] != "document" {
+		t.Fatalf("html upload: %d %v", code, doc)
+	}
+	if code, _ := e.upload(t, "alice", "/v1/chat/attachments?name=blob.bin", []byte{0, 1, 2, 3, 0, 0, 9}); code != 415 {
+		t.Fatalf("binary accepted: %d", code)
+	}
+	if code, _ := e.upload(t, "alice", "/v1/chat/attachments?name=empty.txt", []byte("   \n ")); code != 415 {
+		t.Fatalf("empty document accepted: %d", code)
+	}
+	// A browser must never render an uploaded document.
+	req, _ := http.NewRequest("GET", e.srv.URL+"/v1/chat/attachments/"+doc["id"].(string), nil)
 	req.Header.Set("Authorization", "Bearer "+e.toks["alice"])
 	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment") ||
+		resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("document download: %d %v", resp.StatusCode, resp.Header)
+	}
+	e.model.steps = []llm.Message{llm.TextMessage(llm.RoleAssistant, "Tuesday.")}
+	if code, _ := e.stream(t, "alice", "/v1/chats/"+c.ID+"/messages", map[string]any{"text": "when?", "attachments": []string{doc["id"].(string)}}); code != 200 {
+		t.Fatalf("send document: %d", code)
+	}
+	got := e.model.seen[len(e.model.seen)-1].Messages
+	first := got[len(got)-1].Content[0].Text
+	if !strings.Contains(first, "Launch on Tuesday") || strings.Contains(first, "evil") {
+		t.Fatalf("document text: %q", first)
+	}
+	req, _ = http.NewRequest("GET", e.srv.URL+"/v1/chat/attachments/"+id, nil)
+	req.Header.Set("Authorization", "Bearer "+e.toks["alice"])
+	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

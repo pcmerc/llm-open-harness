@@ -342,7 +342,7 @@
       "rows": [
        [
         "Paper clip",
-        "Attach images or PDFs, also by pasting or dropping them on the message box. Only file types the chosen model can read are offered; the button is greyed out for models that can't read attachments. Limits: the server's size per file and files per message."
+        "Attach files, also by pasting or dropping them on the message box. **Documents** work with every model, local or cloud: PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument text (.odt), EPUB, email (.eml), web pages and text files (.txt, .md, .csv, .json, code and the like). Their text is read once when you attach them; a long document is cut to the passages that best match your message, so it fits small local models too. Models that read PDFs or images themselves get the file instead. **Images** need a model that can see them. Scanned PDFs have no text to read. Limits: the server's size per file and files per message."
        ],
        [
         "Model",
@@ -386,6 +386,12 @@
     },
     {
      "p": "With memory on, your saved memories are given to every model in every chat. The brain button under your own message saves it (shortened to the fact worth keeping) as a memory, with any model. Models that can use tools may also save a memory when you share something worth keeping; each save shows in the chat as **Saved to memory** with what was saved. Memories can't be saved or deleted in an answer that read a web page, and text that looks like a password or key is refused. Manage them under **Memory**."
+    },
+    {
+     "h": "Documents"
+    },
+    {
+     "p": "An attached document shows as a card with its name, pages and size; click it to download the original. If no text could be read (for example a scanned PDF), the card says **no text found**. Documents are only read, never opened or run: the server's own reader extracts the text, and downloads always save the file rather than opening it in the browser."
     },
     {
      "h": "Privacy"
@@ -1369,7 +1375,7 @@
        ],
        [
         "chat.attachments.max_bytes",
-        "Largest file a user may attach to a Chat message. Default 10 MiB, at most 100 MiB. Which kinds a model takes is set per model with models[].attachments. Files are stored encrypted when encryption at rest is on; uploads never sent are deleted after a day."
+        "Largest file a user may attach to a Chat message. Default 10 MiB, at most 100 MiB. Documents (PDF, Office, OpenDocument, EPUB, email, HTML and text) are read by the server's built-in reader on upload (at most 20 MB, one minute each) and their text is given to every model; which files a model takes itself is set per model with models[].attachments. Files and their text are stored encrypted when encryption at rest is on; uploads never sent are deleted after a day."
        ],
        [
         "chat.attachments.max_per_message",

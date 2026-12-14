@@ -62,6 +62,10 @@ type AttachmentInfo struct {
 	Name      string `json:"name"`
 	MediaType string `json:"media_type"`
 	Size      int64  `json:"size"`
+	Pages     int    `json:"pages,omitempty"`
+	// Read says where text read from the file came from: document (its
+	// own text) or vision (a vision model's reading); empty when none.
+	Read string `json:"read,omitempty"`
 }
 
 // View is a chat message as the API returns it.

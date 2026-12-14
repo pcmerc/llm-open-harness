@@ -63,6 +63,24 @@ func TestChatStore(t *testing.T) {
 			if err := s.CreateChatAttachment(ctx, foreign); err != nil {
 				t.Fatal(err)
 			}
+			// Text read from attachments is kept (sealed) and can be set later.
+			doc := &ChatAttachment{UserID: u.ID, Name: "d.docx", MediaType: "application/zip", Data: []byte("PK"),
+				Text: "doc text " + secret, Pages: 2, TextSource: TextFromDocument}
+			if err := s.CreateChatAttachment(ctx, doc); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.GetChatAttachment(ctx, doc.ID); err != nil || got.Text != doc.Text || got.Pages != 2 || got.TextSource != TextFromDocument {
+				t.Fatalf("document text: %+v %v", got, err)
+			}
+			if err := s.SetChatAttachmentText(ctx, att.ID, "a picture of "+secret, TextFromVision, 0); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.GetChatAttachment(ctx, att.ID); got.Text != "a picture of "+secret || got.TextSource != TextFromVision {
+				t.Fatalf("vision text: %+v", got)
+			}
+			if err := s.DeleteUnboundChatAttachment(ctx, u.ID, doc.ID); err != nil {
+				t.Fatal(err)
+			}
 			bad := &ChatMessage{ChatID: c.ID, Role: ChatUser, Content: "q", Status: ChatDone, Attachments: []string{att.ID, foreign.ID}}
 			if err := s.AddChatMessage(ctx, u.ID, bad); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("foreign attachment bound: %v", err)

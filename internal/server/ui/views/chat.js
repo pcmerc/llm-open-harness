@@ -10,7 +10,12 @@ import { el, icon, api, seg, toast, errorText, modal, form, field, confirmDialog
   copyText, streamPost, emptyState, effortName } from "../lib.js";
 import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref } from "../shell.js";
 
-const ATTACH_TYPES = { image: ["image/png", "image/jpeg", "image/gif", "image/webp"], pdf: ["application/pdf"] };
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+// Documents (PDF, Office, OpenDocument, EPUB, email, web pages, text) are
+// read on the server and work with every model; pictures need a model that
+// can see them.
+const extOf = (name) => { const i = name.lastIndexOf("."); return i >= 0 ? name.slice(i).toLowerCase() : ""; };
 
 // pending is a message to send once the new chat's page has opened.
 let pending = null;
@@ -49,7 +54,10 @@ function composer(opts) {
   const attRow = el("div", { class: "att-row" });
   const fileInput = el("input", { type: "file", multiple: true, hidden: true });
   const kinds = () => (model && model.attachments) || [];
-  const accept = () => kinds().flatMap((k) => ATTACH_TYPES[k] || []);
+  const seesImages = () => kinds().includes("image");
+  const docTypes = settings.document_types || [];
+  const accept = () => [...(seesImages() ? IMAGE_TYPES : []), ...docTypes];
+  const canAttach = (f) => (IMAGE_TYPES.includes(f.type) ? seesImages() : docTypes.includes(extOf(f.name)) || f.type === "application/pdf");
   const attachBtn = el("button", { type: "button", class: "icon-btn", "aria-label": "Attach files", onclick: () => fileInput.click() }, icon("clip"));
   const sendBtn = el("button", { type: "submit", class: "send-btn", title: "Send (Enter)", "aria-label": "Send" }, icon("send"));
   const stopBtn = el("button", { type: "button", class: "send-btn stop", title: "Stop", "aria-label": "Stop", onclick: () => opts.onStop && opts.onStop() }, icon("stop"));
@@ -61,13 +69,13 @@ function composer(opts) {
     const a = accept();
     fileInput.setAttribute("accept", a.join(","));
     attachBtn.disabled = !a.length || busy;
-    attachBtn.title = a.length ? `Attach ${kinds().map((k) => (k === "pdf" ? "PDFs" : "images")).join(" and ")}` : `${model ? model.alias : "This model"} can't read attachments`;
+    attachBtn.title = seesImages() ? "Attach images or documents" : "Attach documents (this model can't see images)";
     effortSel.replaceChildren(el("option", { value: "", text: "Default effort" }), ...((model && model.efforts) || []).map((e) => el("option", { value: e, text: effortName(e) })));
     effortSel.value = model && model.efforts && model.efforts.includes(effort) ? effort : "";
     effortSel.hidden = !(model && model.efforts && model.efforts.length);
     sendBtn.hidden = busy;
     stopBtn.hidden = !busy;
-    for (const x of atts) x.node.classList.toggle("bad", !!x.info && !kinds().includes(kindOf(x.info.media_type)));
+    for (const x of atts) x.node.classList.toggle("bad", !!x.info && IMAGE_TYPES.includes(x.info.media_type) && !seesImages());
   };
   if (model) modelSel.value = model.alias;
   modelSel.addEventListener("change", () => { model = models.find((m) => m.alias === modelSel.value); refreshTools(); if (opts.onModel) opts.onModel(model.alias); });
@@ -78,14 +86,17 @@ function composer(opts) {
       const max = settings.attachments.max_per_message;
       if (atts.length >= max) { toast(`At most ${max} files per message`, "error"); break; }
       if (f.size > settings.attachments.max_bytes) { toast(`${f.name} is larger than ${fmtSize(settings.attachments.max_bytes)}`, "error"); continue; }
-      if (!accept().includes(f.type)) { toast(`${model ? model.alias : "This model"} can't read ${f.name}`, "error"); continue; }
+      if (!canAttach(f)) {
+        toast(IMAGE_TYPES.includes(f.type) ? `${model ? model.alias : "This model"} can't see images` : `${f.name} isn't a kind of file chat can read`, "error");
+        continue;
+      }
       const x = { file: f, info: null, status: "uploading" };
       const rm = el("button", { type: "button", class: "icon-btn sm", title: "Remove", "aria-label": `Remove ${f.name}`, onclick: async () => {
         atts.splice(atts.indexOf(x), 1);
         x.node.remove();
         if (x.info) api("DELETE", `/v1/chat/attachments/${seg(x.info.id)}`).catch(() => {});
       } }, icon("x"));
-      x.node = el("div", { class: "att-chip uploading" }, icon(f.type === "application/pdf" ? "file" : "layers"),
+      x.node = el("div", { class: "att-chip uploading" }, icon(IMAGE_TYPES.includes(f.type) ? "layers" : "file"),
         el("span", { class: "att-name", text: f.name }), el("span", { class: "muted sm", text: fmtSize(f.size) }), rm);
       atts.push(x);
       attRow.append(x.node);
@@ -141,7 +152,6 @@ function composer(opts) {
   };
 }
 
-const kindOf = (mt) => (ATTACH_TYPES.image.includes(mt) ? "image" : ATTACH_TYPES.pdf.includes(mt) ? "pdf" : "");
 
 // ---------- new chat ----------
 
@@ -316,7 +326,8 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
       return el("a", { href, target: "_blank", rel: "noopener", class: "att-img-link", title: a.name },
         el("img", { src: href, alt: a.name, class: "att-img", loading: "lazy" }));
     }
-    return el("a", { href, class: "att-chip", title: `Download ${a.name}` }, icon("file"), el("span", { class: "att-name", text: a.name }), el("span", { class: "muted sm", text: fmtSize(a.size) }));
+    const meta = [a.pages ? `${a.pages} page${a.pages === 1 ? "" : "s"}` : "", fmtSize(a.size), a.read ? "" : "no text found"].filter(Boolean).join(" · ");
+    return el("a", { href, class: "att-chip", title: `Download ${a.name}` }, icon("file"), el("span", { class: "att-name", text: a.name }), el("span", { class: "muted sm", text: meta }));
   })) : null;
 
   const toolNode = (p, m, isLast) => {

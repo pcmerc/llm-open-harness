@@ -370,9 +370,16 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   become links and are never loaded (no tracking pixels or data exfiltration
   through image URLs), and links only allow `http:`, `https:` and `mailto:`,
   open in a new tab with `noopener noreferrer` and no referrer.
-* **Attachments** are sniffed from their bytes (PNG, JPEG, GIF, WebP, PDF;
-  anything else is refused), size- and count-capped, and downloaded with a
-  `sandbox` CSP; PDFs always download as attachments.
+* **Attachments.** Pictures are recognised from their bytes (PNG, JPEG, GIF,
+  WebP). Documents (PDF, Office, OpenDocument, EPUB, email, HTML, text) are
+  read on upload by the built-in Go reader (`internal/docs`, ported from
+  lounge-mcp-server): no external program parses an upload, files are never
+  run, and sizes are bounded (20 MB a file, 64 MB unzipped, 2 million
+  characters of text, one minute per file). Anything else is refused.
+  Downloads carry a `sandbox` CSP and `nosniff`; only pictures show inline,
+  PDFs download, and other documents download as
+  `application/octet-stream`, so an uploaded web page can't run in the app.
+  Document text is framed as untrusted data in prompts.
 * **Reading web pages.** Only URLs the user wrote in the conversation, or on
   hosts in `chat.web_fetch.allowed_hosts`, are read; a model can't make up a
   URL that carries conversation data out. Pages the user links are read before

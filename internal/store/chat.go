@@ -298,26 +298,45 @@ func (s *Store) FailStreamingChatMessages(ctx context.Context, chatID string) er
 // ChatAttachment is a file attached to a chat message. Data is only
 // loaded by GetChatAttachment.
 type ChatAttachment struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"-"`
-	ChatID    string    `json:"chat_id,omitempty"`
-	MessageID string    `json:"message_id,omitempty"`
-	Name      string    `json:"name"`
-	MediaType string    `json:"media_type"`
-	Size      int64     `json:"size"`
-	Data      []byte    `json:"-"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        string `json:"id"`
+	UserID    string `json:"-"`
+	ChatID    string `json:"chat_id,omitempty"`
+	MessageID string `json:"message_id,omitempty"`
+	Name      string `json:"name"`
+	MediaType string `json:"media_type"`
+	Size      int64  `json:"size"`
+	Data      []byte `json:"-"`
+	// Text is what was read from the file: a document's text (pages split
+	// by a form feed), or a vision model's reading of a picture. Sealed.
+	Text       string    `json:"-"`
+	Pages      int       `json:"pages,omitempty"`
+	TextSource string    `json:"text_source,omitempty"` // "", document, vision
+	CreatedAt  time.Time `json:"created_at"`
 }
+
+// Where an attachment's text came from.
+const (
+	TextFromDocument = "document"
+	TextFromVision   = "vision"
+)
 
 // CreateChatAttachment stores an uploaded file, not yet bound to a message.
 func (s *Store) CreateChatAttachment(ctx context.Context, a *ChatAttachment) error {
 	a.ID = NewID()
 	a.CreatedAt = time.Now().UTC()
 	a.Size = int64(len(a.Data))
-	_, err := s.exec(ctx, `INSERT INTO chat_attachments (id, user_id, chat_id, message_id, name, media_type, size, data, created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+	_, err := s.exec(ctx, `INSERT INTO chat_attachments (id, user_id, chat_id, message_id, name, media_type, size, data, extracted, pages, text_source, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
 		a.ID, a.UserID, "", "", s.sealCol("chat_attachments", "name", a.ID, a.Name), a.MediaType, a.Size,
-		s.sealCol("chat_attachments", "data", a.ID, base64.StdEncoding.EncodeToString(a.Data)), ms(a.CreatedAt))
+		s.sealCol("chat_attachments", "data", a.ID, base64.StdEncoding.EncodeToString(a.Data)),
+		s.sealCol("chat_attachments", "extracted", a.ID, a.Text), a.Pages, a.TextSource, ms(a.CreatedAt))
 	return err
+}
+
+// SetChatAttachmentText stores text read from an attachment after upload
+// (a vision model's reading).
+func (s *Store) SetChatAttachmentText(ctx context.Context, id, text, source string, pages int) error {
+	return affected(s.exec(ctx, `UPDATE chat_attachments SET extracted=?, text_source=?, pages=? WHERE id=?`,
+		s.sealCol("chat_attachments", "extracted", id, text), source, pages, id))
 }
 
 // GetChatAttachment returns an attachment with its bytes.
@@ -325,12 +344,14 @@ func (s *Store) GetChatAttachment(ctx context.Context, id string) (*ChatAttachme
 	var a ChatAttachment
 	var data string
 	var cr int64
-	err := s.queryRow(ctx, `SELECT id, user_id, chat_id, message_id, name, media_type, size, data, created_at FROM chat_attachments WHERE id=?`, id).
-		Scan(&a.ID, &a.UserID, &a.ChatID, &a.MessageID, &a.Name, &a.MediaType, &a.Size, &data, &cr)
+	var text sql.NullString
+	err := s.queryRow(ctx, `SELECT id, user_id, chat_id, message_id, name, media_type, size, data, extracted, pages, text_source, created_at FROM chat_attachments WHERE id=?`, id).
+		Scan(&a.ID, &a.UserID, &a.ChatID, &a.MessageID, &a.Name, &a.MediaType, &a.Size, &data, &text, &a.Pages, &a.TextSource, &cr)
 	if err != nil {
 		return nil, notFound(err)
 	}
-	if err := s.openCols("chat_attachments", a.ID, field{"name", &a.Name}, field{"data", &data}); err != nil {
+	a.Text = text.String
+	if err := s.openCols("chat_attachments", a.ID, field{"name", &a.Name}, field{"data", &data}, field{"extracted", &a.Text}); err != nil {
 		return nil, err
 	}
 	if a.Data, err = base64.StdEncoding.DecodeString(data); err != nil {
@@ -342,7 +363,7 @@ func (s *Store) GetChatAttachment(ctx context.Context, id string) (*ChatAttachme
 
 // ListChatAttachments returns a chat's attachments without their bytes.
 func (s *Store) ListChatAttachments(ctx context.Context, chatID string) ([]*ChatAttachment, error) {
-	rows, err := s.query(ctx, `SELECT id, user_id, chat_id, message_id, name, media_type, size, created_at FROM chat_attachments WHERE chat_id=? ORDER BY created_at LIMIT ?`, chatID, maxChatMessages)
+	rows, err := s.query(ctx, `SELECT id, user_id, chat_id, message_id, name, media_type, size, pages, text_source, created_at FROM chat_attachments WHERE chat_id=? ORDER BY created_at LIMIT ?`, chatID, maxChatMessages)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +372,7 @@ func (s *Store) ListChatAttachments(ctx context.Context, chatID string) ([]*Chat
 	for rows.Next() {
 		var a ChatAttachment
 		var cr int64
-		if err := rows.Scan(&a.ID, &a.UserID, &a.ChatID, &a.MessageID, &a.Name, &a.MediaType, &a.Size, &cr); err != nil {
+		if err := rows.Scan(&a.ID, &a.UserID, &a.ChatID, &a.MessageID, &a.Name, &a.MediaType, &a.Size, &a.Pages, &a.TextSource, &cr); err != nil {
 			return nil, err
 		}
 		if err := s.openCols("chat_attachments", a.ID, field{"name", &a.Name}); err != nil {

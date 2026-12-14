@@ -449,9 +449,12 @@ type exchange []llm.Message
 func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMessage, tools bool) ([]exchange, error) {
 	// Attachments are resent newest first within a byte budget; older ones
 	// past it, and kinds the model can't take, become a note.
+	// Text read from files the model can't take (documents, and PDFs for
+	// models without PDF input) is given as text within a character budget.
 	media := map[string]bool{}
 	budget := int64(maxMediaBytes)
 	infos := map[string]*store.ChatAttachment{}
+	plan := newDocPlan(docRoom(req.Model.ContextWindow, req.Model.MaxTokens), Decode(req.Parent.Content).Text)
 	for i := len(path) - 1; i >= 0; i-- {
 		for _, id := range path[i].Attachments {
 			a, err := r.Store.GetChatAttachment(ctx, id)
@@ -462,6 +465,8 @@ func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMes
 			if slices.Contains(req.Model.Media, llm.MediaKind(a.MediaType)) && a.Size <= budget {
 				budget -= a.Size
 				media[id] = true
+			} else if a.Text != "" {
+				plan.add(a)
 			}
 		}
 	}
@@ -476,6 +481,7 @@ func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMes
 	for _, m := range path {
 		if m.Role == store.ChatUser {
 			var blocks []llm.ContentBlock
+			var docText []string
 			for _, id := range m.Attachments {
 				a := infos[id]
 				switch {
@@ -483,9 +489,14 @@ func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMes
 					continue
 				case media[id]:
 					blocks = append(blocks, llm.ContentBlock{Type: llm.BlockMedia, MediaType: a.MediaType, MediaName: a.Name, MediaData: a.Data})
+				case plan.texts[id] != "":
+					docText = append(docText, plan.texts[id])
 				default:
 					blocks = append(blocks, llm.ContentBlock{Type: llm.BlockText, Text: llm.MediaPlaceholder(llm.ContentBlock{MediaType: a.MediaType, MediaName: a.Name}) + "\n"})
 				}
+			}
+			if len(docText) > 0 {
+				blocks = append(blocks, llm.ContentBlock{Type: llm.BlockText, Text: documentIntro + strings.Join(docText, "\n") + "\n"})
 			}
 			text := Decode(m.Content).Text
 			if strings.TrimSpace(text) == "" {

@@ -18,6 +18,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/chat"
+	"github.com/pcmerc/llm-open-harness/internal/docs"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/store"
@@ -162,7 +163,7 @@ func (s *Server) chatDetail(ctx context.Context, c *store.Chat) (map[string]any,
 	}
 	infos := map[string]chat.AttachmentInfo{}
 	for _, a := range atts {
-		infos[a.ID] = chat.AttachmentInfo{ID: a.ID, Name: a.Name, MediaType: a.MediaType, Size: a.Size}
+		infos[a.ID] = attachmentInfo(a)
 	}
 	views := make([]chat.View, 0, len(msgs))
 	for _, m := range msgs {
@@ -282,8 +283,14 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "attachment not found or already sent")
 			return
 		}
-		if kind := llm.MediaKind(a.MediaType); !slices.Contains(model.Media, kind) {
-			writeErr(w, 400, fmt.Sprintf("%s can't read %s files; pick another model or remove %q", model.Alias, kindName(kind), a.Name))
+		// Text read from a file works with every model; otherwise the
+		// model has to take the file itself.
+		if kind := llm.MediaKind(a.MediaType); a.Text == "" && !slices.Contains(model.Media, kind) {
+			msg := fmt.Sprintf("%s can't read %s files; pick another model or remove %q", model.Alias, kindName(kind), a.Name)
+			if kind == llm.MediaPDF {
+				msg = fmt.Sprintf("no text was found in %q (it may be scanned pages) and %s can't read PDF files; pick another model or remove it", a.Name, model.Alias)
+			}
+			writeErr(w, 400, msg)
 			return
 		}
 	}
@@ -423,7 +430,7 @@ func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.C
 		atts, _ := s.Store.ListChatAttachments(r.Context(), c.ID)
 		infos := map[string]chat.AttachmentInfo{}
 		for _, a := range atts {
-			infos[a.ID] = chat.AttachmentInfo{ID: a.ID, Name: a.Name, MediaType: a.MediaType, Size: a.Size}
+			infos[a.ID] = attachmentInfo(a)
 		}
 		emit("user", chat.MakeView(parent, infos))
 	}
@@ -499,8 +506,41 @@ func (s *Server) stopChat(w http.ResponseWriter, r *http.Request) {
 
 // ---------- attachments ----------
 
-// attachmentTypes are the files Chat accepts, by sniffed content type.
-var attachmentTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "application/pdf": true}
+// imageTypes are the pictures Chat accepts, by sniffed content type. Other
+// files are accepted when internal/docs can read them as documents.
+var imageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
+
+// docReadTimeout bounds reading one uploaded document.
+const docReadTimeout = time.Minute
+
+// readDocument extracts a document's text in the background, within
+// docReadTimeout. PDFs without text (scans) are accepted with no text.
+func readDocument(ctx context.Context, name string, data []byte) (docs.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, docReadTimeout)
+	defer cancel()
+	type out struct {
+		r   docs.Result
+		err error
+	}
+	ch := make(chan out, 1)
+	go func() {
+		r, err := docs.ExtractLoose(ctx, name, data)
+		if err == nil && r.Kind != "pdf" && !docs.HasText(r.Text) {
+			err = errors.New("no text found in this document")
+		}
+		ch <- out{r, err}
+	}()
+	select {
+	case o := <-ch:
+		return o.r, o.err
+	case <-ctx.Done():
+		return docs.Result{}, errors.New("reading this document took too long")
+	}
+}
+
+func attachmentInfo(a *store.ChatAttachment) chat.AttachmentInfo {
+	return chat.AttachmentInfo{ID: a.ID, Name: a.Name, MediaType: a.MediaType, Size: a.Size, Pages: a.Pages, Read: a.TextSource}
+}
 
 var lastAttachmentPrune atomic.Int64
 
@@ -543,16 +583,32 @@ func (s *Server) uploadChatAttachment(w http.ResponseWriter, r *http.Request) {
 	if mt == "image/jpg" {
 		mt = "image/jpeg"
 	}
-	if !attachmentTypes[mt] {
-		writeErr(w, 415, "only PNG, JPEG, GIF and WebP images and PDF files can be attached")
-		return
-	}
 	a := &store.ChatAttachment{UserID: uid, Name: name, MediaType: mt, Data: data}
+	if !imageTypes[mt] {
+		if mt != "application/pdf" && !docs.Looks(name, data[:min(len(data), 512)]) {
+			writeErr(w, 415, "only images (PNG, JPEG, GIF, WebP) and documents (PDF, Word, Excel, PowerPoint, OpenDocument, EPUB, email, web pages and text files) can be attached")
+			return
+		}
+		res, err := readDocument(r.Context(), name, data)
+		if err != nil {
+			writeErr(w, 415, "couldn't read "+name+": "+err.Error())
+			return
+		}
+		a.MediaType = docs.Type(res.Kind)
+		if res.Kind == "pdf" {
+			a.MediaType = "application/pdf"
+		}
+		if docs.HasText(res.Text) {
+			a.Text, a.Pages, a.TextSource = res.Text, res.Pages, store.TextFromDocument
+		} else {
+			a.Pages = res.Pages // a scan: pages without text, for a vision model to read
+		}
+	}
 	if err := s.Store.CreateChatAttachment(r.Context(), a); err != nil {
 		s.internal(w, r, err)
 		return
 	}
-	writeJSON(w, 201, chat.AttachmentInfo{ID: a.ID, Name: a.Name, MediaType: a.MediaType, Size: a.Size})
+	writeJSON(w, 201, attachmentInfo(a))
 }
 
 func (s *Server) loadChatAttachment(w http.ResponseWriter, r *http.Request) (*store.ChatAttachment, bool) {
@@ -565,11 +621,17 @@ func (s *Server) downloadChatAttachment(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	disp := "inline"
-	if !strings.HasPrefix(a.MediaType, "image/") {
+	// Pictures show inline; everything else downloads, and documents that a
+	// browser could render (HTML, text) are sent as plain bytes.
+	disp, ct := "inline", a.MediaType
+	if !imageTypes[a.MediaType] {
 		disp = "attachment"
+		if ct != "application/pdf" {
+			ct = "application/octet-stream"
+		}
 	}
-	w.Header().Set("Content-Type", a.MediaType)
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": a.Name}))
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
@@ -810,6 +872,7 @@ func (s *Server) getChatSettings(w http.ResponseWriter, r *http.Request) {
 		"web_fetch_hosts":   orEmpty(c.WebFetch.AllowedHosts),
 		"max_message_chars": c.MaxMessageChars,
 		"attachments":       map[string]any{"max_bytes": c.Attachments.MaxBytes, "max_per_message": c.Attachments.MaxPerMessage},
+		"document_types":    docs.Extensions(),
 		"project_limits":    map[string]any{"max_files": c.Projects.MaxFiles, "max_total_bytes": c.Projects.MaxTotalBytes},
 	})
 }
