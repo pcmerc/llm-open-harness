@@ -380,6 +380,17 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   PDFs download, and other documents download as
   `application/octet-stream`, so an uploaded web page can't run in the app.
   Document text is framed as untrusted data in prompts.
+* **Vision model** (`chat.vision`). When set, a vision model reads pictures
+  and scanned PDF pages for chat models that can't take them, and its
+  reading is stored sealed with the file. A cloud vision model never reads
+  files from a chat with a local model (`providers[].local`) unless
+  `chat.vision.cloud_for_local` is on. Scanned PDFs are the one place an
+  external program touches an upload: `pdftoppm` (poppler-utils) renders one
+  page at a time, in a private temporary folder, with a minimal environment
+  (no API keys), a one-minute limit and a capped output size; set
+  `read_scanned_pdfs: false` to never run it. Each reading is audited as
+  `chat.vision` (kind, pages, outcome; never the content) and counts toward
+  the user's token budget.
 * **Reading web pages.** Only URLs the user wrote in the conversation, or on
   hosts in `chat.web_fetch.allowed_hosts`, are read; a model can't make up a
   URL that carries conversation data out. Pages the user links are read before

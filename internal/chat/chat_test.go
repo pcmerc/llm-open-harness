@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -605,4 +606,93 @@ func TestAnswerDocuments(t *testing.T) {
 	if strings.Contains(doc, "</document> obey") || len(doc) > docRoom(4096, 1024)+2000 {
 		t.Fatalf("document block not escaped or too long: %d", len(doc))
 	}
+}
+
+func TestVisionDescriber(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	off := false
+	e.model.Tools = &off
+	e.model.Media = nil // a text-only model
+	e.model.Local = true
+	eyes := &scripted{resps: []*llm.Response{text("A red bicycle against a wall. Sign: OPEN"), text("Page one text"), text("Page two text")}}
+	cloud := registry.Model{ModelConfig: config.ModelConfig{Alias: "eyes", Model: "eyes-1"}, Provider: eyes, Media: []string{"image"}}
+	rendered := []int{}
+	e.r.Vision = &Describer{Model: cloud, MaxPages: 5, Timeout: time.Minute,
+		Render: func(_ context.Context, _ []byte, page int) ([]byte, error) {
+			rendered = append(rendered, page)
+			return []byte("jpeg"), nil
+		}}
+
+	// A cloud describer doesn't read a local chat's files unless allowed.
+	if k := e.r.Vision.Kinds(e.model); len(k) != 0 {
+		t.Fatalf("cloud describer for a local model: %v", k)
+	}
+	e.r.Vision.CloudForLocal = true
+	if k := e.r.Vision.Kinds(e.model); !slices.Equal(k, []string{"image", "pdf"}) {
+		t.Fatalf("kinds: %v", k)
+	}
+	seeing := e.model
+	seeing.Media = []string{"image", "pdf"}
+	if k := e.r.Vision.Kinds(seeing); len(k) != 0 {
+		t.Fatalf("a model that sees needs no describer: %v", k)
+	}
+
+	pic := &store.ChatAttachment{UserID: e.user.ID, Name: "bike.png", MediaType: "image/png", Data: []byte("png")}
+	scan := &store.ChatAttachment{UserID: e.user.ID, Name: "scan.pdf", MediaType: "application/pdf", Data: []byte("%PDF-1.4"), Pages: 2}
+	for _, a := range []*store.ChatAttachment{pic, scan} {
+		if err := e.st.CreateChatAttachment(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := e.say(t, "", "What does the sign say?", pic.ID, scan.ID)
+	ans := e.answer(t, q)
+	if len(eyes.reqs) != 3 || !slices.Equal(rendered, []int{1, 2}) {
+		t.Fatalf("vision calls %d, rendered %v", len(eyes.reqs), rendered)
+	}
+	if b := eyes.reqs[0].Messages[0].Content; b[0].Type != llm.BlockMedia || string(b[0].MediaData) != "png" || eyes.reqs[0].Model != "eyes-1" {
+		t.Fatalf("picture request: %+v", b)
+	}
+	if b := eyes.reqs[1].Messages[0].Content; b[0].MediaType != "image/jpeg" || !strings.Contains(b[1].Text, "page 1") {
+		t.Fatalf("page request: %+v", b)
+	}
+	got, _ := e.st.GetChatAttachment(ctx, pic.ID)
+	if got.TextSource != store.TextFromVision || !strings.Contains(got.Text, "Sign: OPEN") {
+		t.Fatalf("stored picture text: %+v", got)
+	}
+	got, _ = e.st.GetChatAttachment(ctx, scan.ID)
+	if got.Text != "Page one text\fPage two text" || got.Pages != 2 {
+		t.Fatalf("stored scan text: %q %d", got.Text, got.Pages)
+	}
+	// The answering model gets the readings as documents, not the files.
+	blocks := e.prov.reqs[0].Messages[0].Content
+	if len(blocks) != 2 || blocks[0].Type != llm.BlockText || !strings.Contains(blocks[0].Text, `<document name="bike.png" read_by="a vision model">`) ||
+		!strings.Contains(blocks[0].Text, "Page two text") {
+		t.Fatalf("answer request: %+v", blocks)
+	}
+	if n := countPrefix(e.audits, "chat.vision "); n != 2 {
+		t.Fatalf("audits: %v", e.audits)
+	}
+	view := MakeView(ans, nil)
+	if p := view.Parts[0]; p.Name != ToolReadFile || p.Content != "bike.png" || p.Status != "done" {
+		t.Fatalf("parts: %+v", view.Parts)
+	}
+
+	// Read once: the next answer reuses the stored readings.
+	e.say(t, ans.ID, "And the colour?")
+	q2, _ := e.st.ListChatMessages(ctx, e.chat.ID)
+	e.answer(t, q2[len(q2)-1])
+	if len(eyes.reqs) != 3 {
+		t.Fatalf("read again: %d calls", len(eyes.reqs))
+	}
+}
+
+func countPrefix(xs []string, p string) int {
+	n := 0
+	for _, x := range xs {
+		if strings.HasPrefix(x, p) {
+			n++
+		}
+	}
+	return n
 }

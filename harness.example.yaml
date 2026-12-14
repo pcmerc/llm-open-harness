@@ -61,7 +61,9 @@ providers:
   # llama.cpp/LocalAI/TGI default to port 8080, the harness's own default: set base_url.
   - {name: llama-cpp, type: llamacpp, base_url: "http://127.0.0.1:8081/v1"}
   # A GPU box on another host: use https, or opt in to plain http on a trusted network.
-  - {name: gpu-box, type: vllm, base_url: "https://gpu.internal.example.com/v1", api_key_env: VLLM_API_KEY}
+  # local: true marks it as your own hardware (worked out from the address
+  # when unset: loopback, private IPs, localhost, *.local, *.internal, *.lan).
+  - {name: gpu-box, type: vllm, base_url: "https://gpu.internal.example.com/v1", api_key_env: VLLM_API_KEY, local: true}
   # - {name: lan-ollama, type: ollama, base_url: "http://10.0.0.5:11434", allow_insecure_http: true}
   # AWS Bedrock: AWS_BEARER_TOKEN_BEDROCK or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY[/AWS_SESSION_TOKEN]
   - {name: bedrock, type: bedrock, region: us-east-1}
@@ -258,3 +260,9 @@ chat:
     max_projects: 100
     max_files: 20
     max_total_bytes: 2097152
+  vision:                     # a vision model reads pictures and scanned PDFs for models that can't
+    model: ""                 # alias of a model with attachments: [image], e.g. gemma3 on Ollama; "" = off
+    cloud_for_local: false    # may a cloud vision model read files from chats with a local model?
+    max_pages: 20             # pages of a scanned PDF read (rendered with pdftoppm from poppler-utils)
+    read_scanned_pdfs: true
+    timeout: 2m               # per picture or page

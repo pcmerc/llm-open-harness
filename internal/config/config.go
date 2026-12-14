@@ -67,7 +67,31 @@ type Chat struct {
 	WebFetch    ChatWebFetch    `yaml:"web_fetch"`
 	Memory      ChatMemory      `yaml:"memory"`
 	Projects    ChatProjects    `yaml:"projects"`
+	Vision      ChatVision      `yaml:"vision"`
 }
+
+// ChatVision names a model that reads pictures and scanned PDF pages for
+// chat models that can't, so that text-only models (often local ones) can
+// use them too. What it reads is stored with the file and reused.
+type ChatVision struct {
+	// Model is the alias of a configured model that takes images
+	// (models[].attachments includes image). Empty turns this off.
+	Model string `yaml:"model"`
+	// CloudForLocal lets a cloud vision model read files from chats with a
+	// local model. Off by default, so files sent to a local model stay on
+	// your own hardware (see providers[].local).
+	CloudForLocal bool `yaml:"cloud_for_local"`
+	// MaxPages bounds how many pages of a scanned PDF are read. Default 20,
+	// at most 200. Pages are rendered with pdftoppm (poppler-utils); without
+	// it, or with read_scanned_pdfs: false, only pictures are read.
+	MaxPages        int   `yaml:"max_pages"`
+	ReadScannedPDFs *bool `yaml:"read_scanned_pdfs"`
+	// Timeout bounds the reading of one picture or page. Default 2m.
+	Timeout time.Duration `yaml:"timeout"`
+}
+
+// ScannedPDFs reports whether scanned PDF pages may be read. Default on.
+func (v ChatVision) ScannedPDFs() bool { return v.ReadScannedPDFs == nil || *v.ReadScannedPDFs }
 
 // ChatAttachments limits files attached to chat messages.
 type ChatAttachments struct {
@@ -267,6 +291,14 @@ type ProviderConfig struct {
 	// loopback (e.g. a GPU box on a private network). Off by default:
 	// prompts, code and API keys would cross the network unencrypted.
 	AllowInsecureHTTP bool `yaml:"allow_insecure_http"`
+	// Local marks a provider that runs on your own hardware or network.
+	// Unset, it is worked out from the type and address: hosted APIs
+	// (anthropic, bedrock, vertex, vertex-claude, langchain) are cloud;
+	// others are local when base_url is on a loopback or private address,
+	// or a name like localhost, *.local, *.internal, *.lan or a bare host
+	// name. Chat uses it to keep files from local chats off cloud models
+	// (chat.vision.cloud_for_local).
+	Local *bool `yaml:"local"`
 }
 
 type ModelConfig struct {
@@ -600,6 +632,10 @@ func (c *Config) applyDefaults() {
 	}
 	def(&c.Chat.Memory.MaxItems, 100)
 	def(&c.Chat.Memory.MaxChars, 500)
+	def(&c.Chat.Vision.MaxPages, 20)
+	if c.Chat.Vision.Timeout == 0 {
+		c.Chat.Vision.Timeout = 2 * time.Minute
+	}
 	def(&c.Chat.Projects.MaxProjects, 100)
 	def(&c.Chat.Projects.MaxFiles, 20)
 	if c.Chat.Projects.MaxTotalBytes == 0 {
@@ -1076,6 +1112,23 @@ func (c *Config) validateChat() error {
 	}
 	if p := ch.Projects; p.MaxProjects < 1 || p.MaxFiles < 1 || p.MaxTotalBytes < 1 {
 		return fmt.Errorf("config: chat.projects limits must be positive")
+	}
+	v := ch.Vision
+	if v.MaxPages < 1 || v.MaxPages > 200 || v.Timeout < 0 {
+		return fmt.Errorf("config: chat.vision.max_pages must be 1-200 and timeout positive")
+	}
+	if v.Model != "" {
+		ptype := map[string]string{}
+		for _, p := range c.Providers {
+			ptype[p.Name] = p.Type
+		}
+		i := slices.IndexFunc(c.Models, func(m ModelConfig) bool { return m.Alias == v.Model })
+		if i < 0 {
+			return fmt.Errorf("config: chat.vision.model %q is not a configured model alias", v.Model)
+		}
+		if m := c.Models[i]; !slices.Contains(ModelAttachments(m, ptype[m.Provider]), "image") {
+			return fmt.Errorf("config: chat.vision.model %q doesn't take images; set attachments: [image] on it if it is a vision model", v.Model)
+		}
 	}
 	return nil
 }

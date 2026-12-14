@@ -37,6 +37,9 @@ type Runner struct {
 	Cfg     config.Chat
 	Budget  int // tokens per user per day, 0 = no limit
 	Fetcher *Fetcher
+	// Vision reads pictures and scanned PDFs for models that can't; nil
+	// when no vision model is configured.
+	Vision *Describer
 	// Audit records security-relevant actions (web fetches, memory changes).
 	Audit func(ctx context.Context, actorID, action, target string, detail any)
 	// LeaseTTL is how long a run lease lasts without renewal (default 30s).
@@ -304,12 +307,14 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 		}
 	}
 	gate := NewGate(userTexts, r.Cfg.WebFetch.AllowedHosts)
+	// Have the vision model read files this model can't take.
+	read := r.describe(ctx, req, path, st, send)
 	exchanges, err := r.history(ctx, req, path, tools)
 	if err != nil {
 		return err
 	}
 	// Read the pages the message links to, for every model.
-	srcs := r.readLinks(ctx, req, Decode(req.Parent.Content).Text, gate, send)
+	srcs := append(read, r.readLinks(ctx, req, Decode(req.Parent.Content).Text, gate, send)...)
 	if len(srcs) > 0 {
 		st.mu.Lock()
 		st.sources = srcs

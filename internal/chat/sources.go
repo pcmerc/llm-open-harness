@@ -16,7 +16,7 @@ import (
 // (and regenerated answers) see what this one saw.
 type Source struct {
 	ID    string `json:"id"`
-	Kind  string `json:"kind"` // page
+	Kind  string `json:"kind"` // page or file
 	URL   string `json:"url,omitempty"`
 	Title string `json:"title,omitempty"`
 	// Text is what the model is given (page text); empty when it failed.
@@ -28,6 +28,9 @@ type Source struct {
 // Kinds of source.
 const (
 	SourcePage = "page"
+	// SourceFile is an attached file read by the vision model (Title is
+	// its name). Its text is stored with the file, not here.
+	SourceFile = "file"
 )
 
 const (
@@ -45,6 +48,8 @@ func sourcePart(s Source) Part {
 	switch s.Kind {
 	case SourcePage:
 		p.Name, p.URL, p.Detail = ToolWebFetch, s.URL, s.Title
+	case SourceFile:
+		p.Name, p.Content = ToolReadFile, s.Title
 	}
 	if s.Error != "" {
 		p.Status, p.Detail = "error", s.Error

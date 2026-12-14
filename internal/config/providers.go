@@ -64,6 +64,43 @@ func (p ProviderConfig) InsecureRemote() bool {
 	return err == nil && u.Scheme == "http" && !loopbackHost(u.Hostname())
 }
 
+// cloudTypes are hosted APIs: never local unless local: true says so.
+var cloudTypes = map[string]bool{"anthropic": true, "bedrock": true, "vertex": true, "vertex-claude": true, "langchain": true}
+
+// IsLocal reports whether the provider runs on your own hardware or
+// network: local when set, else worked out from its type and address.
+func (p ProviderConfig) IsLocal() bool {
+	if p.Local != nil {
+		return *p.Local
+	}
+	if cloudTypes[p.Type] {
+		return false
+	}
+	u, err := url.Parse(p.URL())
+	if err != nil || u.Hostname() == "" {
+		return false // openai without base_url: api.openai.com
+	}
+	return localHost(u.Hostname())
+}
+
+// localHost reports whether a host name or address is on this machine or
+// a private network.
+func localHost(h string) bool {
+	h = strings.ToLower(strings.TrimSuffix(h, "."))
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+	}
+	if h == "localhost" || !strings.Contains(h, ".") {
+		return true
+	}
+	for _, suf := range []string{".localhost", ".local", ".internal", ".lan", ".home.arpa"} {
+		if strings.HasSuffix(h, suf) {
+			return true
+		}
+	}
+	return false
+}
+
 // ToolsEnabled reports whether the model is offered tools. Default on.
 func (m ModelConfig) ToolsEnabled() bool { return m.Tools == nil || *m.Tools }
 

@@ -3,11 +3,14 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pcmerc/llm-open-harness/internal/chat"
 	"github.com/pcmerc/llm-open-harness/internal/config"
@@ -438,5 +441,65 @@ func TestChatDisabled(t *testing.T) {
 	e.call(t, "alice", "GET", "/v1/me", nil, &me)
 	if me["chat"] != false {
 		t.Fatalf("me: %v", me)
+	}
+}
+
+func TestChatVision(t *testing.T) {
+	e := setup(t)
+	reg := e.server.Models
+	defer func() { e.server.Models = reg }()
+	text := registry.Model{ModelConfig: config.ModelConfig{Alias: "fake", Provider: "fake", Model: "m", MaxTokens: 100, ContextWindow: 100000},
+		Provider: e.model, Local: true}
+	e.server.Models = registry.New([]registry.Model{text})
+	eyes := &scripted{steps: []llm.Message{llm.TextMessage(llm.RoleAssistant, "A grey cat on a sofa.")}}
+	d := &chat.Describer{Model: registry.Model{ModelConfig: config.ModelConfig{Alias: "eyes", Model: "eyes"}, Provider: eyes, Media: []string{llm.MediaImage}},
+		MaxPages: 5, Timeout: time.Minute}
+	e.server.Chat.Vision = d
+	defer func() { e.server.Chat.Vision = nil }()
+
+	var c store.Chat
+	e.call(t, "alice", "POST", "/v1/chats", map[string]any{"model": "fake"}, &c)
+	_, img := e.upload(t, "alice", "/v1/chat/attachments?name=cat.png", pngBytes)
+	id := img["id"].(string)
+
+	// A cloud vision model doesn't read files from a chat with a local model.
+	var ms []map[string]any
+	e.call(t, "alice", "GET", "/v1/models", nil, &ms)
+	if v := ms[0]["read_by_vision"].([]any); len(v) != 0 || ms[0]["local"] != true {
+		t.Fatalf("models: %v", ms[0])
+	}
+	if code, _ := e.stream(t, "alice", "/v1/chats/"+c.ID+"/messages", map[string]any{"text": "what is this", "attachments": []string{id}}); code != 400 {
+		t.Fatalf("image to a local text model via a cloud describer: %d", code)
+	}
+
+	d.CloudForLocal = true
+	e.call(t, "alice", "GET", "/v1/models", nil, &ms)
+	if v := ms[0]["read_by_vision"].([]any); len(v) != 1 || v[0] != "image" {
+		t.Fatalf("models: %v", ms[0])
+	}
+	e.model.steps = []llm.Message{llm.TextMessage(llm.RoleAssistant, "It's a cat.")}
+	code, evs := e.stream(t, "alice", "/v1/chats/"+c.ID+"/messages", map[string]any{"text": "what is this", "attachments": []string{id}})
+	reading := false
+	for _, ev := range evs {
+		reading = reading || (ev.name == "tool" && strings.Contains(ev.data, `"name":"read_file"`))
+	}
+	if code != 200 || !reading {
+		t.Fatalf("send: %d %v", code, evs)
+	}
+	if len(eyes.seen) != 1 || eyes.seen[0].Messages[0].Content[0].Type != llm.BlockMedia {
+		t.Fatalf("describer calls: %d", len(eyes.seen))
+	}
+	last := e.model.seen[len(e.model.seen)-1].Messages[0].Content
+	if last[0].Type != llm.BlockText || !strings.Contains(last[0].Text, "A grey cat on a sofa.") {
+		t.Fatalf("model didn't get the description: %+v", last)
+	}
+	var dr chatDetailResp
+	e.call(t, "alice", "GET", "/v1/chats/"+c.ID, nil, &dr)
+	if a := dr.Messages[0].Attachments[0]; a.Read != "vision" {
+		t.Fatalf("attachment: %+v", a)
+	}
+	audits, _ := e.st.ListAudit(context.Background(), 100)
+	if !slices.ContainsFunc(audits, func(a store.AuditEntry) bool { return a.Action == "chat.vision" }) {
+		t.Fatal("not audited")
 	}
 }

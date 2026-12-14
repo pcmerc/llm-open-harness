@@ -31,6 +31,8 @@ type Model struct {
 	Cache bool
 	// Media lists the file kinds chat users may attach ("image", "pdf").
 	Media []string
+	// Local: the provider runs on your own hardware or network.
+	Local bool
 }
 
 // AllowedFor reports whether role may use this model.
@@ -75,14 +77,16 @@ func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
 		r.providers[pc.Name] = llm.WithRetry(p, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second})
 	}
 	ptype := map[string]string{}
+	local := map[string]bool{}
 	for _, pc := range cfg.Providers {
 		ptype[pc.Name] = pc.Type
+		local[pc.Name] = pc.IsLocal()
 	}
 	for _, mc := range cfg.Models {
 		// Prompt caching is opt-in per model (prompt_cache: true).
 		cache := mc.PromptCache != nil && *mc.PromptCache
 		media := config.ModelAttachments(mc, ptype[mc.Provider])
-		r.models[mc.Alias] = Model{ModelConfig: mc, Provider: r.providers[mc.Provider], Cache: cache, Media: media}
+		r.models[mc.Alias] = Model{ModelConfig: mc, Provider: r.providers[mc.Provider], Cache: cache, Media: media, Local: local[mc.Provider]}
 		r.order = append(r.order, mc.Alias)
 	}
 	return r, nil

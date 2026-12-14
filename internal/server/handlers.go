@@ -148,11 +148,20 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		DefaultEffort string   `json:"default_effort,omitempty"`
 		Tools         bool     `json:"tools"`       // false: answers in text only
 		Attachments   []string `json:"attachments"` // file kinds chat may attach
+		// ReadByVision lists the kinds the chat vision model reads for it
+		// (image: pictures; pdf: scanned PDFs).
+		ReadByVision []string `json:"read_by_vision"`
+		Local        bool     `json:"local"`
 	}
 	out := []m{}
 	for _, x := range s.Models.Models() {
 		if x.AllowedFor(role) {
-			out = append(out, m{x.Alias, x.ModelConfig.Provider, x.Model, x.ContextWindow, orEmpty(x.Efforts), x.DefaultEffort, x.ToolsEnabled(), orEmpty(x.Media)})
+			var vision []string
+			if s.Chat != nil && !s.Cfg.Chat.Disabled {
+				vision = s.Chat.Vision.Kinds(x)
+			}
+			out = append(out, m{x.Alias, x.ModelConfig.Provider, x.Model, x.ContextWindow, orEmpty(x.Efforts), x.DefaultEffort,
+				x.ToolsEnabled(), orEmpty(x.Media), orEmpty(vision), x.Local})
 		}
 	}
 	writeJSON(w, 200, out)

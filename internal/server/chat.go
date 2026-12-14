@@ -44,6 +44,17 @@ func (s *Server) newChatRunner() *chat.Runner {
 	if !c.WebFetch.Disabled {
 		r.Fetcher = chat.NewFetcher(c.WebFetch.MaxBytes, c.WebFetch.MaxChars, c.WebFetch.Timeout)
 	}
+	if v := c.Vision; v.Model != "" {
+		if m, ok := s.Models.Model(v.Model); ok {
+			d := &chat.Describer{Model: m, CloudForLocal: v.CloudForLocal, MaxPages: v.MaxPages, Timeout: v.Timeout}
+			if v.ScannedPDFs() {
+				if d.Render = chat.PDFRenderer(); d.Render == nil {
+					slog.Warn("chat.vision: pdftoppm (poppler-utils) isn't installed, so scanned PDFs can't be read; pictures still can")
+				}
+			}
+			r.Vision = d
+		}
+	}
 	return r
 }
 
@@ -285,7 +296,8 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		// Text read from a file works with every model; otherwise the
 		// model has to take the file itself.
-		if kind := llm.MediaKind(a.MediaType); a.Text == "" && !slices.Contains(model.Media, kind) {
+		// Pictures and scanned PDFs may be read by the vision model.
+		if kind := llm.MediaKind(a.MediaType); a.Text == "" && !slices.Contains(model.Media, kind) && !slices.Contains(s.Chat.Vision.Kinds(model), kind) {
 			msg := fmt.Sprintf("%s can't read %s files; pick another model or remove %q", model.Alias, kindName(kind), a.Name)
 			if kind == llm.MediaPDF {
 				msg = fmt.Sprintf("no text was found in %q (it may be scanned pages) and %s can't read PDF files; pick another model or remove it", a.Name, model.Alias)

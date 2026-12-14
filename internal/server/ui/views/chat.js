@@ -54,7 +54,10 @@ function composer(opts) {
   const attRow = el("div", { class: "att-row" });
   const fileInput = el("input", { type: "file", multiple: true, hidden: true });
   const kinds = () => (model && model.attachments) || [];
-  const seesImages = () => kinds().includes("image");
+  // The vision model reads pictures (and scanned PDFs) for models that can't.
+  const viaVision = () => (model && model.read_by_vision) || [];
+  const seesImages = () => kinds().includes("image") || viaVision().includes("image");
+  const readsScans = () => kinds().includes("pdf") || viaVision().includes("pdf");
   const docTypes = settings.document_types || [];
   const accept = () => [...(seesImages() ? IMAGE_TYPES : []), ...docTypes];
   const canAttach = (f) => (IMAGE_TYPES.includes(f.type) ? seesImages() : docTypes.includes(extOf(f.name)) || f.type === "application/pdf");
@@ -69,13 +72,17 @@ function composer(opts) {
     const a = accept();
     fileInput.setAttribute("accept", a.join(","));
     attachBtn.disabled = !a.length || busy;
-    attachBtn.title = seesImages() ? "Attach images or documents" : "Attach documents (this model can't see images)";
+    attachBtn.title = !seesImages() ? "Attach documents (this model can't see images)"
+      : kinds().includes("image") ? "Attach images or documents" : "Attach images or documents (a vision model describes images for this model)";
     effortSel.replaceChildren(el("option", { value: "", text: "Default effort" }), ...((model && model.efforts) || []).map((e) => el("option", { value: e, text: effortName(e) })));
     effortSel.value = model && model.efforts && model.efforts.includes(effort) ? effort : "";
     effortSel.hidden = !(model && model.efforts && model.efforts.length);
     sendBtn.hidden = busy;
     stopBtn.hidden = !busy;
-    for (const x of atts) x.node.classList.toggle("bad", !!x.info && IMAGE_TYPES.includes(x.info.media_type) && !seesImages());
+    for (const x of atts) {
+      const scan = !!x.info && x.info.media_type === "application/pdf" && !x.info.read;
+      x.node.classList.toggle("bad", !!x.info && ((IMAGE_TYPES.includes(x.info.media_type) && !seesImages()) || (scan && !readsScans())));
+    }
   };
   if (model) modelSel.value = model.alias;
   modelSel.addEventListener("change", () => { model = models.find((m) => m.alias === modelSel.value); refreshTools(); if (opts.onModel) opts.onModel(model.alias); });
@@ -104,6 +111,11 @@ function composer(opts) {
         x.info = await api("POST", `/v1/chat/attachments?name=${seg(f.name.replace(/[\\/]/g, "_").slice(0, 200) || "file")}`, f);
         x.status = "ready";
         x.node.classList.remove("uploading");
+        if (x.info.media_type === "application/pdf" && !x.info.read) {
+          x.node.querySelector(".muted").textContent = `${fmtSize(f.size)} · no text found`;
+          x.node.title = "No text was found (it may be scanned pages). Models that read PDFs, or the vision model, can still read it.";
+        }
+        refreshTools();
       } catch (e) {
         x.status = "error";
         x.node.classList.replace("uploading", "bad");
@@ -326,7 +338,8 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
       return el("a", { href, target: "_blank", rel: "noopener", class: "att-img-link", title: a.name },
         el("img", { src: href, alt: a.name, class: "att-img", loading: "lazy" }));
     }
-    const meta = [a.pages ? `${a.pages} page${a.pages === 1 ? "" : "s"}` : "", fmtSize(a.size), a.read ? "" : "no text found"].filter(Boolean).join(" · ");
+    const meta = [a.pages ? `${a.pages} page${a.pages === 1 ? "" : "s"}` : "", fmtSize(a.size),
+      a.read === "vision" ? "read by a vision model" : a.read ? "" : "no text found"].filter(Boolean).join(" · ");
     return el("a", { href, class: "att-chip", title: `Download ${a.name}` }, icon("file"), el("span", { class: "att-name", text: a.name }), el("span", { class: "muted sm", text: meta }));
   })) : null;
 
@@ -352,6 +365,11 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
     if (p.name === "memory_delete") {
       return el("div", { class: `tool-line ${p.status}` }, icon("brain"), el("a", { href: "#/chat/memory", text: p.status === "done" ? "Removed a memory" : "Memory not removed" }),
         p.status === "error" && p.detail ? el("span", { class: "muted", text: ` (${p.detail})` }) : null);
+    }
+    if (p.name === "read_file") {
+      const label = p.status === "running" ? "Reading" : p.status === "error" ? "Couldn't read" : "Read";
+      return el("div", { class: `tool-line ${p.status}` }, icon("eye"), el("span", { text: `${label} ${p.content || "a file"} with the vision model` }),
+        p.status === "error" && p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
     }
     return el("div", { class: `tool-line ${p.status}` }, icon("plug"), el("span", { text: p.name }));
   };

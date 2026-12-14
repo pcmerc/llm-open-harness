@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -321,5 +322,48 @@ func TestDeployConfigs(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "x")
 	if _, err := Parse([]byte(cm.Data["harness.yaml"])); err != nil {
 		t.Fatalf("kubernetes configmap: %v", err)
+	}
+}
+
+func TestProviderLocal(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		p    ProviderConfig
+		want bool
+	}{
+		{ProviderConfig{Type: "ollama"}, true},
+		{ProviderConfig{Type: "vllm"}, true},
+		{ProviderConfig{Type: "openai", BaseURL: "https://gpu-box.internal/v1"}, true},
+		{ProviderConfig{Type: "openai", BaseURL: "https://gpu-box/v1"}, true},
+		{ProviderConfig{Type: "openai", BaseURL: "http://192.168.1.20:8000/v1"}, true},
+		{ProviderConfig{Type: "openai", BaseURL: "http://[fd00::5]:8000/v1"}, true},
+		{ProviderConfig{Type: "openai"}, false},
+		{ProviderConfig{Type: "openai", BaseURL: "https://api.together.xyz/v1"}, false},
+		{ProviderConfig{Type: "ollama", BaseURL: "https://ollama.com"}, false},
+		{ProviderConfig{Type: "openai", BaseURL: "https://8.8.8.8/v1"}, false},
+		{ProviderConfig{Type: "anthropic"}, false},
+		{ProviderConfig{Type: "bedrock", Local: &yes}, true},
+		{ProviderConfig{Type: "ollama", Local: &no}, false},
+	} {
+		if got := tc.p.IsLocal(); got != tc.want {
+			t.Errorf("%+v: local %v, want %v", tc.p, got, tc.want)
+		}
+	}
+}
+
+func TestChatVisionConfig(t *testing.T) {
+	base := "providers: [{name: o, type: ollama}]\nmodels: [{alias: eyes, provider: o, model: gemma3, attachments: [image]}, {alias: text, provider: o, model: qwen}]\n"
+	c, err := Parse([]byte(base + "chat: {vision: {model: eyes}}"))
+	if err != nil || c.Chat.Vision.MaxPages != 20 || c.Chat.Vision.Timeout != 2*time.Minute || !c.Chat.Vision.ScannedPDFs() {
+		t.Fatalf("defaults: %+v %v", c.Chat.Vision, err)
+	}
+	for name, y := range map[string]string{
+		"unknown model": "chat: {vision: {model: nope}}",
+		"blind model":   "chat: {vision: {model: text}}",
+		"too many":      "chat: {vision: {model: eyes, max_pages: 500}}",
+	} {
+		if _, err := Parse([]byte(base + y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

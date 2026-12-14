@@ -342,7 +342,7 @@
       "rows": [
        [
         "Paper clip",
-        "Attach files, also by pasting or dropping them on the message box. **Documents** work with every model, local or cloud: PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument text (.odt), EPUB, email (.eml), web pages and text files (.txt, .md, .csv, .json, code and the like). Their text is read once when you attach them; a long document is cut to the passages that best match your message, so it fits small local models too. Models that read PDFs or images themselves get the file instead. **Images** need a model that can see them. Scanned PDFs have no text to read. Limits: the server's size per file and files per message."
+        "Attach files, also by pasting or dropping them on the message box. **Documents** work with every model, local or cloud: PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument text (.odt), EPUB, email (.eml), web pages and text files (.txt, .md, .csv, .json, code and the like). Their text is read once when you attach them; a long document is cut to the passages that best match your message, so it fits small local models too. Models that read PDFs or images themselves get the file instead. **Images** go to models that can see them. For models that can't, the server's vision model (if your administrator set one up) reads them first, and the answer shows a **Read … with the vision model** line; it also reads **scanned PDFs**, which have no text of their own. Its reading is kept with the file and reused. Limits: the server's size per file and files per message."
        ],
        [
         "Model",
@@ -391,7 +391,7 @@
      "h": "Documents"
     },
     {
-     "p": "An attached document shows as a card with its name, pages and size; click it to download the original. If no text could be read (for example a scanned PDF), the card says **no text found**. Documents are only read, never opened or run: the server's own reader extracts the text, and downloads always save the file rather than opening it in the browser."
+     "p": "An attached document shows as a card with its name, pages and size; click it to download the original. If no text could be read (for example a scanned PDF), the card says **no text found** until a vision model reads it; then it says **read by a vision model**. To keep files sent to a local model on your own hardware, a cloud vision model only reads them if your administrator allows it. Documents are only read, never opened or run: the server's own reader extracts the text, and downloads always save the file rather than opening it in the browser."
     },
     {
      "h": "Privacy"
@@ -1166,6 +1166,10 @@
         "Allow plain http to a non-loopback base_url, e.g. a GPU box or a Compose service on a trusted private network. Prompts, code, tool output and any API key then cross the network unencrypted, and the server logs a warning at startup. Refused with an https base_url. Default false."
        ],
        [
+        "providers[].local",
+        "Whether the provider runs on your own hardware or network. Unset, it is worked out: hosted APIs (anthropic, bedrock, vertex, vertex-claude, langchain) are cloud; others are local when base_url is on a loopback or private address, or a name like `localhost`, `*.local`, `*.internal`, `*.lan` or a bare host name (openai without base_url is cloud). Set it when the guess is wrong, for example `local: false` for a hosted server on a private link. Chat uses it to keep files from local chats off cloud vision models."
+       ],
+       [
         "providers[].stream_usage",
         "OpenAI-compatible types only. Ask for token usage in streamed replies (`stream_options.include_usage`). Default true; set false for a server that rejects it, at the cost of token usage not being counted for streamed calls."
        ],
@@ -1424,6 +1428,26 @@
        [
         "chat.projects.max_total_bytes",
         "Text across one Chat project's knowledge files, which are added to every chat in the project. Default 2 MiB."
+       ],
+       [
+        "chat.vision.model",
+        "Alias of a vision model (one whose models[].attachments includes image, for example gemma3 on Ollama) that reads pictures and scanned PDF pages for Chat models that can't. Its reading is stored with the file, encrypted like it, and reused by later answers and other models. Empty (the default) turns this off. It serves every user, whatever its allowed_roles; its tokens count toward the user's daily budget."
+       ],
+       [
+        "chat.vision.cloud_for_local",
+        "Let a cloud vision model read files from chats with a local model (see providers[].local). Off by default, so files sent to a local model stay on your own hardware; with a local vision model this setting doesn't matter."
+       ],
+       [
+        "chat.vision.max_pages",
+        "Most pages of one scanned PDF the vision model reads. Default 20, at most 200; the model is told when pages were left out."
+       ],
+       [
+        "chat.vision.read_scanned_pdfs",
+        "Read PDFs that have no text (scanned pages) by turning their pages into pictures with pdftoppm (poppler-utils) for the vision model. Default true; pdftoppm then runs on uploaded PDFs, one page at a time, in a private temporary folder, with no API keys in its environment and a one-minute limit per page. Without pdftoppm installed, only pictures are read (the server logs a warning)."
+       ],
+       [
+        "chat.vision.timeout",
+        "Time limit for the vision model reading one picture or page. Default 2m."
        ],
        [
         "mail.smtp_host",
@@ -1833,6 +1857,7 @@
       "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive`, `workspace.upload_archive_failed`, `workspace.download_archive_failed`",
       "`chat.delete` (a chat and its messages were deleted)",
       "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, otherwise the model's web_fetch tool; and whether it worked)",
+      "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
       "`chat.memory.save`, `chat.memory.update`, `chat.memory.delete`, `chat.memory.clear` (`by`: user or model), `chat.memory.settings` (a user turned their memory on or off)",
       "`chat_project.create`, `chat_project.update`, `chat_project.delete`"
      ]
@@ -1907,7 +1932,7 @@
        ],
        [
         "GET /v1/models",
-        "Models the caller may use, with their effort levels (efforts, default_effort)."
+        "Models the caller may use, with their effort levels (efforts, default_effort), whether they take tools, the file kinds Chat may attach for them (attachments), the kinds the chat vision model reads for them (read_by_vision) and whether they run on your own hardware (local)."
        ],
        [
         "GET /v1/apikeys",
