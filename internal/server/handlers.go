@@ -146,12 +146,13 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		ContextWindow int      `json:"context_window"`
 		Efforts       []string `json:"efforts"`
 		DefaultEffort string   `json:"default_effort,omitempty"`
-		Tools         bool     `json:"tools"` // false: answers in text only
+		Tools         bool     `json:"tools"`       // false: answers in text only
+		Attachments   []string `json:"attachments"` // file kinds chat may attach
 	}
 	out := []m{}
 	for _, x := range s.Models.Models() {
 		if x.AllowedFor(role) {
-			out = append(out, m{x.Alias, x.ModelConfig.Provider, x.Model, x.ContextWindow, orEmpty(x.Efforts), x.DefaultEffort, x.ToolsEnabled()})
+			out = append(out, m{x.Alias, x.ModelConfig.Provider, x.Model, x.ContextWindow, orEmpty(x.Efforts), x.DefaultEffort, x.ToolsEnabled(), orEmpty(x.Media)})
 		}
 	}
 	writeJSON(w, 200, out)

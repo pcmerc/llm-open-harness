@@ -239,6 +239,69 @@ type ModelConfig struct {
 	// for a model or server without tool calling: it can then only answer
 	// in text (no commands, no file edits).
 	Tools *bool `yaml:"tools"`
+	// Attachments lists the file kinds chat users may attach for this model
+	// ("image", "pdf"). Unset uses the provider type's default
+	// (DefaultAttachments); an empty list turns attachments off.
+	Attachments *[]string `yaml:"attachments"`
+}
+
+// attachmentKinds lists, per provider type, the file kinds its adapter can
+// send. Local OpenAI-compatible servers take images (vision models) only.
+var attachmentKinds = map[string][]string{
+	"anthropic":     {"image", "pdf"},
+	"vertex-claude": {"image", "pdf"},
+	"bedrock":       {"image", "pdf"},
+	"openai":        {"image", "pdf"},
+	"vertex":        {"image"},
+	"ollama":        {"image"},
+}
+
+// defaultAttachments are on without configuration: hosted APIs whose
+// current models take them. Local servers and models vary, so they are
+// opt-in there.
+var defaultAttachments = map[string][]string{
+	"anthropic":     {"image", "pdf"},
+	"vertex-claude": {"image", "pdf"},
+	"bedrock":       {"image", "pdf"},
+	"openai":        {"image", "pdf"},
+	"vertex":        {"image"},
+}
+
+// AttachmentKinds returns the file kinds a provider type can send.
+func AttachmentKinds(providerType string) []string {
+	if _, ok := LocalPresets[providerType]; ok {
+		return []string{"image"}
+	}
+	return attachmentKinds[providerType]
+}
+
+// ModelAttachments resolves the kinds users may attach for model m.
+func ModelAttachments(m ModelConfig, providerType string) []string {
+	if m.Attachments != nil {
+		return slices.Clone(*m.Attachments)
+	}
+	return slices.Clone(defaultAttachments[providerType])
+}
+
+func validateAttachments(m ModelConfig, providerType string) error {
+	if m.Attachments == nil {
+		return nil
+	}
+	allowed := AttachmentKinds(providerType)
+	seen := map[string]bool{}
+	for _, k := range *m.Attachments {
+		if !slices.Contains(allowed, k) {
+			if len(allowed) == 0 {
+				return fmt.Errorf("config: model %q: provider type %q can't send attachments; remove attachments", m.Alias, providerType)
+			}
+			return fmt.Errorf("config: model %q: attachment kind %q is not one of %s for %s", m.Alias, k, strings.Join(allowed, ", "), providerType)
+		}
+		if seen[k] {
+			return fmt.Errorf("config: model %q: duplicate attachment kind %q", m.Alias, k)
+		}
+		seen[k] = true
+	}
+	return nil
 }
 
 // effortLevels lists, per provider type, the effort values its adapter sends:
@@ -676,6 +739,9 @@ func (c *Config) Validate() error {
 			}
 		}
 		if err := validateEfforts(m, ptype[m.Provider]); err != nil {
+			return err
+		}
+		if err := validateAttachments(m, ptype[m.Provider]); err != nil {
 			return err
 		}
 	}

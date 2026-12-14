@@ -29,6 +29,8 @@ type Model struct {
 	Provider llm.Provider
 	// Cache is the resolved prompt-cache setting.
 	Cache bool
+	// Media lists the file kinds chat users may attach ("image", "pdf").
+	Media []string
 }
 
 // AllowedFor reports whether role may use this model.
@@ -72,10 +74,15 @@ func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
 		}
 		r.providers[pc.Name] = llm.WithRetry(p, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second})
 	}
+	ptype := map[string]string{}
+	for _, pc := range cfg.Providers {
+		ptype[pc.Name] = pc.Type
+	}
 	for _, mc := range cfg.Models {
 		// Prompt caching is opt-in per model (prompt_cache: true).
 		cache := mc.PromptCache != nil && *mc.PromptCache
-		r.models[mc.Alias] = Model{ModelConfig: mc, Provider: r.providers[mc.Provider], Cache: cache}
+		media := config.ModelAttachments(mc, ptype[mc.Provider])
+		r.models[mc.Alias] = Model{ModelConfig: mc, Provider: r.providers[mc.Provider], Cache: cache, Media: media}
 		r.order = append(r.order, mc.Alias)
 	}
 	return r, nil

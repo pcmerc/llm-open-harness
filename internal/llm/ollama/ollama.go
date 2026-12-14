@@ -3,6 +3,7 @@ package ollama
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -44,6 +45,8 @@ type message struct {
 	Content   string     `json:"content"`
 	ToolCalls []toolCall `json:"tool_calls,omitempty"`
 	ToolName  string     `json:"tool_name,omitempty"`
+	// Images holds base64 images for vision models (user messages only).
+	Images []string `json:"images,omitempty"`
 	// Thinking is the reasoning of thinking models (read only; never sent).
 	Thinking string `json:"thinking,omitempty"`
 }
@@ -111,6 +114,7 @@ func buildRequest(req llm.Request) request {
 			continue
 		}
 		var text strings.Builder
+		var images []string
 		for _, b := range m.Content {
 			switch b.Type {
 			case llm.BlockToolResult:
@@ -121,10 +125,20 @@ func buildRequest(req llm.Request) request {
 				r.Messages = append(r.Messages, message{Role: "tool", Content: out, ToolName: idToName[b.ToolUseID]})
 			case llm.BlockText:
 				text.WriteString(b.Text)
+			case llm.BlockMedia:
+				// Ollama takes images only; other files become a note.
+				if llm.MediaKind(b.MediaType) == llm.MediaImage {
+					images = append(images, base64.StdEncoding.EncodeToString(b.MediaData))
+				} else {
+					if text.Len() > 0 {
+						text.WriteString("\n")
+					}
+					text.WriteString(llm.MediaPlaceholder(b))
+				}
 			}
 		}
-		if text.Len() > 0 {
-			r.Messages = append(r.Messages, message{Role: "user", Content: text.String()})
+		if text.Len() > 0 || len(images) > 0 {
+			r.Messages = append(r.Messages, message{Role: "user", Content: text.String(), Images: images})
 		}
 	}
 

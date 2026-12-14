@@ -10,6 +10,7 @@ package openai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -66,8 +67,9 @@ type toolCall struct {
 }
 
 type message struct {
-	Role       string     `json:"role"`
-	Content    *string    `json:"content"`
+	Role string `json:"role"`
+	// Content is a *string, or []contentPart for a user message with media.
+	Content    any        `json:"content"`
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	// Reasoning as returned by vLLM, llama.cpp, SGLang and DeepSeek
@@ -129,13 +131,53 @@ func (u usage) neutral() llm.Usage {
 
 type response struct {
 	Choices []struct {
-		Message      message `json:"message"`
-		FinishReason string  `json:"finish_reason"`
+		Message      respMessage `json:"message"`
+		FinishReason string      `json:"finish_reason"`
 	} `json:"choices"`
 	Usage usage `json:"usage"`
 }
 
+// respMessage is a message in a response; its content is always text.
+type respMessage struct {
+	Content          *string    `json:"content"`
+	ToolCalls        []toolCall `json:"tool_calls,omitempty"`
+	ReasoningContent *string    `json:"reasoning_content,omitempty"`
+	Reasoning        *string    `json:"reasoning,omitempty"`
+}
+
 func strp(s string) *string { return &s }
+
+// contentPart is one part of a multi-part user message.
+type contentPart struct {
+	Type     string    `json:"type"`
+	Text     string    `json:"text,omitempty"`
+	ImageURL *imageURL `json:"image_url,omitempty"`
+	File     *filePart `json:"file,omitempty"`
+}
+
+type imageURL struct {
+	URL string `json:"url"`
+}
+
+type filePart struct {
+	Filename string `json:"filename"`
+	FileData string `json:"file_data"`
+}
+
+func dataURL(b llm.ContentBlock) string {
+	return "data:" + b.MediaType + ";base64," + base64.StdEncoding.EncodeToString(b.MediaData)
+}
+
+// mediaPart converts an attached image (image_url) or PDF (file).
+func mediaPart(b llm.ContentBlock) contentPart {
+	switch llm.MediaKind(b.MediaType) {
+	case llm.MediaImage:
+		return contentPart{Type: "image_url", ImageURL: &imageURL{URL: dataURL(b)}}
+	case llm.MediaPDF:
+		return contentPart{Type: "file", File: &filePart{Filename: b.MediaName, FileData: dataURL(b)}}
+	}
+	return contentPart{Type: "text", Text: llm.MediaPlaceholder(b)}
+}
 
 func buildRequest(req llm.Request) request {
 	r := request{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature, ReasonEffort: req.Effort}
@@ -165,7 +207,9 @@ func buildRequest(req llm.Request) request {
 			r.Messages = append(r.Messages, am)
 		case llm.RoleUser:
 			// Tool results become role=tool messages; text stays role=user.
+			// With media the user message is a list of parts.
 			var text strings.Builder
+			var parts []contentPart
 			for _, b := range m.Content {
 				switch b.Type {
 				case llm.BlockToolResult:
@@ -176,9 +220,17 @@ func buildRequest(req llm.Request) request {
 					r.Messages = append(r.Messages, message{Role: "tool", ToolCallID: b.ToolUseID, Content: strp(out)})
 				case llm.BlockText:
 					text.WriteString(b.Text)
+				case llm.BlockMedia:
+					parts = append(parts, mediaPart(b))
 				}
 			}
-			if text.Len() > 0 {
+			switch {
+			case len(parts) > 0:
+				if text.Len() > 0 {
+					parts = append([]contentPart{{Type: "text", Text: text.String()}}, parts...)
+				}
+				r.Messages = append(r.Messages, message{Role: "user", Content: parts})
+			case text.Len() > 0:
 				r.Messages = append(r.Messages, message{Role: "user", Content: strp(text.String())})
 			}
 		}

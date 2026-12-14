@@ -77,10 +77,19 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 
 // forBridge drops reasoning and thought blocks: the bridge only uses text,
 // tool use and tool results, and reasoning is never sent back to a model.
+// Attached files become a text placeholder.
 func forBridge(msgs []llm.Message) []llm.Message {
 	out := make([]llm.Message, 0, len(msgs))
 	for _, m := range llm.StripReasoning(msgs) {
-		out = append(out, llm.Message{Role: m.Role, Content: llm.WithoutThoughts(m.Content)})
+		blocks := llm.WithoutThoughts(m.Content)
+		content := make([]llm.ContentBlock, 0, len(blocks))
+		for _, b := range blocks {
+			if b.Type == llm.BlockMedia {
+				b = llm.ContentBlock{Type: llm.BlockText, Text: llm.MediaPlaceholder(b)}
+			}
+			content = append(content, b)
+		}
+		out = append(out, llm.Message{Role: m.Role, Content: content})
 	}
 	return out
 }

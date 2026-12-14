@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 )
@@ -91,6 +92,66 @@ type block struct {
 	ToolUse          *toolUse        `json:"toolUse,omitempty"`
 	ToolResult       *toolResult     `json:"toolResult,omitempty"`
 	CachePoint       *cachePoint     `json:"cachePoint,omitempty"`
+	Image            *mediaBlock     `json:"image,omitempty"`
+	Document         *mediaBlock     `json:"document,omitempty"`
+}
+
+// mediaBlock is a Converse image or document block. Bytes are base64 in JSON.
+type mediaBlock struct {
+	Format string `json:"format"`
+	Name   string `json:"name,omitempty"`
+	Source struct {
+		Bytes []byte `json:"bytes"`
+	} `json:"source"`
+}
+
+// mediaToBlock converts an attached image or PDF; anything else becomes a
+// text placeholder.
+func mediaToBlock(b llm.ContentBlock) block {
+	mb := &mediaBlock{}
+	mb.Source.Bytes = b.MediaData
+	switch llm.MediaKind(b.MediaType) {
+	case llm.MediaImage:
+		mb.Format = strings.TrimPrefix(b.MediaType, "image/")
+		if mb.Format == "jpg" {
+			mb.Format = "jpeg"
+		}
+		return block{Image: mb}
+	case llm.MediaPDF:
+		mb.Format = "pdf"
+		mb.Name = documentName(b.MediaName)
+		return block{Document: mb}
+	}
+	t := llm.MediaPlaceholder(b)
+	return block{Text: &t}
+}
+
+// documentName makes a Converse document name: letters, digits, single
+// spaces, hyphens, parentheses and square brackets only, at most 100 chars.
+// The name is also a prompt-injection surface, so nothing else gets through.
+func documentName(name string) string {
+	name = strings.TrimSuffix(name, ".pdf")
+	var sb strings.Builder
+	space := false
+	for _, r := range name {
+		ok := r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-()[]", r))
+		switch {
+		case ok:
+			sb.WriteRune(r)
+			space = false
+		case !space && sb.Len() > 0:
+			sb.WriteByte(' ')
+			space = true
+		}
+		if sb.Len() >= 100 {
+			break
+		}
+	}
+	out := strings.TrimSpace(sb.String())
+	if out == "" {
+		out = "document"
+	}
+	return out
 }
 
 type message struct {
@@ -211,6 +272,10 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Response
 					tr.Status = "error"
 				}
 				wm.Content = append(wm.Content, block{ToolResult: tr})
+			case llm.BlockMedia:
+				if m.Role == llm.RoleUser {
+					wm.Content = append(wm.Content, mediaToBlock(b))
+				}
 			}
 		}
 		if len(wm.Content) > 0 {

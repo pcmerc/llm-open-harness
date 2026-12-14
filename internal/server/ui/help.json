@@ -1073,6 +1073,10 @@
         "Offer tools to the model. Default true. Set false for a model that can't call tools (many small local models): it gets no tools, the system prompt says so, and earlier tool calls in the session are sent as text. Shown as *(text only)* in the model picker."
        ],
        [
+        "models[].attachments",
+        "File kinds Chat users may attach when using this model: image (PNG, JPEG, GIF, WebP) and pdf. Unset uses the provider type's default: image and pdf for anthropic, vertex-claude, bedrock and openai; image for vertex (Gemini); none for ollama, the local presets and langchain. An empty list turns attachments off. Allowed values: image and pdf for anthropic, vertex-claude, bedrock and openai; image for vertex, ollama and the local presets (vision models only); langchain takes none. Set it to what the model really accepts: a model without vision rejects images. Attachments are only offered in Chat."
+       ],
+       [
         "models[].default_effort",
         "Level sent when a session hasn't picked one; must be in efforts. Empty leaves the provider's own default."
        ],

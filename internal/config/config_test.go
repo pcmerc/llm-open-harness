@@ -118,6 +118,33 @@ func TestModelEfforts(t *testing.T) {
 	}
 }
 
+func TestModelAttachments(t *testing.T) {
+	prov := "providers: [{name: c, type: anthropic, api_key_env: K}, {name: l, type: ollama}, {name: v, type: vllm}, {name: x, type: langchain, base_url: \"http://127.0.0.1:8001\"}]\n"
+	cfg, err := Parse([]byte(prov + "models: [{alias: a, provider: c, model: m}, {alias: off, provider: c, model: m, attachments: []}, {alias: o, provider: l, model: m}, {alias: ov, provider: l, model: m, attachments: [image]}, {alias: vv, provider: v, model: m, attachments: [image]}]\n"))
+	if err != nil {
+		t.Fatalf("valid attachments rejected: %v", err)
+	}
+	ptype := map[string]string{"c": "anthropic", "l": "ollama", "v": "vllm"}
+	want := map[string]string{"a": "image,pdf", "off": "", "o": "", "ov": "image", "vv": "image"}
+	for _, m := range cfg.Models {
+		if got := strings.Join(ModelAttachments(m, ptype[m.Provider]), ","); got != want[m.Alias] {
+			t.Errorf("%s: attachments %q, want %q", m.Alias, got, want[m.Alias])
+		}
+	}
+	bad := map[string]string{
+		"unknown kind":     "models: [{alias: a, provider: c, model: m, attachments: [video]}]\n",
+		"duplicate":        "models: [{alias: a, provider: c, model: m, attachments: [pdf, pdf]}]\n",
+		"ollama pdf":       "models: [{alias: a, provider: l, model: m, attachments: [pdf]}]\n",
+		"local preset pdf": "models: [{alias: a, provider: v, model: m, attachments: [pdf]}]\n",
+		"langchain":        "models: [{alias: a, provider: x, model: m, attachments: [image]}]\n",
+	}
+	for name, y := range bad {
+		if _, err := Parse([]byte(prov + y)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
 func TestEncryptionConfig(t *testing.T) {
 	bad := map[string]string{
 		"previous without key": "encryption: {previous_key_envs: [OLD]}\n",

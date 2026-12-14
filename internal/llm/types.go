@@ -33,7 +33,34 @@ const (
 	// BlockReasoning is a provider's reasoning block (Claude's thinking and
 	// redacted_thinking), kept so it can be sent back unchanged.
 	BlockReasoning BlockType = "reasoning"
+	// BlockMedia is an image or a PDF the user attached. It is only built
+	// for a request (the bytes are not stored in message content) and only
+	// in user messages.
+	BlockMedia BlockType = "media"
 )
+
+// Kinds of media a model accepts (models[].attachments).
+const (
+	MediaImage = "image"
+	MediaPDF   = "pdf"
+)
+
+// MediaKind returns MediaImage or MediaPDF for a supported media type, or "".
+func MediaKind(mediaType string) string {
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return MediaImage
+	case "application/pdf":
+		return MediaPDF
+	}
+	return ""
+}
+
+// MediaPlaceholder is the text an adapter sends instead of media it can't
+// pass to its API.
+func MediaPlaceholder(b ContentBlock) string {
+	return fmt.Sprintf("[attached file %q (%s) can't be shown to this model]", b.MediaName, b.MediaType)
+}
 
 // ReasoningAnthropic marks reasoning in the Messages API format, as returned
 // by the Claude API and Vertex AI. Other adapters don't send it.
@@ -67,6 +94,11 @@ type ContentBlock struct {
 	// ReasoningContext fingerprints the request prefix the block was produced
 	// under (provider, system prompt, tools, summary); set by the agent.
 	ReasoningContext string `json:"reasoning_context,omitempty"`
+
+	// Media (user). MediaType is one MediaKind accepts.
+	MediaType string `json:"media_type,omitempty"`
+	MediaName string `json:"media_name,omitempty"`
+	MediaData []byte `json:"media_data,omitempty"`
 }
 
 // Message is a single conversational turn.

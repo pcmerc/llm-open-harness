@@ -83,6 +83,9 @@ models:
      efforts: [minimal, low, medium, high]}
   - {alias: qwen-local, provider: local-ollama, model: "qwen3:32b", context_window: 32000}
   - {alias: llama-vllm, provider: local-vllm, model: meta-llama/Llama-3.1-8B-Instruct, context_window: 32768}
+  # attachments: file kinds Chat may attach (image, pdf). Unset = the provider type's default
+  # (image+pdf for hosted Claude, Bedrock and OpenAI; image for Gemini; none for local servers).
+  - {alias: llava, provider: local-ollama, model: "llava:13b", context_window: 32000, attachments: [image]}
   # tools: false for a model that can't call tools: plain chat, no tools offered.
   - {alias: gemma-chat, provider: local-ollama, model: "gemma3:4b", tools: false}
   # prompt_cache: off by default; true turns it on (anthropic, vertex-claude, and Bedrock models that support it).
