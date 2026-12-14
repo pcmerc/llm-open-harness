@@ -329,7 +329,7 @@ func (s *Store) UpdateSession(ctx context.Context, x *Session) error {
 
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	// Explicit child deletes: MySQL ignores inline REFERENCES clauses.
-	for _, t := range []string{"messages", "events", "approvals", "session_shares", "queued_messages"} {
+	for _, t := range []string{"messages", "events", "approvals", "session_shares", "queued_messages", "session_repos"} {
 		if _, err := s.exec(ctx, `DELETE FROM `+t+` WHERE session_id=?`, id); err != nil {
 			return err
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/egress"
+	"github.com/pcmerc/llm-open-harness/internal/gitrepo"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -66,10 +67,40 @@ func (s *Server) validateRunConfig(role string, verify, autoApprove, disabled []
 			if t == agent.WebSearchName && s.Runner.Search != nil {
 				continue
 			}
+			if s.Cfg.Git.Enabled && slices.Contains(GitToolNames, t) {
+				continue
+			}
 			if _, ok := s.Runner.Tools.Get(t, role); !ok {
 				return "unknown tool " + t
 			}
 		}
+	}
+	return ""
+}
+
+// validateProjectRepo checks a project's default repository: a
+// configured host and an allowed name. Access is checked when a session
+// starts, with the account of whoever starts it.
+func (s *Server) validateProjectRepo(r *store.RepoSpec) string {
+	if r == nil {
+		return ""
+	}
+	if !s.Cfg.Git.Enabled {
+		return "Git repositories are turned off"
+	}
+	h, ok := s.Cfg.Git.Host(r.Host)
+	if !ok {
+		return "unknown Git host"
+	}
+	r.Repo = strings.TrimSuffix(strings.Trim(strings.TrimSpace(r.Repo), "/"), ".git")
+	if !gitrepo.ValidRepo(h.Type, r.Repo) {
+		return "repo must be owner/name"
+	}
+	if !h.RepoAllowed(r.Repo) {
+		return "this repository isn't allowed on this server"
+	}
+	if r.Branch != "" && !gitrepo.ValidBranch(r.Branch) {
+		return "invalid branch name"
 	}
 	return ""
 }
@@ -143,6 +174,9 @@ func (s *Server) applyProject(r *http.Request, p *store.Project, in projectInput
 			return msg
 		}
 		if msg := s.validateEgressHosts(in.Config.EgressHosts); msg != "" {
+			return msg
+		}
+		if msg := s.validateProjectRepo(in.Config.Repo); msg != "" {
 			return msg
 		}
 		p.Config = *in.Config

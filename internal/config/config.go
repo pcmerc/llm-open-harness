@@ -61,6 +61,7 @@ type Config struct {
 	// SCIM lets an identity provider create, update and deactivate users
 	// and fill teams through SCIM 2.0 at /scim/v2. Off by default.
 	SCIM SCIM `yaml:"scim"`
+	Git  Git  `yaml:"git"`
 }
 
 // SCIM configures SCIM 2.0 provisioning.
@@ -846,6 +847,7 @@ func (c *Config) applyDefaults() {
 	def(&c.Scheduler.MaxPerUser, 20)
 	c.Mail.applyDefaults()
 	c.Skills.applyDefaults()
+	c.Git.applyDefaults()
 	if c.Sandbox.WorkspaceRoot == "" {
 		c.Sandbox.WorkspaceRoot = "./workspaces"
 	}
@@ -911,6 +913,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: unsupported database driver %q", c.Database.Driver)
 	}
 	if err := c.validateChat(); err != nil {
+		return err
+	}
+	if err := c.validateGit(); err != nil {
 		return err
 	}
 	if err := c.validateSkills(); err != nil {

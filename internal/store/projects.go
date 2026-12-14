@@ -15,6 +15,17 @@ type ProjectConfig struct {
 	// sessions (sandbox.network: proxy). nil uses the admin list; an empty
 	// list turns network access off.
 	EgressHosts *[]string `json:"egress_hosts,omitempty"`
+	// Repo is the Git repository new sessions in the project work on
+	// (git.enabled), unless the session names its own.
+	Repo *RepoSpec `json:"repo,omitempty"`
+}
+
+// RepoSpec names a repository on a configured Git host, and optionally
+// the branch to start from (default: the repository's default branch).
+type RepoSpec struct {
+	Host   string `json:"host"`
+	Repo   string `json:"repo"`
+	Branch string `json:"branch,omitempty"`
 }
 
 // Project groups sessions and carries shared instructions and memory that

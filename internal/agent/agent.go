@@ -96,6 +96,16 @@ type Runner struct {
 	// with Search on; SearchResults is results per search.
 	Search        websearch.Searcher
 	SearchResults int
+	// Repo, when set (git.enabled), readies a session's Git repository
+	// before each run (the first run clones it) and returns the tools and
+	// instructions that go with it; nil, nil for a session without one.
+	Repo func(ctx context.Context, sess *store.Session, user *store.User, root *os.Root, rootPath string) (*RepoRun, error)
+}
+
+// RepoRun is what a session's repository adds to a run.
+type RepoRun struct {
+	Tools  []tools.Tool
+	Prompt string
 }
 
 // EgressHosts returns the project's narrowing of the admin egress list:
@@ -311,6 +321,13 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		return err
 	}
 	defer root.Close()
+	var repo *RepoRun
+	if r.Repo != nil {
+		// Before the baseline, so changes are measured from the clone.
+		if repo, err = r.Repo(ctx, sess, user, root, rootPath); err != nil {
+			return err
+		}
+	}
 	if r.Changes != nil {
 		if err := r.Changes.Ensure(sessionID, root); err != nil {
 			slog.Warn("changes baseline", "session", sessionID, "err", err)
@@ -349,6 +366,22 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		ws := &webSearchTool{s: r.Search, results: r.SearchResults}
 		opts.extra = map[string]tools.Tool{WebSearchName: ws}
 		toolSpecs = append(toolSpecs, ws.Spec())
+	}
+	if repo != nil {
+		if repo.Prompt != "" {
+			system += "\n\n" + repo.Prompt
+		}
+		for _, t := range repo.Tools {
+			name := t.Spec().Name
+			if disabled[name] {
+				continue
+			}
+			if opts.extra == nil {
+				opts.extra = map[string]tools.Tool{}
+			}
+			opts.extra[name] = t
+			toolSpecs = append(toolSpecs, t.Spec())
+		}
 	}
 	if !model.ToolsEnabled() {
 		// The model can't call tools (models[].tools: false): offer none and

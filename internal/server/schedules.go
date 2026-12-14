@@ -230,7 +230,7 @@ func (s *Server) launchScheduled(ctx context.Context, x *store.Schedule) (string
 		title := fmt.Sprintf("%s · %s", x.Name, time.Now().UTC().Format("2006-01-02 15:04 UTC"))
 		var status int
 		var msg string
-		sess, status, msg = s.newSession(ctx, owner, title, x.Model, x.ProjectID, store.SessionConfig{})
+		sess, status, msg = s.newSession(ctx, owner, title, x.Model, x.ProjectID, store.SessionConfig{}, nil)
 		if sess == nil {
 			if status == 400 {
 				_ = s.Store.DisableSchedule(ctx, x.ID, msg)
