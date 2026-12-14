@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,29 @@ type scripted struct {
 	steps []llm.Message
 	calls int
 	seen  []llm.Request
+	// pause, when set, blocks a stream after its first delta until closed.
+	pause chan struct{}
+}
+
+// Stream emits the scripted text in small pieces, so every server test also
+// exercises the streaming path.
+func (s *scripted) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc) (*llm.Response, error) {
+	resp, err := s.Complete(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	text := resp.Message.Text()
+	for i := 0; i < len(text); i += 3 {
+		fn(llm.Delta{Text: text[i:min(i+3, len(text))]})
+		if i == 0 && s.pause != nil {
+			select {
+			case <-s.pause:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	return resp, nil
 }
 
 func (s *scripted) Name() string { return "fake" }
@@ -297,5 +321,41 @@ func TestDeniedApproval(t *testing.T) {
 	blk := res[len(res)-1].Content[0]
 	if !blk.IsError || !bytes.Contains([]byte(blk.ToolOutput), []byte("denied")) {
 		t.Fatalf("model not told about denial: %+v", blk)
+	}
+}
+
+func TestStreamingDeltas(t *testing.T) {
+	e := setup(t)
+	e.model.pause = make(chan struct{})
+	answer := "Streaming answer with several chunks."
+	e.model.steps = []llm.Message{llm.TextMessage(llm.RoleAssistant, answer)}
+	var s store.Session
+	e.call(t, "alice", "POST", "/v1/sessions", map[string]any{"model": "fake"}, &s)
+	if c := e.call(t, "alice", "POST", "/v1/sessions/"+s.ID+"/messages", map[string]string{"text": "hi"}, nil); c != 202 {
+		t.Fatalf("post: %d", c)
+	}
+	// The first piece is flushed by the timer while the model is paused.
+	ev := waitFor(t, e, s.ID, agent.EvAssistantDelta, 0)
+	var d map[string]any
+	_ = json.Unmarshal(ev.Data, &d)
+	if d["text"] != answer[:3] {
+		t.Fatalf("first delta = %v", d)
+	}
+	close(e.model.pause)
+	waitFor(t, e, s.ID, agent.EvRunFinished, 0)
+
+	var evs []store.Event
+	e.call(t, "alice", "GET", "/v1/sessions/"+s.ID+"/events?after=0", nil, &evs)
+	final := ""
+	for _, ev := range evs {
+		switch ev.Type {
+		case agent.EvAssistantDelta:
+			t.Fatalf("delta events should be removed after the final message: %s", ev.Data)
+		case agent.EvAssistant:
+			final = string(ev.Data)
+		}
+	}
+	if !strings.Contains(final, answer) {
+		t.Fatalf("final message missing: %s", final)
 	}
 }

@@ -254,6 +254,11 @@
     }
     const note = (text, cls) => transcript.append(el("div", { class: `event ${cls || ""}`, text }));
 
+    function renderUsage(u) {
+      if (!u || !(u.cache_read_tokens || u.cache_write_tokens)) return;
+      note(`Tokens: ${u.input_tokens} in (${u.cache_read_tokens || 0} cached, ${u.cache_write_tokens || 0} written to cache), ${u.output_tokens} out`);
+    }
+
     let sess;
     try {
       sess = await api("GET", `/v1/sessions/${seg(id)}`);
@@ -279,8 +284,20 @@
       try { d = JSON.parse(ev.data); } catch (_) { return; }
       fn(d);
     });
+    // Live token stream: one box that the final assistant_message replaces.
+    let live = null;
+    const dropLive = () => { if (live) { live.box.remove(); live = null; } };
     on("run_started", () => setStatus("running"));
-    on("assistant_message", (d) => transcript.append(...renderBlocks("assistant", d.content)));
+    on("assistant_delta", (d) => {
+      if (d.reset) { dropLive(); return; }
+      if (!live) {
+        const text = el("div", { class: "text" });
+        live = { text, box: el("div", { class: "msg assistant streaming" }, el("div", { class: "who", text: "assistant" }), text) };
+        transcript.append(live.box);
+      }
+      live.text.textContent += d.text || "";
+    });
+    on("assistant_message", (d) => { dropLive(); transcript.append(...renderBlocks("assistant", d.content)); renderUsage(d.usage); });
     on("tool_result", (d) => transcript.append(...renderBlocks("tool", [{ type: "tool_result", tool_output: d.output, is_error: d.is_error }])));
     on("approval_requested", (d) => { setStatus("waiting_approval"); addApproval({ id: d.approval_id, tool: d.tool, input: d.input }); });
     on("approval_resolved", (d) => { removeApproval(d.approval_id); note(`Approval ${d.status}`); setStatus("running"); });
@@ -289,7 +306,7 @@
       note(`Verify ${d.passed ? "passed" : "failed"}: ${d.command}`, d.passed ? "ok" : "error");
       if (!d.passed && d.output) transcript.append(el("pre", { text: d.output }));
     });
-    on("error", (d) => note(`Error: ${d.error}`, "error"));
+    on("error", (d) => { dropLive(); note(`Error: ${d.error}`, "error"); });
     on("run_finished", (d) => { setStatus(d.status); note(`Run finished (${d.status})`); });
   }
 

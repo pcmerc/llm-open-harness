@@ -65,12 +65,14 @@ type request struct {
 
 type response struct {
 	Message         message `json:"message"`
+	Done            bool    `json:"done"`
 	DoneReason      string  `json:"done_reason"`
 	PromptEvalCount int     `json:"prompt_eval_count"`
 	EvalCount       int     `json:"eval_count"`
+	Error           string  `json:"error"`
 }
 
-func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
+func buildRequest(req llm.Request) request {
 	r := request{Model: req.Model, Stream: false, Options: map[string]any{}}
 	if req.MaxTokens > 0 {
 		r.Options["num_predict"] = req.MaxTokens
@@ -123,10 +125,56 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 		}
 	}
 
+	return r
+}
+
+func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
 	var resp response
-	if err := llm.DoJSON(ctx, p.client, p.name, p.baseURL+"/api/chat", nil, r, &resp); err != nil {
+	if err := llm.DoJSON(ctx, p.client, p.name, p.baseURL+"/api/chat", nil, buildRequest(req), &resp); err != nil {
 		return nil, err
 	}
+	return convert(req, resp), nil
+}
+
+// Stream implements llm.Streamer (Ollama streams NDJSON).
+func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc) (*llm.Response, error) {
+	body := buildRequest(req)
+	body.Stream = true
+	var final response
+	var text strings.Builder
+	err := llm.DoStream(ctx, p.client, p.name, p.baseURL+"/api/chat", nil, body, llm.NDJSON, func(_ string, line []byte) error {
+		var chunk response
+		if err := json.Unmarshal(line, &chunk); err != nil {
+			return fmt.Errorf("%s: bad stream line: %w", p.name, err)
+		}
+		if chunk.Error != "" {
+			return &llm.APIError{Provider: p.name, StatusCode: 200, Message: chunk.Error, Retryable: false}
+		}
+		if chunk.Message.Content != "" {
+			text.WriteString(chunk.Message.Content)
+			fn(llm.Delta{Text: chunk.Message.Content})
+		}
+		if len(final.Message.ToolCalls)+len(chunk.Message.ToolCalls) > 128 {
+			return fmt.Errorf("%s: too many tool calls in stream", p.name)
+		}
+		final.Message.ToolCalls = append(final.Message.ToolCalls, chunk.Message.ToolCalls...)
+		if chunk.Done {
+			final.Done, final.DoneReason = true, chunk.DoneReason
+			final.PromptEvalCount, final.EvalCount = chunk.PromptEvalCount, chunk.EvalCount
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !final.Done {
+		return nil, &llm.APIError{Provider: p.name, StatusCode: 200, Message: llm.ErrStreamIncomplete.Error(), Retryable: true}
+	}
+	final.Message.Content = text.String()
+	return convert(req, final), nil
+}
+
+func convert(req llm.Request, resp response) *llm.Response {
 	out := &llm.Response{Message: llm.Message{Role: llm.RoleAssistant}}
 	if resp.Message.Content != "" {
 		out.Message.Content = append(out.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: resp.Message.Content})
@@ -150,5 +198,5 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 		out.StopReason = llm.StopEndTurn
 	}
 	out.Usage = llm.Usage{InputTokens: resp.PromptEvalCount, OutputTokens: resp.EvalCount}
-	return out, nil
+	return out
 }

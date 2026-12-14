@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pcmerc/llm-open-harness/internal/config"
@@ -37,6 +38,7 @@ const (
 const (
 	EvRunStarted       = "run_started"
 	EvAssistant        = "assistant_message"
+	EvAssistantDelta   = "assistant_delta" // transient; removed once assistant_message is stored
 	EvToolCall         = "tool_call"
 	EvToolResult       = "tool_result"
 	EvApprovalRequest  = "approval_requested"
@@ -224,8 +226,9 @@ func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userTe
 			}
 		}
 
-		resp, err := model.Provider.Complete(ctx, llm.Request{
+		resp, err := r.callModel(ctx, sessionID, model, llm.Request{
 			Model: model.Model, System: system, Messages: msgs, Tools: r.Tools.Specs(user.Role), MaxTokens: model.MaxTokens,
+			PromptCache: model.Cache,
 		})
 		if err != nil {
 			return fmt.Errorf("model call failed: %w", err)
@@ -275,6 +278,90 @@ func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userTe
 	}
 	r.emit(ctx, sessionID, EvError, map[string]any{"error": fmt.Sprintf("stopped after %d iterations (max_iterations)", r.Cfg.MaxIterations)})
 	return nil
+}
+
+// Streaming deltas are coalesced so the event log gets a few writes per
+// second rather than one per token.
+const (
+	deltaFlushInterval = 150 * time.Millisecond
+	deltaFlushBytes    = 2048
+)
+
+// callModel calls the model, streaming text to clients as assistant_delta
+// events when the provider supports it. Deltas are persisted (so SSE
+// clients on any replica see them) and deleted once the final
+// assistant_message is stored, keeping the event log compact.
+func (r *Runner) callModel(ctx context.Context, sessionID string, model registry.Model, req llm.Request) (*llm.Response, error) {
+	if r.Cfg.DisableStreaming {
+		return model.Provider.Complete(ctx, req)
+	}
+	startSeq, err := r.Store.LastEventSeq(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	// The coalescer flushes on size, or on a timer so text buffered just
+	// before the model pauses still reaches clients promptly.
+	var (
+		mu       sync.Mutex
+		buf      strings.Builder
+		timer    *time.Timer
+		streamed bool
+	)
+	flushLocked := func() {
+		if timer != nil {
+			timer.Stop()
+			timer = nil
+		}
+		if buf.Len() > 0 {
+			r.emit(ctx, sessionID, EvAssistantDelta, map[string]any{"text": buf.String()})
+			buf.Reset()
+			streamed = true
+		}
+	}
+	resp, err := llm.StreamOrComplete(ctx, model.Provider, req, func(d llm.Delta) {
+		mu.Lock()
+		defer mu.Unlock()
+		if d.Reset {
+			if timer != nil {
+				timer.Stop()
+				timer = nil
+			}
+			buf.Reset()
+			r.emit(ctx, sessionID, EvAssistantDelta, map[string]any{"reset": true})
+			streamed = true
+			return
+		}
+		buf.WriteString(d.Text)
+		if buf.Len() >= deltaFlushBytes {
+			flushLocked()
+		} else if timer == nil {
+			timer = time.AfterFunc(deltaFlushInterval, func() {
+				mu.Lock()
+				defer mu.Unlock()
+				flushLocked()
+			})
+		}
+	})
+	mu.Lock()
+	if err == nil {
+		flushLocked()
+	} else if timer != nil {
+		timer.Stop()
+		timer = nil
+	}
+	wasStreamed := streamed
+	mu.Unlock()
+	if wasStreamed {
+		// The caller stores and emits the complete message next; drop the
+		// partial deltas. On error they are dropped too and the error event
+		// tells clients to discard partial text.
+		defer func() {
+			if derr := r.Store.DeleteEventsAfter(context.WithoutCancel(ctx), sessionID, EvAssistantDelta, startSeq); derr != nil {
+				slog.Warn("delete stream deltas", "session", sessionID, "err", derr)
+			}
+		}()
+	}
+	return resp, err
 }
 
 func (r *Runner) heartbeat(ctx context.Context, cancel context.CancelFunc, lease *Lease) {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"time"
@@ -46,19 +45,8 @@ func (r *retrying) Complete(ctx context.Context, req Request) (*Response, error)
 		if !IsRetryable(err) || attempt == r.policy.MaxAttempts-1 {
 			break
 		}
-		delay := r.policy.BaseDelay << attempt
-		if delay > r.policy.MaxDelay {
-			delay = r.policy.MaxDelay
-		}
-		// Full jitter.
-		delay = time.Duration(rand.Int64N(int64(delay) + 1))
-		if ae, ok := err.(*APIError); ok && ae.RetryAfter > delay && ae.RetryAfter <= r.policy.MaxDelay {
-			delay = ae.RetryAfter
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(delay):
+		if err := r.sleep(ctx, attempt, err); err != nil {
+			return nil, err
 		}
 	}
 	return nil, lastErr

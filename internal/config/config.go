@@ -126,6 +126,11 @@ type ModelConfig struct {
 	MaxTokens     int      `yaml:"max_tokens"`
 	ContextWindow int      `yaml:"context_window"`
 	AllowedRoles  []string `yaml:"allowed_roles"` // empty = all roles
+	// PromptCache marks prompt-cache breakpoints. Default: on for anthropic
+	// and vertex-claude, off for bedrock (enable only for models that
+	// support it, e.g. Claude or Nova). OpenAI-compatible servers and Gemini
+	// cache automatically and ignore it.
+	PromptCache *bool `yaml:"prompt_cache"`
 }
 
 type Agent struct {
@@ -137,6 +142,8 @@ type Agent struct {
 	ApprovalTimeout    time.Duration `yaml:"approval_timeout"`
 	RunTimeout         time.Duration `yaml:"run_timeout"`
 	SystemPrompt       string        `yaml:"system_prompt"`
+	// DisableStreaming turns off token streaming to clients.
+	DisableStreaming bool `yaml:"disable_streaming"`
 }
 
 type Sandbox struct {

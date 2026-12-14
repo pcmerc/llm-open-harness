@@ -59,6 +59,18 @@ type textBlock struct {
 	Text string `json:"text"`
 }
 
+type cachePoint struct {
+	Type string `json:"type"`
+}
+
+// systemBlock is a text block or a cache point.
+type systemBlock struct {
+	Text       string      `json:"text,omitempty"`
+	CachePoint *cachePoint `json:"cachePoint,omitempty"`
+}
+
+var defaultCachePoint = &cachePoint{Type: "default"}
+
 type toolUse struct {
 	ToolUseID string          `json:"toolUseId"`
 	Name      string          `json:"name"`
@@ -75,6 +87,7 @@ type block struct {
 	Text       *string     `json:"text,omitempty"`
 	ToolUse    *toolUse    `json:"toolUse,omitempty"`
 	ToolResult *toolResult `json:"toolResult,omitempty"`
+	CachePoint *cachePoint `json:"cachePoint,omitempty"`
 }
 
 type message struct {
@@ -83,7 +96,8 @@ type message struct {
 }
 
 type toolSpec struct {
-	ToolSpec struct {
+	CachePoint *cachePoint `json:"cachePoint,omitempty"`
+	ToolSpec   *struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
 		InputSchema struct {
@@ -94,7 +108,7 @@ type toolSpec struct {
 
 type request struct {
 	Messages        []message      `json:"messages"`
-	System          []textBlock    `json:"system,omitempty"`
+	System          []systemBlock  `json:"system,omitempty"`
 	InferenceConfig map[string]any `json:"inferenceConfig,omitempty"`
 	ToolConfig      *struct {
 		Tools []toolSpec `json:"tools"`
@@ -107,15 +121,20 @@ type response struct {
 	} `json:"output"`
 	StopReason string `json:"stopReason"`
 	Usage      struct {
-		InputTokens  int `json:"inputTokens"`
-		OutputTokens int `json:"outputTokens"`
+		InputTokens           int `json:"inputTokens"`
+		OutputTokens          int `json:"outputTokens"`
+		CacheReadInputTokens  int `json:"cacheReadInputTokens"`
+		CacheWriteInputTokens int `json:"cacheWriteInputTokens"`
 	} `json:"usage"`
 }
 
 func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
 	r := request{InferenceConfig: map[string]any{}}
 	if req.System != "" {
-		r.System = []textBlock{{Text: req.System}}
+		r.System = []systemBlock{{Text: req.System}}
+		if req.PromptCache {
+			r.System = append(r.System, systemBlock{CachePoint: defaultCachePoint})
+		}
 	}
 	if req.MaxTokens > 0 {
 		r.InferenceConfig["maxTokens"] = req.MaxTokens
@@ -129,9 +148,18 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 		}{}
 		for _, t := range req.Tools {
 			var ts toolSpec
-			ts.ToolSpec.Name, ts.ToolSpec.Description = t.Name, t.Description
+			ts.ToolSpec = &struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				InputSchema struct {
+					JSON json.RawMessage `json:"json"`
+				} `json:"inputSchema"`
+			}{Name: t.Name, Description: t.Description}
 			ts.ToolSpec.InputSchema.JSON = t.InputSchema
 			r.ToolConfig.Tools = append(r.ToolConfig.Tools, ts)
+		}
+		if req.PromptCache {
+			r.ToolConfig.Tools = append(r.ToolConfig.Tools, toolSpec{CachePoint: defaultCachePoint})
 		}
 	}
 	for _, m := range req.Messages {
@@ -162,6 +190,13 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 		}
 	}
 
+	// Cache point after the final block: the whole prefix is cached.
+	// Only enable prompt caching for models that support it (Claude, Nova).
+	if req.PromptCache && len(r.Messages) > 0 {
+		last := &r.Messages[len(r.Messages)-1]
+		last.Content = append(last.Content, block{CachePoint: defaultCachePoint})
+	}
+
 	url := p.endpoint + "/model/" + uriEncode(req.Model, true) + "/converse"
 	var resp response
 	if err := llm.DoJSON(ctx, p.client, p.name, url, p.headers, r, &resp); err != nil {
@@ -186,6 +221,10 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 	default:
 		out.StopReason = llm.StopOther
 	}
-	out.Usage = llm.Usage{InputTokens: resp.Usage.InputTokens, OutputTokens: resp.Usage.OutputTokens}
+	u := resp.Usage
+	out.Usage = llm.Usage{
+		InputTokens:  u.InputTokens + u.CacheReadInputTokens + u.CacheWriteInputTokens,
+		OutputTokens: u.OutputTokens, CacheReadTokens: u.CacheReadInputTokens, CacheWriteTokens: u.CacheWriteInputTokens,
+	}
 	return out, nil
 }

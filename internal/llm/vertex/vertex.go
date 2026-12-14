@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
@@ -79,26 +80,50 @@ func NewClaude(ctx context.Context, name, project, location string, client *http
 
 func (p *ClaudeProvider) Name() string { return p.name }
 
-func (p *ClaudeProvider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
+func (p *ClaudeProvider) prepare(req llm.Request, stream bool, method string) (string, map[string]string, map[string]any, error) {
 	tok, err := p.ts.Token()
 	if err != nil {
-		return nil, fmt.Errorf("%s: auth: %w", p.name, err)
+		return "", nil, nil, fmt.Errorf("%s: auth: %w", p.name, err)
 	}
 	raw, err := json.Marshal(anthropic.BuildRequest(req))
 	if err != nil {
-		return nil, err
+		return "", nil, nil, err
 	}
 	var body map[string]any
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, err
+		return "", nil, nil, err
 	}
 	delete(body, "model")
 	body["anthropic_version"] = "vertex-2023-10-16"
-	url := fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:rawPredict",
-		host(p.location), p.project, p.location, req.Model)
+	if stream {
+		body["stream"] = true
+	}
+	endpoint := fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/anthropic/models/%s:%s",
+		host(p.location), p.project, p.location, url.PathEscape(req.Model), method)
+	return endpoint, map[string]string{"Authorization": "Bearer " + tok.AccessToken}, body, nil
+}
+
+func (p *ClaudeProvider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
+	u, headers, body, err := p.prepare(req, false, "rawPredict")
+	if err != nil {
+		return nil, err
+	}
 	var out json.RawMessage
-	if err := llm.DoJSON(ctx, p.client, p.name, url, map[string]string{"Authorization": "Bearer " + tok.AccessToken}, body, &out); err != nil {
+	if err := llm.DoJSON(ctx, p.client, p.name, u, headers, body, &out); err != nil {
 		return nil, err
 	}
 	return anthropic.ParseResponse(out)
+}
+
+// Stream implements llm.Streamer via streamRawPredict (Anthropic SSE format).
+func (p *ClaudeProvider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc) (*llm.Response, error) {
+	u, headers, body, err := p.prepare(req, true, "streamRawPredict")
+	if err != nil {
+		return nil, err
+	}
+	sp := anthropic.NewStreamParser(p.name, fn)
+	if err := llm.DoStream(ctx, p.client, p.name, u, headers, body, llm.SSE, sp.Handle); err != nil {
+		return nil, err
+	}
+	return sp.Response()
 }

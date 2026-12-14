@@ -46,6 +46,7 @@ pre { background: var(--code); padding: .6rem; border-radius: 6px; overflow-x: a
 .msg { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .6rem .8rem; }
 .msg .who { font-size: .78rem; color: var(--muted); margin-bottom: .2rem; text-transform: uppercase; letter-spacing: .03em; }
 .msg.user { border-left: 3px solid var(--accent); }
+.msg.streaming { border-style: dashed; }
 .msg.tool .who { color: var(--warn); }
 .msg.tool.err pre { border-left: 3px solid var(--danger); }
 .text { white-space: pre-wrap; word-break: break-word; }

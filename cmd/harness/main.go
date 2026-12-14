@@ -490,30 +490,63 @@ func stream(cl *client, sessionID string, after int64, interactive bool) error {
 	return sc.Err()
 }
 
+// streamedText is true while the current model call's text has been
+// printed from assistant_delta events, so assistant_message doesn't repeat it.
+var streamedText bool
+
+// safeTerm strips control characters (ANSI escapes, OSC sequences, ...)
+// from untrusted model and tool output before it reaches the terminal.
+func safeTerm(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func render(cl *client, typ string, d map[string]any, interactive bool, stdin *bufio.Reader) bool {
 	const dim, bold, red, green, reset = "\033[2m", "\033[1m", "\033[31m", "\033[32m", "\033[0m"
 	switch typ {
+	case "assistant_delta":
+		if d["reset"] == true {
+			if streamedText {
+				fmt.Printf("\n%s[stream interrupted; retrying]%s\n", dim, reset)
+			}
+			streamedText = false
+			return false
+		}
+		fmt.Print(safeTerm(fmt.Sprint(d["text"])))
+		streamedText = true
 	case "assistant_message":
+		if streamedText {
+			fmt.Println()
+			streamedText = false
+			return false
+		}
 		if blocks, ok := d["content"].([]any); ok {
 			for _, b := range blocks {
 				m, _ := b.(map[string]any)
 				if m["type"] == "text" {
-					fmt.Printf("%s\n", m["text"])
+					fmt.Printf("%s\n", safeTerm(fmt.Sprint(m["text"])))
 				}
 			}
 		}
 	case "tool_call":
 		in, _ := json.Marshal(d["input"])
-		fmt.Printf("%s→ %v %s%s\n", dim, d["tool"], trunc(string(in), 300), reset)
+		fmt.Printf("%s→ %v %s%s\n", dim, safeTerm(fmt.Sprint(d["tool"])), safeTerm(trunc(string(in), 300)), reset)
 	case "tool_result":
 		color := dim
 		if d["is_error"] == true {
 			color = red
 		}
-		fmt.Printf("%s  %s%s\n", color, strings.ReplaceAll(trunc(fmt.Sprint(d["output"]), 800), "\n", "\n  "), reset)
+		fmt.Printf("%s  %s%s\n", color, strings.ReplaceAll(safeTerm(trunc(fmt.Sprint(d["output"]), 800)), "\n", "\n  "), reset)
 	case "approval_requested":
 		in, _ := json.Marshal(d["input"])
-		fmt.Printf("%s⚠ approval needed%s for %v: %s\n", bold, reset, d["tool"], trunc(string(in), 2000))
+		fmt.Printf("%s⚠ approval needed%s for %v: %s\n", bold, reset, safeTerm(fmt.Sprint(d["tool"])), safeTerm(trunc(string(in), 2000)))
 		id := fmt.Sprint(d["approval_id"])
 		if !interactive {
 			fmt.Printf("  run: harness approve %s   |   harness deny %s\n", id, id)
@@ -530,14 +563,18 @@ func render(cl *client, typ string, d map[string]any, interactive bool, stdin *b
 		}
 	case "verification":
 		if d["passed"] == true {
-			fmt.Printf("%s✓ verify: %v%s\n", green, d["command"], reset)
+			fmt.Printf("%s✓ verify: %v%s\n", green, safeTerm(fmt.Sprint(d["command"])), reset)
 		} else {
-			fmt.Printf("%s✗ verify: %v (attempt %v)%s\n", red, d["command"], d["attempt"], reset)
+			fmt.Printf("%s✗ verify: %v (attempt %v)%s\n", red, safeTerm(fmt.Sprint(d["command"])), d["attempt"], reset)
 		}
 	case "context_compacted":
 		fmt.Printf("%s[context compacted: %v messages summarized]%s\n", dim, d["messages_compacted"], reset)
 	case "error":
-		fmt.Printf("%serror: %v%s\n", red, d["error"], reset)
+		if streamedText {
+			fmt.Println()
+			streamedText = false
+		}
+		fmt.Printf("%serror: %v%s\n", red, safeTerm(fmt.Sprint(d["error"])), reset)
 	case "run_finished":
 		fmt.Printf("%s[run finished: %v]%s\n", dim, d["status"], reset)
 		return interactive
