@@ -43,6 +43,8 @@ type Config struct {
 	// Encryption encrypts user data in the database, library files and
 	// workspace baselines at rest. Off unless key_env is set.
 	Encryption Encryption `yaml:"encryption"`
+	// Mail sends notification emails over SMTP. Off unless smtp_host is set.
+	Mail Mail `yaml:"mail"`
 }
 
 // Encryption names the env vars holding data-encryption keys (32 bytes,
@@ -485,6 +487,7 @@ func (c *Config) applyDefaults() {
 		c.Scheduler.MinInterval = 15 * time.Minute
 	}
 	def(&c.Scheduler.MaxPerUser, 20)
+	c.Mail.applyDefaults()
 	if c.Sandbox.WorkspaceRoot == "" {
 		c.Sandbox.WorkspaceRoot = "./workspaces"
 	}
@@ -657,6 +660,9 @@ func (c *Config) Validate() error {
 	if err := c.validateMCP(); err != nil {
 		return err
 	}
+	if err := c.validateMail(); err != nil {
+		return err
+	}
 	for _, r := range c.Policy.Rules {
 		switch r.Decision {
 		case "allow", "ask", "deny":
@@ -705,6 +711,9 @@ func (c *Config) validateEnvNames() error {
 		if err := check(fmt.Sprintf("auth.oidc[%d].client_secret_env", i), o.ClientSecretEnv); err != nil {
 			return err
 		}
+	}
+	if err := check("mail.password_env", c.Mail.PasswordEnv); err != nil {
+		return err
 	}
 	if err := check("encryption.key_env", c.Encryption.KeyEnv); err != nil {
 		return err

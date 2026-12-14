@@ -39,6 +39,9 @@ func (s *Store) AddShare(ctx context.Context, sessionID, userID, by string) erro
 	if isUniqueViolation(err) {
 		return nil
 	}
+	if err == nil {
+		s.EnqueueMail(ctx, userID, MailShare, sessionID)
+	}
 	return err
 }
 

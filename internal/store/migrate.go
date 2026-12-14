@@ -209,6 +209,27 @@ var migrations = []string{
 	{{WIDEN projects name}};
 	{{WIDEN library_items name}};
 	{{WIDEN schedules name}}`,
+	// 8: email notifications. The outbox holds only who and what kind; the
+	// address and text are worked out when the email is sent.
+	`CREATE TABLE mail_outbox (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL,
+		kind {{STR}} NOT NULL,
+		ref {{ID}} NOT NULL,
+		status {{STR}} NOT NULL,
+		attempts {{BIG}} NOT NULL DEFAULT 0,
+		next_attempt_at {{BIG}} NOT NULL,
+		lease_until {{BIG}} NOT NULL DEFAULT 0,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX mail_outbox_due ON mail_outbox(status, next_attempt_at);
+	CREATE INDEX mail_outbox_user ON mail_outbox(user_id, created_at);
+	CREATE TABLE mail_optouts (
+		user_id {{ID}} NOT NULL,
+		kind {{STR}} NOT NULL,
+		PRIMARY KEY (user_id, kind)
+	)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

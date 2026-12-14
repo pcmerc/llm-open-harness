@@ -85,6 +85,7 @@ const ICONS = {
   copy: "M8 8h12v12H8zM4 16V4h12",
   save: "M5 3h11l3 3v15H5zM8 3v5h7M8 14h8v7H8z",
   share: "M12 15V3M7 8l5-5 5 5M5 12v8h14v-8",
+  bell: "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0",
   activity: "M4 4h16v16H4zM8 9h8M8 13h8M8 17h5",
   panel: "M4 4h16v16H4zM14 4v16M16.5 8h1M16.5 11h1",
   plan: "M9 6h11M9 12h11M9 18h11M4 5l1 1 2-2M4 11l1 1 2-2M4.5 18h.01",

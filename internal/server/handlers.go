@@ -626,6 +626,8 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 		Email string `json:"email"`
 		Name  string `json:"name"`
 		Role  string `json:"role"`
+		// Invite emails the new user a link to sign in (when email is on).
+		Invite bool `json:"invite"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -644,8 +646,15 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	s.audit(r, "user.create", u.ID, map[string]string{"email": u.Email, "role": u.Role})
-	writeJSON(w, 201, u)
+	invited := in.Invite && s.Cfg.Mail.EventEnabled(store.MailInvite)
+	if invited {
+		s.Store.EnqueueMail(r.Context(), u.ID, store.MailInvite, u.ID)
+	}
+	s.audit(r, "user.create", u.ID, map[string]any{"email": u.Email, "role": u.Role, "invited": invited})
+	writeJSON(w, 201, struct {
+		*store.User
+		Invited bool `json:"invited"`
+	}{u, invited})
 }
 
 func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {

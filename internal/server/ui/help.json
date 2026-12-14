@@ -93,7 +93,7 @@
      "h": "Account menu"
     },
     {
-     "p": "Your name and role are shown at the bottom of the sidebar. Click them for API keys, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
+     "p": "Your name and role are shown at the bottom of the sidebar. Click them for API keys, Notifications, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
     }
    ]
   },
@@ -410,6 +410,40 @@
    ]
   },
   {
+   "id": "notifications",
+   "title": "Email notifications",
+   "blocks": [
+    {
+     "p": "If your administrator has set up email, open **Notifications** from the account menu to choose which emails you get. Each one is on until you turn it off:"
+    },
+    {
+     "table": {
+      "head": [
+       "Email",
+       "When it's sent"
+      ],
+      "rows": [
+       [
+        "A tool call is waiting for my approval",
+        "One of your sessions paused for approval and nobody decided within about two minutes. At most one email per session every 15 minutes."
+       ],
+       [
+        "A scheduled task did not run",
+        "One of your schedules failed to start or was turned off automatically. At most one per schedule an hour."
+       ],
+       [
+        "Someone shared a session with me",
+        "Another user shared a session with you."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Emails only say what happened and link back to the harness. They never contain prompts, messages, file contents, session or schedule names, or error details. Nothing is sent if the approval was already decided, the share was removed or your account is disabled by the time the email is due. You may also get one invitation email when an administrator adds you."
+    }
+   ]
+  },
+  {
    "id": "keys",
    "title": "API keys and the CLI",
    "blocks": [
@@ -645,9 +679,16 @@
        [
         "All schedules",
         "Every user's schedules; enable or disable them."
+       ],
+       [
+        "Email",
+        "The email settings in use, how many notifications are waiting, sent, failed or skipped, and **Send me a test email**."
        ]
       ]
      }
+    },
+    {
+     "p": "When email is set up, **Add a user** has **Email an invitation**: the new user gets one email with the sign-in link. It isn't sent if they have already signed in or are disabled by then."
     },
     {
      "p": "Admins can also list every session (**All** in Sessions with the admin toggle), search every user's sessions, and act on other users' sessions and approvals. Users' libraries stay private, even from admins."
@@ -703,6 +744,18 @@
     },
     {
      "p": "Firecracker: VMs still get no network device. When a command has a grant, the guest agent brings up loopback and relays connections on 127.0.0.1:3128 over vsock to a socket the server creates in that VM's private directory for the command only; the server serves the egress proxy on it directly and opens no proxy port, so `listen` and `proxy_address` are not used. Rebuild the rootfs with the current `fc-agent`; the guest kernel needs IPv4 for loopback."
+    },
+    {
+     "h": "Email notifications"
+    },
+    {
+     "p": "Set `mail.smtp_host`, `mail.from` and `server.public_url` to send invitations and notifications (approval waiting, scheduled task failed, session shared). Events are queued in the database (`mail_outbox`) with only the user, the kind and the id of the session, schedule or user: no address and no text. Every replica sends from the queue; a lease keeps each email to one sender. When an email is due, the server checks it still applies and that the user hasn't turned it off, then builds a fixed plain-text message with a link and sends it."
+    },
+    {
+     "p": "Failed sends are retried with exponential backoff (1 minute up to 1 hour, 8 attempts); a 5xx reply stops at once. Finished entries are deleted after 7 days. Logs and the audit log show only the stage and SMTP reply code of a failure, never the server's reply text, which can contain addresses. Use **Admin → Email → Send me a test email** to check the settings."
+    },
+    {
+     "code": "mail:\n  smtp_host: smtp.example.com\n  smtp_port: 587\n  tls: starttls\n  username: harness@example.com\n  password_env: SMTP_PASSWORD\n  from: \"LLM Open Harness <harness@example.com>\""
     }
    ]
   },
@@ -991,6 +1044,38 @@
        [
         "encryption.previous_key_envs",
         "Environment variables with earlier keys, used only to read data sealed before a rotation. Remove them after `reencrypt` completes."
+       ],
+       [
+        "mail.smtp_host",
+        "SMTP server for notification emails. Email is off when empty. Needs `server.public_url` (https) for the links in emails."
+       ],
+       [
+        "mail.smtp_port",
+        "SMTP port. Default 587, or 465 with `tls: tls`."
+       ],
+       [
+        "mail.tls",
+        "`starttls` (default; refuses to send if the server doesn't offer STARTTLS), `tls` (implicit TLS) or `none` (only for a relay on a loopback address). Certificates are always verified."
+       ],
+       [
+        "mail.username",
+        "SMTP user for AUTH PLAIN, sent only over TLS. Empty for no authentication."
+       ],
+       [
+        "mail.password_env",
+        "Environment variable with the SMTP password. Required with `username`."
+       ],
+       [
+        "mail.from",
+        "Sender address, optionally with a name: `Harness <harness@example.com>`."
+       ],
+       [
+        "mail.events",
+        "Which emails the server sends: invite, approval, schedule_failed, share. Default all."
+       ],
+       [
+        "mail.max_per_user_hour",
+        "Most emails one user gets in an hour; extra notifications are dropped. Default 20."
        ],
        [
         "sandbox.workspace_root",
@@ -1335,6 +1420,7 @@
       "The plan is model output: it is validated (at most 50 steps of 300 bytes), shown as plain text, and never executed.",
       "With `sandbox.network: proxy`, sandboxes have no route out except the egress proxy, which accepts only signed per-command grants, never connects to private, loopback or metadata addresses, and lets projects narrow but never widen the host list. Allowed hosts are fully usable (uploads included), so allow only hosts you'd trust with workspace data.",
       "With `encryption.key_env` set, user data in the database, library files and change baselines are encrypted at rest and bound to their row, owner or path; startup fails rather than writing plaintext when the key is missing, and unreadable data is never shown. Workspace files are not encrypted.",
+      "Notification emails contain fixed wording and a link only, never user or model content, and go to the user's own address. The SMTP connection must use TLS with a verified certificate (plain SMTP only to a loopback relay), STARTTLS can't be stripped, and the password is sent only over TLS. Recipients that aren't a bare address are refused, so headers and SMTP commands can't be injected. Each user gets at most `mail.max_per_user_hour` emails an hour, and the admin test email goes only to the admin's own address.",
       "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value."
      ]
     }
@@ -1357,7 +1443,8 @@
       "`project.create`, `project.update`, `project.delete`",
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
-      "`user.create`, `user.update`",
+      "`user.create` (with `invited` when an invitation was queued), `user.update`",
+      "`notifications.update` (a user changed which emails they get), `mail.test` (an admin sent a test email; ok, or the failing stage and code)",
       "`data.reencrypted` (the `reencrypt` command finished; key id and counts)",
       "`mcp.server_connected` (an MCP server that was down at startup connected; lists the tools added)",
       "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
@@ -1423,6 +1510,14 @@
        [
         "PUT /v1/me/prefs",
         "Replace UI preferences (JSON object, max 16 KiB)."
+       ],
+       [
+        "GET /v1/me/notifications",
+        "Whether email is set up, and which notification emails the caller gets: `{available, events: [{kind, label, enabled}]}`."
+       ],
+       [
+        "PUT /v1/me/notifications",
+        "Turn notification emails on or off, e.g. `{\"approval\": false}`. Kinds: approval, schedule_failed, share. Audited as `notifications.update`."
        ],
        [
         "GET /v1/models",
@@ -1655,6 +1750,14 @@
        [
         "GET /v1/admin/audit",
         "Audit log, newest first (?limit=)."
+       ],
+       [
+        "GET /v1/admin/mail",
+        "Email settings (host, port, TLS mode, sender, events; never the password) and the outbox counts (pending, sent, failed, skipped). Needs users:manage."
+       ],
+       [
+        "POST /v1/admin/mail/test",
+        "Send a test email to the calling admin's own address, synchronously. No body; one test per 30 seconds. Audited as `mail.test`. Needs users:manage."
        ]
       ]
      }

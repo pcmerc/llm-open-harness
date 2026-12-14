@@ -21,6 +21,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
+	"github.com/pcmerc/llm-open-harness/internal/mail"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
@@ -33,6 +34,9 @@ type Server struct {
 	Runner  *agent.Runner
 	Models  *registry.Registry
 	Limiter ratelimit.Limiter
+	// Mailer sends the admin test email; nil when email is off. Queued
+	// notifications are sent by mail.Dispatcher, not by the server.
+	Mailer mail.Sender
 
 	cop *http.CrossOriginProtection
 
@@ -105,6 +109,8 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/me", "", s.me),
 		a("GET", "/v1/me/prefs", "", s.getPrefs),
 		a("PUT", "/v1/me/prefs", "", s.putPrefs),
+		a("GET", "/v1/me/notifications", "", s.getNotifications),
+		a("PUT", "/v1/me/notifications", "", s.putNotifications),
 		a("GET", "/v1/models", auth.PermModelsList, s.listModels),
 		a("GET", "/v1/apikeys", auth.PermAPIKeysOwn, s.listAPIKeys),
 		a("POST", "/v1/apikeys", auth.PermAPIKeysOwn, s.createAPIKey),
@@ -168,6 +174,8 @@ func (s *Server) routes() []route {
 		a("POST", "/v1/admin/users", auth.PermUsersManage, s.adminCreateUser),
 		a("PATCH", "/v1/admin/users/{id}", auth.PermUsersManage, s.adminUpdateUser),
 		a("GET", "/v1/admin/audit", auth.PermAuditRead, s.adminAudit),
+		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
+		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
 	}
 }
 

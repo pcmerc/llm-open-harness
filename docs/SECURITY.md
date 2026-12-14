@@ -393,15 +393,49 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * Each due time fires once across replicas (compare-and-swap on the next run
   time); missed runs fire once, not once per missed slot.
 
+### Email notifications
+* Off unless `mail.smtp_host` is set. The SMTP connection must use TLS
+  (`starttls`, the default, or implicit `tls`) and the certificate is verified
+  against the system roots. With `starttls`, a server that doesn't offer
+  STARTTLS is refused, so the upgrade can't be stripped. `tls: none` is
+  accepted only for a relay on a loopback address. The password (from
+  `mail.password_env`) is sent with AUTH PLAIN only over TLS.
+* Emails contain fixed wording and a link to `server.public_url` (which must
+  be https), never prompts, messages, tool input, file contents, session or
+  schedule names or error text, so encrypted data is never sent in the clear
+  by email. They go only to the affected user's own address.
+* The outbox (`mail_outbox`) stores only the user id, the kind and the id of
+  the session, schedule or user concerned: no address and no text. When an
+  email is due, the server re-checks that the user still exists and isn't
+  disabled, hasn't turned that email off, and that it still applies (approval
+  still pending, share not revoked, schedule still failed, invited user hasn't
+  signed in). Otherwise it is skipped.
+* Recipients must be a bare address that parses to itself, and subjects are
+  fixed, so headers and SMTP commands can't be injected through an email
+  address. Messages are marked `Auto-Submitted: auto-generated`.
+* Abuse limits: at most `mail.max_per_user_hour` emails per user per hour
+  (default 20), one approval email per session every 15 minutes, one failure
+  email per schedule an hour, and approval emails wait two minutes so a user
+  who is watching isn't emailed. The admin test email always goes to the
+  calling admin's address, once every 30 seconds per server.
+* Logs and the audit log record only the failing stage and SMTP reply code,
+  never the server's reply text, which can echo addresses.
+* Anyone who can share a session can make the harness email another user
+  (rate-limited as above). The email names neither the sender nor the session.
+
 ### Audit
 Logins (including failures), API key create and revoke, session
 create/update/run/queue/cancel/delete/share/unshare, changes marked reviewed, workspace uploads
 and downloads, approval decisions, policy denials, project, library and
 schedule changes, scheduled runs, sandbox network access, MCP servers that
-connect late, re-encryption runs and user changes all go to `audit_log` with
+connect late, re-encryption runs, notification settings, test emails and
+user changes all go to `audit_log` with
 actor, target, IP and timestamp. The full list is in the admin help.
 
 ## Known limitations / roadmap
+* Notification emails are delivered at least once: if a replica dies after
+  the SMTP server accepted a message but before recording it, another
+  replica may send it again.
 * Rate limits are shared across replicas only with the `redis` or `database`
   backend; `memory` is per replica. If Redis or the database is unreachable,
   requests are rejected (HTTP 503) by default; set `rate_limit.fail_closed:
