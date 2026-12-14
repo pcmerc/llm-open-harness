@@ -590,3 +590,8 @@ a.card:hover { border-color: var(--accent); text-decoration: none; }
   .sched { flex-wrap: wrap; }
 }
 .host-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* Notification toggles and other checkbox rows */
+.check-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; cursor: pointer; }
+.check-row > input[type="checkbox"] { margin: 0; }
+.card > .row-actions { margin-top: 12px; }

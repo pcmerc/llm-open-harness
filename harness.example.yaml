@@ -4,7 +4,7 @@
 
 server:
   addr: 127.0.0.1:8080
-  public_url: https://harness.example.com   # required for SSO redirects
+  public_url: https://harness.example.com   # required for SSO redirects and links in emails
   # tls_cert_file: /etc/harness/tls.crt
   # tls_key_file: /etc/harness/tls.key
   max_body_bytes: 4194304
@@ -172,6 +172,20 @@ mcp_servers: []
 encryption:
   key_env: ""                   # e.g. HARNESS_DATA_KEY
   previous_key_envs: []         # e.g. [HARNESS_DATA_KEY_OLD]
+
+# Notification emails over SMTP: invitations, approvals waiting, failed
+# scheduled tasks and shared sessions. Off unless smtp_host is set. Emails
+# contain only fixed wording and a link to server.public_url (https), never
+# prompts, titles or errors. Users choose which ones they get.
+mail:
+  smtp_host: ""                 # e.g. smtp.example.com
+  # smtp_port: 587              # default 587 (starttls) or 465 (tls)
+  # tls: starttls               # starttls | tls | none (none: loopback relay only)
+  # username: harness@example.com
+  # password_env: SMTP_PASSWORD # required with username; sent only over TLS
+  # from: "LLM Open Harness <harness@example.com>"
+  # events: [invite, approval, schedule_failed, share]
+  # max_per_user_hour: 20
 
 # Your library: private saved prompts and files per user.
 library:

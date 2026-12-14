@@ -38,6 +38,9 @@ type Store struct {
 	// titles and settings, projects, library items, schedules and audit
 	// details. Set it right after Open, before the store is used.
 	Keys *seal.Keyring
+	// Mail, when set, queues notification emails for events such as
+	// pending approvals. Set it right after Open.
+	Mail *MailPolicy
 }
 
 // Additional authenticated data binding each sealed value to its row.

@@ -174,3 +174,51 @@ func TestFirecrackerProxyConfig(t *testing.T) {
 		t.Fatal("proxy mode needs docker, kubernetes or firecracker")
 	}
 }
+
+func TestMailConfig(t *testing.T) {
+	const base = "server: {public_url: https://h.example.com}\n"
+	c, err := Parse([]byte(base + "mail: {smtp_host: smtp.example.com, from: 'Harness <h@example.com>', username: u, password_env: SMTP_PW}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := c.Mail
+	if !m.Enabled() || m.TLS != "starttls" || m.SMTPPort != 587 || len(m.Events) != len(MailEvents) || m.MaxPerUserHour != 20 || !m.EventEnabled("approval") {
+		t.Fatalf("defaults: %+v", m)
+	}
+	c, err = Parse([]byte(base + "mail: {smtp_host: smtp.example.com, tls: tls, from: h@example.com, events: [invite]}\n"))
+	if err != nil || c.Mail.SMTPPort != 465 || c.Mail.EventEnabled("approval") || !c.Mail.EventEnabled("invite") {
+		t.Fatalf("tls: %+v %v", c.Mail, err)
+	}
+	if _, err := Parse([]byte("server: {public_url: http://127.0.0.1:8080}\nmail: {smtp_host: 127.0.0.1, smtp_port: 25, tls: none, from: h@example.com}\n")); err != nil {
+		t.Fatalf("loopback relay: %v", err)
+	}
+	if c, _ := Parse([]byte("{}")); c.Mail.Enabled() || c.Mail.EventEnabled("invite") {
+		t.Fatal("mail on by default")
+	}
+	for name, y := range map[string]string{
+		"plaintext remote":    base + "mail: {smtp_host: smtp.example.com, tls: none, from: h@example.com}",
+		"bad tls":             base + "mail: {smtp_host: smtp.example.com, tls: maybe, from: h@example.com}",
+		"no from":             base + "mail: {smtp_host: smtp.example.com}",
+		"header injection":    base + "mail: {smtp_host: smtp.example.com, from: \"h@example.com\\r\\nBcc: x@evil.test\"}",
+		"host injection":      base + "mail: {smtp_host: \"smtp.example.com\\r\\nX\", from: h@example.com}",
+		"host with port":      base + "mail: {smtp_host: \"smtp.example.com:25\", from: h@example.com}",
+		"user without pw":     base + "mail: {smtp_host: smtp.example.com, from: h@example.com, username: u}",
+		"inline password":     base + "mail: {smtp_host: smtp.example.com, from: h@example.com, username: u, password_env: \"hunter2!\"}",
+		"unknown event":       base + "mail: {smtp_host: smtp.example.com, from: h@example.com, events: [everything]}",
+		"no public url":       "mail: {smtp_host: smtp.example.com, from: h@example.com}",
+		"http public url":     "server: {public_url: http://h.example.com}\nmail: {smtp_host: smtp.example.com, from: h@example.com}",
+		"settings, no host":   base + "mail: {from: h@example.com}",
+		"bad port":            base + "mail: {smtp_host: smtp.example.com, smtp_port: 70000, from: h@example.com}",
+		"cap too high":        base + "mail: {smtp_host: smtp.example.com, from: h@example.com, max_per_user_hour: 5000}",
+		"public url userinfo": "server: {public_url: \"https://u:p@h.example.com\"}\nmail: {smtp_host: smtp.example.com, from: h@example.com}",
+	} {
+		if _, err := Parse([]byte(y + "\n")); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: error echoes the secret: %v", name, err)
+		}
+	}
+	if _, err := Parse([]byte(base + "mail: {smtp_host: \"::1\", tls: none, from: h@example.com}\n")); err != nil {
+		t.Errorf("IPv6 loopback: %v", err)
+	}
+}

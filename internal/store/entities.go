@@ -536,6 +536,9 @@ func (s *Store) CreateApproval(ctx context.Context, a *Approval) error {
 	_, err := s.exec(ctx, `INSERT INTO approvals (`+approvalCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 		a.ID, a.SessionID, a.ToolName, s.Keys.SealString(aadApproval("tool_input", a.ID), string(a.ToolInput)),
 		s.Keys.SealString(aadApproval("subject", a.ID), a.Subject), a.Status, "", "", ms(a.CreatedAt), 0)
+	if err == nil {
+		s.enqueueMailFor(ctx, MailApproval, `SELECT user_id FROM sessions WHERE id=?`, a.SessionID, a.SessionID)
+	}
 	return err
 }
 

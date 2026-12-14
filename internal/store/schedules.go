@@ -128,11 +128,17 @@ func (s *Store) RecordScheduleRun(ctx context.Context, id, status, sessionID, er
 		errMsg = errMsg[:2000]
 	}
 	_, err := s.exec(ctx, `UPDATE schedules SET last_status=?, last_session_id=?, last_error=? WHERE id=?`, status, sessionID, s.sealCol("schedules", "last_error", id, errMsg), id)
+	if err == nil && status == "failed" {
+		s.enqueueMailFor(ctx, MailScheduleFailed, `SELECT user_id FROM schedules WHERE id=?`, id, id)
+	}
 	return err
 }
 
 // DisableSchedule turns a schedule off and records why.
 func (s *Store) DisableSchedule(ctx context.Context, id, reason string) error {
 	_, err := s.exec(ctx, `UPDATE schedules SET enabled=0, last_status='disabled', last_error=?, updated_at=? WHERE id=?`, s.sealCol("schedules", "last_error", id, reason), now(), id)
+	if err == nil {
+		s.enqueueMailFor(ctx, MailScheduleFailed, `SELECT user_id FROM schedules WHERE id=?`, id, id)
+	}
 	return err
 }

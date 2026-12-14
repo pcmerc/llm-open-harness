@@ -57,6 +57,7 @@
 | `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
 | `internal/server` | HTTP API, SSE streaming, workspace file transfer, projects, library, search, schedules, session-rail endpoints, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection) with its help (`ui/help.json`). |
 | `internal/changes` | Per-session change tracking: a bounded baseline snapshot outside the workspace, summaries with line counts, and line diffs. |
+| `internal/mail` | Notification email: fixed plain-text messages with links, an SMTP client that requires TLS, and the dispatcher that sends from the database outbox with leases, relevance checks and retries. |
 | `internal/schedule` | Cron parsing (5 fields, aliases, time zones and DST) and the scheduler loop that claims and launches due runs. |
 | `bridges/langchain` | Python sidecar that exposes any LangChain chat model over the neutral protocol. |
 
@@ -211,6 +212,10 @@ instead of crashing the run. A `max_tokens` stop makes the model continue.
   same-replica case instant.
 * Cancellation crosses replicas: the API sets status `cancelling`, and the
   runner's heartbeat sees it.
+* Notification emails are queued in the database. Each replica's dispatcher
+  leases due entries, so an email goes to one sender at a time; if a replica
+  dies mid-send, the lease expires and another replica retries it (delivery is
+  at least once).
 * Workspaces must be on shared storage (an NFS or EFS volume, or a PVC with
   RWX) if runs for one session can land on different replicas. Otherwise,
   use sticky routing by session.

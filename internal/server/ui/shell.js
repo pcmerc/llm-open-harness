@@ -199,6 +199,7 @@ export function renderSidebar() {
     ev.stopPropagation();
     const items = [
       { label: "API keys", icon: "key", onclick: () => go("#/keys") },
+      { label: "Notifications", icon: "bell", onclick: () => go("#/notifications") },
       { label: "Help", icon: "help", onclick: () => go("#/help") },
     ];
     if (isAdmin()) items.push({ label: "Admin", icon: "shield", onclick: () => go("#/admin") }, { label: "Admin help", icon: "help", onclick: () => go("#/help/admin") });

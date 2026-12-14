@@ -92,6 +92,33 @@ route(/^#\/keys$/, async () => {
   await load();
 });
 
+// ---------- email notifications ----------
+
+route(/^#\/notifications$/, async () => {
+  const body = el("div", { class: "card" }, el("p", { class: "muted", text: "Loading…" }));
+  setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Notifications" }), helpLink("notifications")), null,
+    el("p", { class: "lead", text: "Choose which emails you get. Emails only say what happened and link back here; they never include your prompts, files or session titles." }),
+    body));
+  const show = (n) => {
+    if (!n.available) {
+      body.replaceChildren(el("p", { class: "muted", text: "Email isn't set up on this server. Ask an administrator if you'd like notifications." }));
+      return;
+    }
+    if (!n.events.length) {
+      body.replaceChildren(el("p", { class: "muted", text: "This server doesn't send any notifications you can choose." }));
+      return;
+    }
+    body.replaceChildren(el("h2", { text: `Email me at ${state.me.user.email} when…` }),
+      el("div", { class: "stack" }, n.events.map((ev) => el("label", { class: "check-row" },
+        el("span", { class: "switch" }, el("input", { type: "checkbox", checked: ev.enabled, "aria-label": ev.label, onchange: async (e) => {
+          const on = e.target.checked;
+          try { show(await api("PUT", "/v1/me/notifications", { [ev.kind]: on })); toast(on ? "Notification on" : "Notification off"); } catch (err) { e.target.checked = !on; toast(errorText(err), "error"); }
+        } }), el("span", {})),
+        el("span", { text: ev.label })))));
+  };
+  try { show(await api("GET", "/v1/me/notifications")); } catch (e) { body.replaceChildren(el("p", { class: "error", text: errorText(e) })); }
+});
+
 // ---------- admin ----------
 
 route(/^#\/admin$/, async (_, q) => {
@@ -114,14 +141,16 @@ route(/^#\/admin$/, async (_, q) => {
         el("td", { text: relTime(u.last_login_at) }))));
     }
     load().catch((e) => toast(errorText(e), "error"));
+    const invite = el("label", { class: "check-row", hidden: true }, el("input", { name: "invite", type: "checkbox", checked: true }), el("span", { text: "Email an invitation" }));
+    api("GET", "/v1/admin/mail").then((m) => { invite.hidden = !(m.enabled && (m.events || []).includes("invite")); }).catch(() => {});
     return el("div", {},
       el("div", { class: "card" }, el("h2", { text: "Add a user" }), form({ class: "inline-form" }, async (f) => {
-        await api("POST", "/v1/admin/users", { email: f.elements.email.value, name: f.elements.uname.value, role: f.elements.role.value });
+        const r = await api("POST", "/v1/admin/users", { email: f.elements.email.value, name: f.elements.uname.value, role: f.elements.role.value, invite: !invite.hidden && f.elements.invite.checked });
         f.reset();
-        toast("User added");
+        toast(r.invited ? "User added and invitation queued" : "User added");
         await load();
       }, field("Email", el("input", { name: "email", type: "email", required: true })), field("Name", el("input", { name: "uname" })),
-      field("Role", roleSelect("viewer", { name: "role" })), el("button", { type: "submit", class: "btn primary", text: "Add user" }))),
+      field("Role", roleSelect("viewer", { name: "role" })), invite, el("button", { type: "submit", class: "btn primary", text: "Add user" }))),
       el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Email", "Name", "Role", "Disabled", "Last sign-in"].map((h) => el("th", { text: h })))), rows)));
   };
 
@@ -157,8 +186,34 @@ route(/^#\/admin$/, async (_, q) => {
       el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Name", "Owner", "Schedule", "State", "Last run", ""].map((h) => el("th", { text: h })))), rows)));
   };
 
+  const emailTab = () => {
+    const box = el("div", { class: "card" }, el("p", { class: "muted", text: "Loading…" }));
+    const row = (k, v) => el("tr", {}, el("th", { text: k }), el("td", {}, v));
+    api("GET", "/v1/admin/mail").then((m) => {
+      if (!m.enabled) {
+        box.replaceChildren(el("p", { class: "muted", text: "Email is off. Set mail.smtp_host (and server.public_url) in the server configuration to send invitations and notifications." }), helpLink("config", true));
+        return;
+      }
+      const q = m.queue || {};
+      const result = el("p", { class: "muted sm" });
+      box.replaceChildren(
+        el("table", { class: "table" }, el("tbody", {},
+          row("SMTP server", el("code", { text: `${m.smtp_host}:${m.smtp_port}` })), row("Encryption", el("span", { text: m.tls })),
+          row("Sign-in", el("span", { text: m.authenticated ? "Username and password" : "None" })), row("From", el("code", { text: m.from })),
+          row("Events", el("span", { text: (m.events || []).join(", ") || "none" })), row("Per-user limit", el("span", { text: `${m.max_per_user_hour} per hour` })),
+          row("Queue", el("span", { text: `${q.pending || 0} waiting · ${q.sent || 0} sent · ${q.failed || 0} failed · ${q.skipped || 0} skipped (last 7 days)` })))),
+        el("div", { class: "row-actions" }, el("button", { type: "button", class: "btn", onclick: async (ev) => {
+          ev.target.disabled = true;
+          result.textContent = "Sending…";
+          try { const r = await api("POST", "/v1/admin/mail/test"); result.textContent = `Sent to ${r.to}. Check that inbox.`; } catch (e) { result.textContent = errorText(e); }
+          ev.target.disabled = false;
+        } }, icon("bell"), el("span", { text: "Send me a test email" })), result));
+    }).catch((e) => box.replaceChildren(el("p", { class: "error", text: errorText(e) })));
+    return el("div", {}, el("p", { class: "muted", text: "Outgoing email for invitations and notifications. Settings come from the server configuration." }), box);
+  };
+
   setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Administration" }), helpLink("overview", true)), null,
-    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "schedules", label: "All schedules", render: schedulesTab }], q.get("tab") || "users")));
+    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "email", label: "Email", render: emailTab }], q.get("tab") || "users")));
 });
 
 export { renderSidebar };

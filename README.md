@@ -29,6 +29,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
 | **Encryption at rest** | Optional AES-256-GCM encryption of conversations and tool output, session titles and settings, projects, the library (prompts and files), schedules, audit details and change-tracking baselines (`encryption.key_env`), with key rotation and `harness-server reencrypt`. |
 | **Users** | OIDC SSO (Okta, Entra ID, Google, any OIDC IdP) with group→role mapping, API keys, admin/operator/viewer roles, and an audit log. |
+| **Email notifications** | Optional SMTP (TLS required) for invitations and for approvals waiting, failed scheduled tasks and shared sessions. Queued in the database, retried with backoff, capped per user, and each user picks which ones they get. Emails carry only a link, never session content. |
 | **Scale** | Stateless replicas with SQLite, Postgres or MySQL. Session leases give one runner per session across the cluster, and events stream over SSE from any replica. |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md).
@@ -191,6 +192,28 @@ earlier backups. Workspace files, user emails and names, and structural
 fields (ids, models, timestamps) are not encrypted: keep the workspace volume
 and the database on encrypted storage too. With encryption on, search covers
 each user's newest 2,000 sessions, messages, projects and library items. See [docs/SECURITY.md](docs/SECURITY.md#encryption-at-rest).
+
+## Email notifications
+
+Set `mail.smtp_host`, `mail.from` and an https `server.public_url` to send
+emails. With `mail.username`, put the SMTP password in the environment
+variable named by `mail.password_env`.
+
+```yaml
+mail:
+  smtp_host: smtp.example.com
+  tls: starttls            # or tls (port 465); none only for a loopback relay
+  username: harness@example.com
+  password_env: SMTP_PASSWORD
+  from: "LLM Open Harness <harness@example.com>"
+```
+
+Admins can email an invitation when adding a user, check the settings and
+queue under **Admin → Email**, and send themselves a test email. Users choose
+under **Notifications** (account menu) whether to be emailed when a tool call
+waits for their approval, a scheduled task fails, or someone shares a session
+with them. Emails say only what happened and link back to the server. See
+[docs/SECURITY.md](docs/SECURITY.md#email-notifications).
 
 ## Streaming and prompt caching
 

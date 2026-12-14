@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/egress"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
+	"github.com/pcmerc/llm-open-harness/internal/mail"
 	"github.com/pcmerc/llm-open-harness/internal/mcp"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
@@ -180,6 +182,11 @@ func run(cfgPath string, args []string) error {
 	srv := &server.Server{
 		Cfg: cfg, Store: st, Tokens: tokens, OIDC: oidc, Runner: runner, Models: models,
 		Limiter: limiter,
+	}
+	if cfg.Mail.Enabled() {
+		if srv.Mailer, err = startMail(ctx, cfg, st); err != nil {
+			return err
+		}
 	}
 	srv.StartScheduler(ctx)
 	var egressSrv *http.Server
@@ -389,4 +396,27 @@ func reencryptAll(ctx context.Context, st *store.Store, tr *changes.Tracker, lib
 		"library_files_rewritten": ls.Rewritten,
 	})
 	return nil
+}
+
+// startMail turns on the notification outbox and starts this replica's
+// sender. Every replica runs one; leases in the outbox keep each email to a
+// single sender.
+func startMail(ctx context.Context, cfg *config.Config, st *store.Store) (mail.Sender, error) {
+	helo := "localhost"
+	if u, err := url.Parse(cfg.Server.PublicURL); err == nil && u.Hostname() != "" {
+		helo = u.Hostname()
+	}
+	sender, err := mail.NewSMTP(cfg.Mail, helo)
+	if err != nil {
+		return nil, err
+	}
+	kinds := map[string]bool{}
+	for _, k := range cfg.Mail.Events {
+		kinds[k] = true
+	}
+	st.Mail = &store.MailPolicy{Kinds: kinds, MaxPerUserHour: cfg.Mail.MaxPerUserHour}
+	d := &mail.Dispatcher{Store: st, Sender: sender, BaseURL: cfg.Server.PublicURL, Enabled: cfg.Mail.EventEnabled}
+	go d.Run(ctx)
+	slog.Info("email notifications enabled", "smtp_host", cfg.Mail.SMTPHost, "smtp_port", cfg.Mail.SMTPPort, "tls", cfg.Mail.TLS, "events", cfg.Mail.Events)
+	return sender, nil
 }
