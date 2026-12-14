@@ -467,3 +467,33 @@ func TestMetricsAndUsageConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestSCIMConfig(t *testing.T) {
+	c, err := Parse([]byte("{}"))
+	if err != nil || c.SCIM.Enabled || c.SCIM.DefaultRole != "viewer" {
+		t.Fatalf("defaults: %+v %v", c.SCIM, err)
+	}
+	t.Setenv("SCIM_TOKEN_OK", "0123456789abcdef0123456789abcdef")
+	t.Setenv("SCIM_TOKEN_SHORT", "0123456789abcdef")
+	for _, y := range []string{
+		"scim: {enabled: true, token_env: SCIM_TOKEN_OK}",
+		"scim: {enabled: true, token_env: SCIM_TOKEN_OK, default_role: operator, role_mapping: {Admins: admin, 'aad-1': operator}}",
+		"scim: {token_env: SCIM_TOKEN_SHORT}", // off: not checked
+	} {
+		if _, err := Parse([]byte(y)); err != nil {
+			t.Errorf("%s: %v", y, err)
+		}
+	}
+	for name, y := range map[string]string{
+		"no token env":  "scim: {enabled: true}",
+		"token missing": "scim: {enabled: true, token_env: NOT_SET_ANYWHERE_X}",
+		"token short":   "scim: {enabled: true, token_env: SCIM_TOKEN_SHORT}",
+		"secret pasted": "scim: {enabled: true, token_env: 'abc-123!'}",
+		"bad default":   "scim: {enabled: true, token_env: SCIM_TOKEN_OK, default_role: root}",
+		"bad mapping":   "scim: {enabled: true, token_env: SCIM_TOKEN_OK, role_mapping: {g: superuser}}",
+	} {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

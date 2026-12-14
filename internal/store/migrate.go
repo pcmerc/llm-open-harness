@@ -416,6 +416,26 @@ var migrations = []string{
 		PRIMARY KEY (kind, item_id, team_id)
 	);
 	CREATE INDEX team_shares_team ON team_shares(team_id, kind)`,
+	// 18: SCIM provisioning. users.scim marks accounts the identity
+	// provider manages, external_id is its id for them. SCIM groups fill
+	// the teams linked to them (teams.sso_group = display name or
+	// external id).
+	`ALTER TABLE users ADD COLUMN scim {{BIG}} NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN external_id {{STR}} NOT NULL DEFAULT '';
+	CREATE TABLE scim_groups (
+		id {{ID}} PRIMARY KEY,
+		display_name {{STR}} NOT NULL,
+		external_id {{STR}} NOT NULL DEFAULT '',
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX scim_groups_name ON scim_groups(display_name);
+	CREATE TABLE scim_group_members (
+		group_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		PRIMARY KEY (group_id, user_id)
+	);
+	CREATE INDEX scim_group_members_user ON scim_group_members(user_id)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

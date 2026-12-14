@@ -207,6 +207,13 @@ func (s *Server) adminCreateTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "team.create", t.ID, map[string]any{"name": t.Name, "sso_group": t.SSOGroup})
+	if err := s.fillTeamFromSCIM(r, t); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if got, err := s.Store.GetTeam(r.Context(), t.ID); err == nil {
+		t = got
+	}
 	writeJSON(w, 201, t)
 }
 
@@ -271,6 +278,12 @@ func (s *Server) adminUpdateTeam(w http.ResponseWriter, r *http.Request) {
 		d["sso_group"], d["members_cleared"] = t.SSOGroup, true
 	}
 	s.audit(r, "team.update", t.ID, d)
+	if oldGroup != t.SSOGroup {
+		if err := s.fillTeamFromSCIM(r, t); err != nil {
+			s.internal(w, r, err)
+			return
+		}
+	}
 	t, ok = s.loadTeam(w, r)
 	if !ok {
 		return

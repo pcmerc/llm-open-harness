@@ -58,6 +58,23 @@ type Config struct {
 	// Retention deletes old data automatically and sets how long a
 	// deleted account can be restored. Every rule is off by default.
 	Retention Retention `yaml:"retention"`
+	// SCIM lets an identity provider create, update and deactivate users
+	// and fill teams through SCIM 2.0 at /scim/v2. Off by default.
+	SCIM SCIM `yaml:"scim"`
+}
+
+// SCIM configures SCIM 2.0 provisioning.
+type SCIM struct {
+	Enabled bool `yaml:"enabled"`
+	// TokenEnv names the environment variable holding the bearer token the
+	// identity provider sends (at least 32 characters). Required.
+	TokenEnv string `yaml:"token_env"`
+	// DefaultRole is the role of users SCIM creates. Default viewer.
+	DefaultRole string `yaml:"default_role"`
+	// RoleMapping maps SCIM group display names (or external ids) to
+	// roles; the highest wins, else DefaultRole. When set, a user's role
+	// follows their SCIM groups.
+	RoleMapping map[string]string `yaml:"role_mapping"`
 }
 
 // Retention configures automatic deletion. A day count of 0 keeps data
@@ -705,6 +722,9 @@ func (c *Config) applyDefaults() {
 	if c.Retention.DeletionGraceDays == 0 {
 		c.Retention.DeletionGraceDays = 30
 	}
+	if c.SCIM.DefaultRole == "" {
+		c.SCIM.DefaultRole = "viewer"
+	}
 	if c.Retention.Interval == 0 {
 		c.Retention.Interval = time.Hour
 	}
@@ -1010,6 +1030,22 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
+	if sc := c.SCIM; sc.Enabled {
+		if sc.TokenEnv == "" {
+			return fmt.Errorf("config: scim.enabled needs scim.token_env")
+		}
+		if len(Secret(sc.TokenEnv)) < 32 {
+			return fmt.Errorf("config: scim.token_env names %s, which must hold a token of at least 32 characters", sc.TokenEnv)
+		}
+	}
+	if !validRoles[c.SCIM.DefaultRole] {
+		return fmt.Errorf("config: scim.default_role %q is not a role", c.SCIM.DefaultRole)
+	}
+	for g, r := range c.SCIM.RoleMapping {
+		if !validRoles[r] {
+			return fmt.Errorf("config: scim.role_mapping: group %q maps to unknown role %q", g, r)
+		}
+	}
 	if len(c.Auth.OIDC) > 0 && c.Server.PublicURL == "" {
 		return fmt.Errorf("config: server.public_url is required for OIDC redirects")
 	}
@@ -1053,6 +1089,9 @@ func (c *Config) validateEnvNames() error {
 		return err
 	}
 	if err := check("rate_limit.redis_url_env", c.RateLimit.RedisURLEnv); err != nil {
+		return err
+	}
+	if err := check("scim.token_env", c.SCIM.TokenEnv); err != nil {
 		return err
 	}
 	if err := check("sandbox.kubernetes.token_env", c.Sandbox.Kubernetes.TokenEnv); err != nil {

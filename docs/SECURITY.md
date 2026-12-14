@@ -529,6 +529,31 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   encrypted at rest. Membership changes, team shares and SSO syncs are
   audited (`team.*`).
 
+### SCIM provisioning
+* Off by default; while off, `/scim/v2` answers 404. It is authenticated
+  only by its own bearer token from `scim.token_env` (at least 32
+  characters, checked at start-up), compared in constant time. API keys and
+  session cookies don't work there, and the SCIM token works nowhere else.
+  Failed attempts share a per-IP rate limit, then get 429.
+* The token can create, change, disable and delete accounts, and with
+  `scim.role_mapping` it decides roles, admin included: treat it like an
+  admin credential, serve SCIM over TLS only, and map a group to admin only
+  if that group is as tightly controlled in the identity provider.
+  `auth.bootstrap_admin_emails` always stay admins.
+* `active: false` disables the account and revokes its tokens at once;
+  every role change through SCIM revokes them too. DELETE only schedules
+  deletion (`retention.deletion_grace_days`), so a mistaken deprovisioning
+  can be restored; accounts waiting for deletion are invisible to SCIM.
+* SCIM sees and changes only emails, names, external ids, the active flag
+  and group membership, never chats, sessions or other content. Email
+  changes keep emails unique (409 otherwise); an account already bound to an
+  SSO identity stays bound to it, so changing its email can't hand it to a
+  different identity. Unknown attributes are ignored, filters are limited to
+  `eq`, pages to 200 results, groups to 50,000 members, and group requests
+  to 8 MiB.
+* Every change is audited with the actor `scim` (`scim.*`, `team.sync`,
+  `user.delete` with `via: scim`).
+
 ### Model reasoning
 * Claude's reasoning blocks are stored with the session's messages so they
   can be replayed, but are stripped from `GET /v1/sessions/{id}/messages` and
@@ -666,7 +691,7 @@ create/update/run/queue/cancel/delete/share/unshare, changes marked reviewed, wo
 and downloads, approval decisions, policy denials, project, library and
 schedule changes, scheduled runs, sandbox network access, MCP servers that
 connect late, re-encryption runs, notification settings, test emails,
-user changes, deletions, purges, data exports and retention clean-ups all go to `audit_log` with
+user changes, SCIM provisioning, deletions, purges, data exports and retention clean-ups all go to `audit_log` with
 actor, target, IP and timestamp. The full list is in the admin help.
 
 ## Known limitations / roadmap

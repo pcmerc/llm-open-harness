@@ -87,13 +87,11 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "this account is already scheduled for deletion")
 		return
 	}
-	at := time.Now().UTC().Add(time.Duration(s.Cfg.Retention.DeletionGraceDays) * 24 * time.Hour)
-	if err := s.Store.ScheduleUserDeletion(r.Context(), u.ID, p.User.ID, at); err != nil {
+	at, err := s.scheduleDeletion(r, u.ID, p.User.ID)
+	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
-	_ = s.Store.DeleteUserTokens(r.Context(), u.ID)
-	s.stopUserWork(context.WithoutCancel(r.Context()), u.ID)
 	s.audit(r, "user.delete", u.ID, map[string]any{"delete_after": at.Format(time.RFC3339)})
 	u, err = s.Store.GetUser(r.Context(), u.ID)
 	if err != nil {
@@ -101,6 +99,19 @@ func (s *Server) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, u)
+}
+
+// scheduleDeletion disables a user, signs them out, stops their work and
+// schedules their data's purge after the grace period. by is who asked:
+// shared skills pass to them at the purge ("" deletes those too).
+func (s *Server) scheduleDeletion(r *http.Request, id, by string) (time.Time, error) {
+	at := time.Now().UTC().Add(time.Duration(s.Cfg.Retention.DeletionGraceDays) * 24 * time.Hour)
+	if err := s.Store.ScheduleUserDeletion(r.Context(), id, by, at); err != nil {
+		return at, err
+	}
+	_ = s.Store.DeleteUserTokens(r.Context(), id)
+	s.stopUserWork(context.WithoutCancel(r.Context()), id)
+	return at, nil
 }
 
 // adminRestoreUser cancels a scheduled deletion and re-enables the account.

@@ -163,7 +163,9 @@ route(/^#\/admin$/, async (_, q) => {
       rows.replaceChildren(...us.map((u) => {
         const pending = !!u.delete_after;
         return el("tr", {},
-          el("td", {}, el("span", { text: u.email }), pending ? el("div", { class: "muted sm", text: `Deleted on ${fmtTime(u.delete_after)}` }) : null),
+          el("td", {}, el("span", { text: u.email }),
+            u.scim ? el("span", { class: "badge info user-badge", text: "SCIM", title: "Managed by your identity provider through SCIM: it may change this account's email, name, status and role" }) : null,
+            pending ? el("div", { class: "muted sm", text: `Deleted on ${fmtTime(u.delete_after)}` }) : null),
           el("td", { text: u.name }),
           el("td", {}, roleSelect(u.role, { "aria-label": `Role for ${u.email}`, disabled: pending, onchange: (ev) => patch(u, { role: ev.target.value }) })),
           el("td", {}, el("label", { class: "switch" }, el("input", { type: "checkbox", checked: u.disabled, disabled: pending, "aria-label": `Disable ${u.email}`, onchange: (ev) => patch(u, { disabled: ev.target.checked }) }), el("span", {}))),

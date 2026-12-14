@@ -574,6 +574,7 @@ a.card:hover { border-color: var(--accent); text-decoration: none; }
 .share-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .avatar.sm { width: 24px; height: 24px; font-size: 12px; }
 .badge.info { background: var(--info-soft); color: var(--info); border-color: transparent; }
+.badge.user-badge { margin-left: 6px; }
 .list-heading { font-size: 15px; margin: 24px 0 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 

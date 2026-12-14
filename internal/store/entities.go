@@ -26,17 +26,21 @@ type User struct {
 	DeleteAfter *time.Time `json:"delete_after,omitempty"`
 	// DeleteRequestedBy is the administrator who scheduled the deletion.
 	DeleteRequestedBy string `json:"-"`
+	// SCIM marks an account the identity provider manages through SCIM;
+	// ExternalID is the provider's id for it.
+	SCIM       bool   `json:"scim,omitempty"`
+	ExternalID string `json:"-"`
 }
 
-const userCols = `id, email, name, role, disabled, oidc_issuer, oidc_subject, created_at, last_login_at, delete_after, delete_requested_by`
+const userCols = `id, email, name, role, disabled, oidc_issuer, oidc_subject, created_at, last_login_at, delete_after, delete_requested_by, scim, external_id`
 
 func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 	var u User
-	var dis, c, l, del int64
-	if err := sc.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &dis, &u.OIDCIssuer, &u.OIDCSubject, &c, &l, &del, &u.DeleteRequestedBy); err != nil {
+	var dis, c, l, del, scim int64
+	if err := sc.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &dis, &u.OIDCIssuer, &u.OIDCSubject, &c, &l, &del, &u.DeleteRequestedBy, &scim, &u.ExternalID); err != nil {
 		return nil, notFound(err)
 	}
-	u.Disabled, u.CreatedAt, u.LastLoginAt = dis != 0, fromMS(c), fromMS(l)
+	u.Disabled, u.CreatedAt, u.LastLoginAt, u.SCIM = dis != 0, fromMS(c), fromMS(l), scim != 0
 	if del > 0 {
 		t := fromMS(del)
 		u.DeleteAfter = &t
@@ -49,8 +53,8 @@ func (s *Store) CreateUser(ctx context.Context, u *User) error {
 		u.ID = NewID()
 	}
 	u.CreatedAt = time.Now().UTC()
-	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?,?,?,?,?,?,?,?,?,0,'')`,
-		u.ID, u.Email, u.Name, u.Role, b2i(u.Disabled), u.OIDCIssuer, u.OIDCSubject, ms(u.CreatedAt), ms(u.LastLoginAt))
+	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?,?,?,?,?,?,?,?,?,0,'',?,?)`,
+		u.ID, u.Email, u.Name, u.Role, b2i(u.Disabled), u.OIDCIssuer, u.OIDCSubject, ms(u.CreatedAt), ms(u.LastLoginAt), b2i(u.SCIM), u.ExternalID)
 	if isUniqueViolation(err) {
 		return ErrConflict
 	}

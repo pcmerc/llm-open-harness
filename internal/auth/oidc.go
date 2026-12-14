@@ -22,6 +22,9 @@ type OIDC struct {
 	store     *store.Store
 	tokens    *Tokens
 	bootstrap []string
+	// scimTeams: with SCIM on, teams linked to groups follow SCIM, not
+	// the groups in sign-ins.
+	scimTeams bool
 }
 
 type oidcProvider struct {
@@ -32,7 +35,7 @@ type oidcProvider struct {
 
 // NewOIDC performs discovery for each configured provider.
 func NewOIDC(ctx context.Context, cfg *config.Config, st *store.Store, tokens *Tokens) (*OIDC, error) {
-	o := &OIDC{providers: map[string]*oidcProvider{}, store: st, tokens: tokens}
+	o := &OIDC{providers: map[string]*oidcProvider{}, store: st, tokens: tokens, scimTeams: cfg.SCIM.Enabled}
 	for _, e := range cfg.Auth.BootstrapAdminEmails {
 		o.bootstrap = append(o.bootstrap, strings.ToLower(e))
 	}
@@ -214,9 +217,12 @@ func (o *OIDC) Callback(ctx context.Context, state, code string) (*CallbackResul
 	}
 
 	res := &CallbackResult{User: u, CLIPort: st.CLIPort}
-	if groupsUnknown {
+	switch {
+	case o.scimTeams:
+		// With SCIM on, SCIM keeps teams linked to groups current.
+	case groupsUnknown:
 		slog.Warn("sso groups claim overflowed; team memberships not synced", "user_id", u.ID, "idp", st.Provider)
-	} else {
+	default:
 		// Teams linked to SSO groups follow the groups in this sign-in.
 		if res.TeamsAdded, res.TeamsRemoved, err = o.store.SyncGroupTeams(ctx, u.ID, c.Groups, store.TeamSourceSSO); err != nil {
 			return nil, fmt.Errorf("sync teams: %w", err)

@@ -49,6 +49,17 @@ auth:
       allowed_domains: [example.com] # Google ID tokens carry no groups
       default_role: viewer
 
+# SCIM 2.0 provisioning at https://<public_url>/scim/v2 (Entra ID, Okta...).
+# The identity provider creates, updates, disables and deletes accounts and
+# keeps teams linked to its groups current. Off by default.
+scim:
+  enabled: false
+  token_env: HARNESS_SCIM_TOKEN   # bearer token, >= 32 chars: openssl rand -hex 32
+  default_role: viewer            # role of accounts SCIM creates
+  # When set, SCIM group changes set the role to the highest mapped role
+  # (group display name or external id -> role).
+  role_mapping: {}
+
 providers:
   - {name: anthropic, type: anthropic, api_key_env: ANTHROPIC_API_KEY}
   - {name: openai, type: openai, api_key_env: OPENAI_API_KEY}

@@ -213,7 +213,7 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
-	}, append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...)...)
+	}, append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), s.scimRoutes()...)...)
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.
@@ -430,6 +430,8 @@ func (s *Server) audit(r *http.Request, action, target string, detail any) {
 	actor := ""
 	if p := principal(r); p != nil {
 		actor = p.User.ID
+	} else if strings.HasPrefix(r.URL.Path, "/scim/") {
+		actor = "scim" // the identity provider, authenticated by scim.token_env
 	}
 	if err := s.Store.Audit(context.WithoutCancel(r.Context()), actor, action, target, s.clientIP(r), detail); err != nil {
 		slog.Error("audit write failed", "action", action, "err", err)
