@@ -38,8 +38,14 @@ Firecracker executor if that last one matters to you.
   optional RuntimeClass (gVisor/Kata). The namespace should enforce the
   `restricted` Pod Security Standard, and the server refuses to start if the
   namespace has no NetworkPolicy (see `deploy/kubernetes/sandbox.yaml`, which
-  ships a default-deny policy and a namespace-scoped Role). Pods are deleted
-  after each command and a reaper removes orphans.
+  ships a default-deny policy and a namespace-scoped Role). The policy only
+  isolates pods if the cluster's network plugin enforces NetworkPolicy
+  (Calico, Cilium, Antrea, kube-network-policies, most managed offerings
+  with policy enabled); the server can see that the policy exists, not that
+  it is enforced. Some plugins, such as kind's default kindnet, ignore it,
+  so check by running a pod in the namespace and trying to reach the
+  internet. Pods are deleted after each command and a reaper removes
+  orphans.
 * **Firecracker** (`sandbox.mode: firecracker`): one microVM per command with a
   separate guest kernel, no network interface at all, a read-only rootfs, and
   the workspace copied in and out over vsock. The guest is treated as hostile:

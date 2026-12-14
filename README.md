@@ -212,7 +212,7 @@ menu.
 | Mode | Isolation | Notes |
 |---|---|---|
 | `docker` (default) | Container per command | Point the server at a socket proxy or rootless daemon. `runtime: runsc` adds gVisor. |
-| `kubernetes` | Pod per command | Apply `deploy/kubernetes/sandbox.yaml` (restricted PSA, default-deny NetworkPolicy, scoped Role, RWX workspace PVC). `runtime` sets a RuntimeClass. |
+| `kubernetes` | Pod per command | Apply `deploy/kubernetes/sandbox.yaml` (restricted PSA, default-deny NetworkPolicy, scoped Role, RWX workspace PVC). The cluster's network plugin must enforce NetworkPolicy. `runtime` sets a RuntimeClass. |
 | `firecracker` | microVM per command | Needs `/dev/kvm`, a kernel and a rootfs with `cmd/fc-agent` as init. See `deploy/firecracker/README.md`. |
 | `local` | None | Development only. |
 

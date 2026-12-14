@@ -1226,7 +1226,7 @@
        ],
        [
         "sandbox.kubernetes.namespace",
-        "Namespace for command pods."
+        "Namespace for command pods. Needs a default-deny NetworkPolicy (`deploy/kubernetes/sandbox.yaml`), and a network plugin that enforces it: some, such as kind's default kindnet, ignore NetworkPolicy and leave pods online."
        ],
        [
         "sandbox.kubernetes.api_server",
