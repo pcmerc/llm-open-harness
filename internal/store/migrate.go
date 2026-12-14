@@ -316,6 +316,27 @@ var migrations = []string{
 	`ALTER TABLE chat_attachments ADD COLUMN extracted {{TEXT}};
 	ALTER TABLE chat_attachments ADD COLUMN pages {{BIG}} NOT NULL DEFAULT 0;
 	ALTER TABLE chat_attachments ADD COLUMN text_source {{STR}} NOT NULL DEFAULT ''`,
+	// 11: skills. A skill is a SKILL.md with optional text files, owned by
+	// a user and private to them until an administrator shares it. Name,
+	// description, files and origin are sealed.
+	`CREATE TABLE skills (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name {{TEXT}} NOT NULL,
+		description {{TEXT}} NOT NULL,
+		files {{TEXT}} NOT NULL,
+		origin {{TEXT}} NOT NULL,
+		source {{STR}} NOT NULL,
+		size {{BIG}} NOT NULL DEFAULT 0,
+		file_count {{BIG}} NOT NULL DEFAULT 0,
+		enabled {{BIG}} NOT NULL DEFAULT 1,
+		shared {{BIG}} NOT NULL DEFAULT 0,
+		shared_by {{ID}} NOT NULL DEFAULT '',
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX skills_user ON skills(user_id);
+	CREATE INDEX skills_shared ON skills(shared)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

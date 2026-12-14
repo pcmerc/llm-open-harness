@@ -400,6 +400,26 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   Result URLs join the fetch allowlist for that chat: the search service
   chose them, not the model, so they can't carry chat data out. Searches
   are audited as `chat.web_search` (never the query).
+* **Skills** (`skills`, also used by coding sessions). A skill is text the
+  user (or an administrator) chose to give their models, so it is
+  instructions, not untrusted data; that is why sharing is controlled:
+  skills are private to their owner, only administrators share them, and
+  an owner's edit unshares a shared skill until an administrator shares it
+  again. Skill files are text only (binary files are dropped on import),
+  bounded in size and count, and sealed at rest. Zips and GitHub archives
+  are read in memory, never unpacked to disk, with limits on the compressed
+  and unpacked size and the entries; links, devices and paths with `..`
+  or absolute paths are never kept. GitHub installs are administrator-only,
+  need a full commit id (a branch or tag could change after review), go
+  only to api.github.com and its codeload.github.com download (no other
+  redirect is followed), and the optional token is never sent to the
+  download host. Each install is audited with its origin. Scripts are off
+  unless `skills.scripts.enabled`, which config validation allows only with
+  an isolating sandbox (docker, kubernetes or firecracker) and network none
+  or proxy; script runs never get an egress grant, so they have no network.
+  The script must be a file of the skill, every argument is shell-quoted,
+  runs are capped per answer and audited (`skill.script`). In coding
+  sessions `run_skill_script` goes through the policy like `bash`.
 * **Vision model** (`chat.vision`). When set, a vision model reads pictures
   and scanned PDF pages for chat models that can't take them, and its
   reading is stored sealed with the file. A cloud vision model never reads

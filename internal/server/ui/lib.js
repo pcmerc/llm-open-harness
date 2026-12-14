@@ -101,6 +101,7 @@ const ICONS = {
   brain: "M9 4a3 3 0 0 0-3 3a3 3 0 0 0-2 5a3 3 0 0 0 2 5a3 3 0 0 0 6 1V5a2 2 0 0 0-3-1zM15 4a3 3 0 0 1 3 3a3 3 0 0 1 2 5a3 3 0 0 1-2 5a3 3 0 0 1-6 1",
   refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
   send: "M12 19V5M5 12l7-7 7 7",
+  wand: "M4 20 15 9M13 7l4 4M17 3v3M15.5 4.5h3M20 8v2M19 9h2M9 3v2M8 4h2",
 };
 
 const SVGNS = "http://www.w3.org/2000/svg";

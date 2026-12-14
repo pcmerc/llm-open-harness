@@ -51,6 +51,10 @@
         "Saved prompts and files you reuse."
        ],
        [
+        "Skills",
+        "Instructions your models load for particular tasks, in both Code and Chat. See Skills."
+       ],
+       [
         "Plugins",
         "The tools and MCP servers the agent can use, and whether each runs automatically or asks first."
        ],
@@ -87,6 +91,10 @@
        [
         "Memory",
         "What the model remembers about you across chats. See, edit, add or delete memories, or turn memory off."
+       ],
+       [
+        "Skills",
+        "The same skills as in Code: make, import and manage them."
        ]
       ]
      }
@@ -349,6 +357,10 @@
         "Shown when your administrator set up web search. Turn it on to let the next answers search the web when a message needs current or specific facts; your choice is remembered. Only the search query is sent to the search service, not your chat. Off, nothing is searched."
        ],
        [
+        "/name",
+        "Start a message with a slash and a skill's name (for example `/release-notes for v2.3`) to have the answer follow that skill. Works with every model. See Skills."
+       ],
+       [
         "Model",
         "The model for the next answer. Your last choice is remembered. Every model gets linked pages, memories and project files; only models that can use tools also read pages on their own or save memories themselves."
        ],
@@ -534,11 +546,78 @@
    ]
   },
   {
+   "id": "skills",
+   "title": "Skills",
+   "blocks": [
+    {
+     "p": "A **skill** is a set of instructions for one kind of task, such as writing release notes in your team's format or filling in a form, with optional files (references, templates, scripts). Models load a skill when a task calls for it, so its instructions only take up room when they are needed. Skills work in **Chat** and in **Code** sessions, with every model, local or cloud. Open **Skills** in the sidebar."
+    },
+    {
+     "h": "Using a skill"
+    },
+    {
+     "table": {
+      "head": [
+       "How",
+       "What happens"
+      ],
+      "rows": [
+       [
+        "Start a message with /name",
+        "The skill is given to the model with that message (for example `/pdf-forms fill this in`). This works with every model."
+       ],
+       [
+        "Models that use tools",
+        "They see the list of your skills (names and descriptions) and load the one that fits with **use_skill**, then read its other files with **read_skill_file** when its instructions call for them. The answer shows **Used the skill …**."
+       ],
+       [
+        "Models without tools (most local models)",
+        "In Chat, when you have skills and don't start with /name, one short extra call to the model picks a skill that clearly fits, if any; the answer then shows **Used the skill … — chosen automatically**. Its other text files are given with it while they fit."
+       ],
+       [
+        "Code sessions",
+        "The same list is in the agent's instructions, and a message that starts with /name puts that skill in them for the run."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "The description is what models read to decide whether a skill fits, so say what the skill does and when to use it. A skill only guides the model: it can't give it tools or access it doesn't already have."
+    },
+    {
+     "h": "Making and importing skills"
+    },
+    {
+     "ul": [
+      "**New skill**: a name (lowercase letters, digits and hyphens, which is also the /name), when to use it, and Markdown instructions.",
+      "**Import zip**: a zip with `SKILL.md` at its top or in its only folder, the format Claude Code and other tools use: YAML front matter with `name` and `description`, then the instructions. Other files keep their folders (`reference/`, `scripts/`…). Only text files are kept; pictures and other binary files are left out and listed. Importing a name you already have asks whether to replace it.",
+      "**Export** downloads a skill as a zip in the same format, to edit elsewhere or give to someone.",
+      "Open a skill to read its instructions and every file. **Edit** changes the name, description or instructions; other files stay as imported."
+     ]
+    },
+    {
+     "p": "Your administrator sets the most skills you can have, their size and number of files."
+    },
+    {
+     "h": "Private and shared skills"
+    },
+    {
+     "p": "Your skills are private: other users can't see or use them. An administrator can **share** a skill with everyone, and installs shared skills from GitHub. When the owner of a shared skill changes it, it stops being shared until an administrator shares it again, so nobody changes what everyone's models follow without a review. Each card's switch turns a skill on or off; on a shared skill that isn't yours it turns it off for you only. When two skills have the same name, yours is used."
+    },
+    {
+     "h": "Scripts"
+    },
+    {
+     "p": "Some skills bundle scripts (`.py`, `.sh` or `.js`). They only run when your administrator turned skill scripts on (the Skills page says which). Then models that use tools can run them with **run_skill_script**: always in the sandbox and without network access. In Chat each run gets a scratch folder that is removed afterwards. In a Code session the skill is copied to `.skills/<name>/` in the workspace and the script runs from the workspace, so it can read your files; like other commands it may ask for your approval. Otherwise models follow the instructions without the scripts."
+    }
+   ]
+  },
+  {
    "id": "plugins",
    "title": "Plugins",
    "blocks": [
     {
-     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking), `read_tool_output` (reads back earlier tool output that was shortened to save tokens; only this session's, without asking) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
+     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking), `read_tool_output` (reads back earlier tool output that was shortened to save tokens; only this session's, without asking), `use_skill` and `read_skill_file` (load your skills; offered only when you have some, without asking), `run_skill_script` (when skill scripts are on: runs a skill's script in the sandbox without network) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
     },
     {
      "p": "**Sandbox network** shows what commands in the sandbox can reach: nothing, anything, or only the listed hosts. A blocked host fails with an HTTP 403 from the harness egress proxy; ask your administrator to add it, or check the project's **Network access** setting."
@@ -1740,6 +1819,42 @@
         "Max library items per user. Default 500."
        ],
        [
+        "skills.disabled",
+        "Turn Skills off: the page, the API, and skills in Chat and Code. Off by default (skills are on)."
+       ],
+       [
+        "skills.max_per_user",
+        "Most skills one user can own. Default 100."
+       ],
+       [
+        "skills.max_bytes",
+        "Most bytes of one skill's files together (and of a zip to import, plus 1 MiB). Default 2 MiB, at most 16 MiB."
+       ],
+       [
+        "skills.max_files",
+        "Most files in one skill. Default 200."
+       ],
+       [
+        "skills.github.disabled",
+        "Stop administrators installing skills from GitHub. Installing is on by default; only administrators can do it."
+       ],
+       [
+        "skills.github.token_env",
+        "Env var holding a GitHub token, for private repositories or a higher rate limit. Sent only to api.github.com, never to the archive download it redirects to. Optional; use a read-only token."
+       ],
+       [
+        "skills.github.max_archive_bytes",
+        "Most bytes of a downloaded repository archive, both compressed and unpacked. Default 50 MiB, at most 500 MiB."
+       ],
+       [
+        "skills.scripts.enabled",
+        "Let models run the scripts skills bundle (run_skill_script). Off by default. Needs sandbox.mode docker, kubernetes or firecracker and sandbox.network none or proxy: scripts never get an egress grant, so they run without network. In Code sessions the tool goes through the policy like other commands."
+       ],
+       [
+        "skills.scripts.timeout",
+        "Time limit for one script. Default 60s, at most sandbox.timeout."
+       ],
+       [
         "scheduler.disabled",
         "Turn off scheduled runs on this replica (schedules can still be edited)."
        ],
@@ -1856,6 +1971,7 @@
       "Change-tracking baselines are stored outside the workspace mounts, so the agent can't tamper with them.",
       "Project memory and instructions are written only by users, never by the agent, to prevent persistent prompt injection.",
       "The library is private to each user; files are stored under a per-user root with validated names.",
+      "Skills are private to their owner until an administrator shares them, and an owner's edit unshares them until an administrator shares them again. Skill files are text only and sealed at rest with `encryption.key_env`. Zips and GitHub archives are read in memory with limits on size (compressed and unpacked), entries and depth; links, devices and paths with `..` are never followed or kept, nothing is unpacked to disk. GitHub installs need a full commit id, so a moved branch can't change what was reviewed. Skill scripts are off unless `skills.scripts.enabled`, run only in an isolated sandbox without network, with every argument quoted.",
       "Web sessions use HttpOnly cookies plus CSRF protection; the UI has a strict Content Security Policy and never renders untrusted HTML.",
       "Preferences are stored on the server, validated as a small JSON object, and never in browser storage.",
       "Search escapes wildcards and returns only the caller's data unless an admin asks for all.",
@@ -1889,6 +2005,7 @@
       "`session.share`, `session.unshare` (with the user affected)",
       "`project.create`, `project.update`, `project.delete`",
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
+      "`skill.create`, `skill.update`, `skill.delete`, `skill.import` (a skill made, changed, deleted or imported from a zip: its name, never its text), `skill.share` (shared or unshared, also when an owner's edit unshared it), `skill.install` (installed from GitHub: the name and origin repository@commit:folder, file and script counts), `skill.script` (a skill script ran: the skill, script, number of arguments and whether it worked; `where` is chat, while Code sessions record tool calls as usual)",
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
       "`user.create` (with `invited` when an invitation was queued), `user.update`",
       "`notifications.update` (a user changed which emails they get), `mail.test` (an admin sent a test email; ok, or the failing stage and code)",
@@ -1955,7 +2072,7 @@
        ],
        [
         "GET /v1/me",
-        "Current user, auth method and token usage today."
+        "Current user, auth method, token usage today, and which features are on (chat, skills, skill_scripts, skills_github)."
        ],
        [
         "GET /v1/me/prefs",
@@ -2276,6 +2393,46 @@
        [
         "POST /v1/library/{id}/copy-to-session",
         "Copy a library file into a session workspace."
+       ],
+       [
+        "GET /v1/skills",
+        "List your skills and shared ones (mine, off, shared, source, origin); administrators add ?all=1 for every user's, with owners."
+       ],
+       [
+        "POST /v1/skills",
+        "Make a skill: {name, description, instructions, enabled}."
+       ],
+       [
+        "POST /v1/skills/import",
+        "Import a skill from a zip (raw body, application/zip). ?replace=1 replaces your skill of the same name. Returns the skill and the files left out."
+       ],
+       [
+        "GET /v1/skills/{id}",
+        "A skill you may see: its details, instructions and file list."
+       ],
+       [
+        "GET /v1/skills/{id}/files",
+        "One file of a skill (?path=)."
+       ],
+       [
+        "GET /v1/skills/{id}/export",
+        "Download a skill as a zip."
+       ],
+       [
+        "PATCH /v1/skills/{id}",
+        "Change name, description, instructions or enabled (owner or administrator); shared (administrators only); or {off} alone to turn a shared skill off or on for yourself."
+       ],
+       [
+        "DELETE /v1/skills/{id}",
+        "Delete a skill (owner or administrator)."
+       ],
+       [
+        "POST /v1/admin/skills/github/preview",
+        "Administrators: list the skills in a GitHub repository at a full commit id, optionally under a folder: {repo, commit, path}. Shows each skill's files, scripts, files left out and errors. Nothing is installed."
+       ],
+       [
+        "POST /v1/admin/skills/github/install",
+        "Administrators: install the chosen skills {repo, commit, path, dirs, share}. They are owned by you, shared with everyone unless share is false, and remember their origin; a name you already have is replaced."
        ],
        [
         "GET /v1/schedules",

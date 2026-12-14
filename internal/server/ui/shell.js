@@ -21,6 +21,7 @@ export const NAV = [
   { id: "search", label: "Search", icon: "search", href: "#/search", help: "search" },
   { id: "projects", label: "Projects", icon: "folder", href: "#/projects", help: "projects", badge: "Beta" },
   { id: "library", label: "Your library", icon: "book", href: "#/library", help: "library" },
+  { id: "skills", label: "Skills", icon: "wand", href: "#/skills", help: "skills" },
   { id: "plugins", label: "Plugins", icon: "plug", href: "#/plugins", help: "plugins" },
   { id: "scheduled", label: "Scheduled", icon: "clock", href: "#/scheduled", help: "scheduled" },
   { id: "explore", label: "Explore", icon: "compass", href: "#/explore", help: "explore", badge: "Beta" },
@@ -32,11 +33,13 @@ export const CHAT_NAV = [
   { id: "chats", label: "Chats", icon: "chat", href: "#/chat/all", help: "chat-history" },
   { id: "chatprojects", label: "Projects", icon: "folder", href: "#/chat/projects", help: "chat-projects" },
   { id: "memory", label: "Memory", icon: "brain", href: "#/chat/memory", help: "chat-memory" },
+  { id: "chatskills", label: "Skills", icon: "wand", href: "#/chat/skills", help: "skills" },
 ];
 
 // ---------- Chat / Code mode ----------
 
 export const chatOn = () => !!(state.me && state.me.chat !== false);
+export const skillsOn = () => !!(state.me && state.me.skills !== false);
 const CHAT_ROUTE = /^#\/chat(\/|\?|$)/;
 // Pages that belong to neither mode keep the sidebar in the current one.
 const NEUTRAL_ROUTE = /^#\/(help|keys|notifications|admin|login)(\/|\?|$)/;
@@ -185,6 +188,7 @@ function chatNav(cur) {
   const nav = el("nav", { class: "nav", "aria-label": "Chat" });
   for (const n of CHAT_NAV) {
     if (n.id === "newchat" && !canCreate()) continue;
+    if (n.id === "chatskills" && !skillsOn()) continue;
     const active = n.href === "#/chat" ? cur === "#/chat" || cur.startsWith("#/chat?") : cur === n.href || cur.startsWith(n.href + "/");
     nav.append(el("a", { href: n.href, class: `nav-item ${active ? "active" : ""}`, "aria-current": active ? "page" : null },
       icon(n.icon), el("span", { text: n.label })));
@@ -257,6 +261,7 @@ export function renderSidebar() {
     for (const n of order) {
       if (hidden.has(n.id)) continue;
       if (n.id === "new" && !canCreate()) continue;
+      if (n.id === "skills" && !skillsOn()) continue;
       const active = cur === n.href || cur.startsWith(n.href + "/") || cur.startsWith(n.href + "?");
       nav.append(el("a", { href: n.href, class: `nav-item ${active ? "active" : ""}`, "aria-current": active ? "page" : null },
         icon(n.icon), el("span", { text: n.label }), n.badge ? el("span", { class: "nav-badge", text: n.badge }) : null));

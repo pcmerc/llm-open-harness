@@ -25,6 +25,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/mail"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
+	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -44,6 +45,10 @@ type Server struct {
 	// office converts Office 97-2003 uploads with LibreOffice
 	// (chat.attachments.libreoffice); nil when off or not installed.
 	office *docs.Office
+	// skillScripts runs skill scripts (skills.scripts); nil when off.
+	skillScripts *skills.Scripts
+	// githubClient downloads skills from GitHub; tests point it elsewhere.
+	githubClient *skills.GitHub
 
 	cop *http.CrossOriginProtection
 
@@ -74,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Chat == nil {
 		s.Chat = s.newChatRunner()
 	}
+	s.setupSkills()
 	mux := http.NewServeMux()
 
 	// Web UI (static, no credentials needed to load it).
@@ -193,7 +199,7 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
-	}, s.chatRoutes(a)...)
+	}, append(s.chatRoutes(a), s.skillRoutes(a)...)...)
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.

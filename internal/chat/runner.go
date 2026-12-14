@@ -19,6 +19,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
+	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 	"github.com/pcmerc/llm-open-harness/internal/websearch"
 )
@@ -44,6 +45,10 @@ type Runner struct {
 	// Vision reads pictures and scanned PDFs for models that can't; nil
 	// when no vision model is configured.
 	Vision *Describer
+	// Skills, when set, gives the skills one user may use; SkillScripts
+	// runs their scripts (nil: scripts are off).
+	Skills       func(userID string) skills.Catalog
+	SkillScripts *skills.Scripts
 	// Audit records security-relevant actions (web fetches, memory changes).
 	Audit func(ctx context.Context, actorID, action, target string, detail any)
 	// LeaseTTL is how long a run lease lasts without renewal (default 30s).
@@ -295,6 +300,15 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	if searchOn {
 		pin.Search = r.Search.Name()
 	}
+	cat := r.catalog(req.User.ID)
+	var skillList []skills.Summary
+	if cat != nil {
+		if skillList, err = cat.List(ctx); err != nil {
+			slog.Warn("chat: list skills", "err", err)
+			skillList = nil
+		}
+		pin.Skills = skills.PromptSection(skillList, tools)
+	}
 	if memOn {
 		pin.Memories = memories
 		if pin.Memories == nil {
@@ -312,6 +326,9 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	if tools && memOn {
 		specs = append(specs, memorySaveSpec(r.Cfg.Memory.MaxChars), memoryDeleteSpec)
 	}
+	if tools && len(skillList) > 0 {
+		specs = append(specs, skillSpecs(r.SkillScripts != nil)...)
+	}
 
 	var userTexts []string
 	for _, m := range path {
@@ -327,8 +344,13 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	if err != nil {
 		return err
 	}
-	// Read the pages the message links to, for every model.
-	srcs := append(read, r.readLinks(ctx, req, Decode(req.Parent.Content).Text, gate, send)...)
+	// A skill the message starts with (/name), or one chosen for models
+	// without tools; then the pages the message links to, for every model.
+	srcs := read
+	if len(skillList) > 0 {
+		srcs = append(srcs, r.skillSource(ctx, req, path, st, send, cat, skillList, tools)...)
+	}
+	srcs = append(srcs, r.readLinks(ctx, req, Decode(req.Parent.Content).Text, gate, send)...)
 	// Models without tools: search when the message needs it.
 	if searchOn && !tools {
 		linked := 0
@@ -351,6 +373,9 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 
 	// Once web content is in the answer, memories can't change in it.
 	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs)}
+	if len(skillList) > 0 {
+		tc.skills = cat
+	}
 	for round := 0; ; round++ {
 		if err := ctx.Err(); err != nil {
 			return context.Cause(ctx)
@@ -696,6 +721,9 @@ type toolCtx struct {
 	memOn    bool
 	fetches  int
 	searches int
+	scripts  int
+	// skills is the user's catalog when they have skills.
+	skills skills.Catalog
 	// readWeb is set once web content entered the answer. Memories can't
 	// be changed after that, so a page can't plant instructions that
 	// persist into later chats.
@@ -707,6 +735,10 @@ func toolErr(u llm.ContentBlock, msg string) llm.ContentBlock {
 }
 
 func (t *toolCtx) run(ctx context.Context, u llm.ContentBlock) llm.ContentBlock {
+	switch u.ToolName {
+	case skills.ToolUse, skills.ToolRead, skills.ToolScript:
+		return t.skillTool(ctx, u)
+	}
 	var in struct {
 		URL     string `json:"url"`
 		Content string `json:"content"`

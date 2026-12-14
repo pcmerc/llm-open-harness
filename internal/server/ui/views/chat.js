@@ -390,6 +390,13 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
       return el("div", { class: `tool-line ${p.status}` }, icon("eye"), el("span", { text: `${label} ${p.content || "a file"} with the vision model` }),
         p.status === "error" && p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
     }
+    if (p.name === "use_skill" || p.name === "read_skill_file" || p.name === "run_skill_script") {
+      const verbs = { use_skill: ["Loading the skill", "Used the skill", "Couldn't load the skill"],
+        read_skill_file: ["Reading", "Read", "Couldn't read"], run_skill_script: ["Running", "Ran", "Couldn't run"] }[p.name];
+      const label = p.status === "running" ? verbs[0] : p.status === "error" ? verbs[2] : verbs[1];
+      return el("div", { class: `tool-line ${p.status}` }, icon("wand"), el("span", { text: `${label} ` }), el("code", { text: p.content || "" }),
+        p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
+    }
     return el("div", { class: `tool-line ${p.status}` }, icon("plug"), el("span", { text: p.name }));
   };
 

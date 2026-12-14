@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
+	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -166,9 +167,18 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		Content string `json:"content"`
 		ID      string `json:"id"`
 		Query   string `json:"query"`
+		Name    string `json:"name"`
+		Path    string `json:"path"`
+		Script  string `json:"script"`
 	}
 	_ = json.Unmarshal(b.ToolInput, &in)
 	switch b.ToolName {
+	case skills.ToolUse:
+		p.Content = firstLine(in.Name, 100)
+	case skills.ToolRead:
+		p.Content = firstLine(in.Name+"/"+in.Path, 300)
+	case skills.ToolScript:
+		p.Content = firstLine(in.Name+"/"+in.Script, 300)
 	case ToolWebSearch:
 		p.Content = firstLine(strings.Join(strings.Fields(in.Query), " "), 300)
 	case ToolWebFetch:
@@ -197,6 +207,8 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 			p.Detail = fetchTitle(r.ToolOutput)
 		case ToolWebSearch:
 			p.Detail = resultCount(len(resultLineRe.FindAllString(r.ToolOutput, -1)))
+		case skills.ToolScript:
+			p.Detail = firstLine(r.ToolOutput, 100)
 		}
 	}
 	return p

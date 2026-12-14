@@ -9,6 +9,7 @@ import "./views/session.js";
 import "./views/search.js";
 import "./views/projects.js";
 import "./views/library.js";
+import "./views/skills.js";
 import "./views/plugins.js";
 import "./views/scheduled.js";
 import "./views/explore.js";

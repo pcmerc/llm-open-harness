@@ -399,3 +399,34 @@ func TestChatWebSearchConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillsConfig(t *testing.T) {
+	c, err := Parse([]byte("{}"))
+	if err != nil || c.Skills.MaxPerUser != 100 || c.Skills.MaxBytes != 2<<20 || c.Skills.MaxFiles != 200 ||
+		c.Skills.GitHub.MaxArchiveBytes != 50<<20 || c.Skills.Scripts.Enabled || c.Skills.Scripts.Timeout != time.Minute {
+		t.Fatalf("defaults: %+v %v", c.Skills, err)
+	}
+	for _, y := range []string{
+		"skills: {disabled: true}",
+		"skills: {github: {token_env: GH_TOKEN}}",
+		"sandbox: {mode: docker}\nskills: {scripts: {enabled: true}}",
+		"sandbox: {mode: docker, network: none}\nskills: {scripts: {enabled: true, timeout: 30s}}",
+	} {
+		if _, err := Parse([]byte(y)); err != nil {
+			t.Errorf("%s: %v", y, err)
+		}
+	}
+	for name, y := range map[string]string{
+		"scripts without a sandbox": "sandbox: {mode: none}\nskills: {scripts: {enabled: true}}",
+		"scripts in local mode":     "sandbox: {mode: local}\nskills: {scripts: {enabled: true}}",
+		"scripts with network":      "sandbox: {mode: docker, network: bridge}\nskills: {scripts: {enabled: true}}",
+		"timeout over sandbox":      "sandbox: {mode: docker, timeout: 1m}\nskills: {scripts: {enabled: true, timeout: 5m}}",
+		"token in token_env":        "skills: {github: {token_env: 'ghp_abc-123'}}",
+		"huge skills":               "skills: {max_bytes: 1073741824}",
+		"zero archive":              "skills: {github: {max_archive_bytes: 10}}",
+	} {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

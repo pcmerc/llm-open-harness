@@ -48,6 +48,9 @@ type Config struct {
 	// Chat is the chat harness: conversations with a model in the web UI,
 	// separate from coding sessions.
 	Chat Chat `yaml:"chat"`
+	// Skills are reusable instructions that models load when a task
+	// calls for them, in Chat and in coding sessions.
+	Skills Skills `yaml:"skills"`
 }
 
 // Chat configures the chat harness.
@@ -736,6 +739,7 @@ func (c *Config) applyDefaults() {
 	}
 	def(&c.Scheduler.MaxPerUser, 20)
 	c.Mail.applyDefaults()
+	c.Skills.applyDefaults()
 	if c.Sandbox.WorkspaceRoot == "" {
 		c.Sandbox.WorkspaceRoot = "./workspaces"
 	}
@@ -801,6 +805,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: unsupported database driver %q", c.Database.Driver)
 	}
 	if err := c.validateChat(); err != nil {
+		return err
+	}
+	if err := c.validateSkills(); err != nil {
 		return err
 	}
 	if h := c.Agent.ToolOutputHistory; h.KeepTurns < 1 || h.MinBytes < 0 {

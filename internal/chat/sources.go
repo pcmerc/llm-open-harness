@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
+	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/websearch"
 )
 
@@ -27,6 +28,8 @@ type Source struct {
 	// A search (Title is the query) keeps its results and the service.
 	Service string             `json:"service,omitempty"`
 	Results []websearch.Result `json:"results,omitempty"`
+	// Auto marks a skill the app chose (not one the user started).
+	Auto bool `json:"auto,omitempty"`
 }
 
 // Kinds of source.
@@ -61,6 +64,11 @@ func sourcePart(s Source) Part {
 		if s.Error == "" {
 			p.Detail = resultCount(len(s.Results))
 		}
+	case SourceSkill:
+		p.Name, p.Content = skills.ToolUse, s.Title
+		if s.Auto {
+			p.Detail = "chosen automatically"
+		}
 	}
 	if s.Error != "" {
 		p.Status, p.Detail = "error", s.Error
@@ -79,6 +87,11 @@ func resultCount(n int) string {
 // short keeps only the start of each source, for older turns.
 func sourcesText(srcs []Source, short bool) string {
 	var b strings.Builder
+	for _, s := range srcs {
+		if s.Kind == SourceSkill {
+			b.WriteString(skillText(s, short))
+		}
+	}
 	web := 0
 	for _, s := range srcs {
 		if s.Kind == SourcePage || s.Kind == SourceSearch {

@@ -274,3 +274,19 @@ chat:
     max_pages: 20             # pages of a scanned PDF read (rendered with pdftoppm from poppler-utils)
     read_scanned_pdfs: true
     timeout: 2m               # per picture or page
+
+# Skills: instructions (a SKILL.md and text files) that models load when a
+# task calls for them, in Chat and in coding sessions. Private to their
+# owner until an administrator shares them.
+skills:
+  # disabled: true
+  max_per_user: 100
+  max_bytes: 2097152          # one skill's files together
+  max_files: 200
+  github:                     # administrators install skills from GitHub at a full commit id
+    # disabled: true
+    # token_env: GITHUB_TOKEN # private repositories / rate limits; sent to api.github.com only
+    max_archive_bytes: 52428800
+  scripts:                    # let models run skill scripts (.py, .sh, .js)
+    enabled: false            # needs sandbox.mode docker|kubernetes|firecracker and network none|proxy
+    timeout: 60s

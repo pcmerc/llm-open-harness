@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
+	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
+	"github.com/pcmerc/llm-open-harness/internal/tools"
 )
 
 // Prompt is the system prompt, kept in parts so the UI can show what each
@@ -20,6 +23,10 @@ type Prompt struct {
 	ProjectInstructions string
 	ProjectMemory       string
 	SessionInstructions string
+	// Skills lists the user's skills; Invoked is the skill the user
+	// started this run with (/name).
+	Skills  string
+	Invoked string
 }
 
 // Text assembles the system prompt. Project memory is user-written notes;
@@ -41,6 +48,12 @@ func (p Prompt) Text() string {
 	if p.SessionInstructions != "" {
 		b.WriteString("\n\nAdditional instructions for this session:\n")
 		b.WriteString(p.SessionInstructions)
+	}
+	if p.Skills != "" {
+		b.WriteString("\n\n" + p.Skills)
+	}
+	if p.Invoked != "" {
+		b.WriteString("\n\nThe user started this task with a skill. Follow it:\n" + p.Invoked)
 	}
 	return b.String()
 }
@@ -181,4 +194,38 @@ func (r *Runner) Context(ctx context.Context, sess *store.Session, role string) 
 		u.Percent = float64(u.Tokens) * 100 / float64(u.Window)
 	}
 	return u, nil
+}
+
+// skillTools are the tools that only make sense when the user has skills.
+var skillTools = []string{skills.ToolUse, skills.ToolRead, skills.ToolScript}
+
+// addSkills lists the user's skills in the prompt and gives the tools
+// access to them. With none, the skill tools aren't offered. A message
+// that starts with /name puts that skill in the prompt for this run.
+func (r *Runner) addSkills(ctx context.Context, env *tools.Env, p *Prompt, userID, userText string, withTools bool, disabled map[string]bool) {
+	var list []skills.Summary
+	if r.Skills != nil {
+		cat := r.Skills(userID)
+		var err error
+		if list, err = cat.List(ctx); err != nil {
+			slog.Warn("skills: list", "err", err)
+			list = nil
+		}
+		env.Skills, env.SkillScripts = cat, r.SkillScripts
+	}
+	if len(list) == 0 {
+		for _, t := range skillTools {
+			disabled[t] = true
+		}
+		return
+	}
+	p.Skills = skills.PromptSection(list, withTools)
+	if name, ok := skills.Invocation(userText); ok {
+		b, found, err := env.Skills.Load(ctx, name)
+		if err != nil {
+			slog.Warn("skills: load", "skill", name, "err", err)
+		} else if found {
+			p.Invoked = skills.Render(b, !withTools, 48<<10)
+		}
+	}
 }
