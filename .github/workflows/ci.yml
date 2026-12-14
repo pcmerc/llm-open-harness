@@ -9,15 +9,15 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18-alpine
+        image: public.ecr.aws/docker/library/postgres:18-alpine
         env: {POSTGRES_PASSWORD: testpw, POSTGRES_DB: harness}
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
       redis:
-        image: redis:8-alpine
+        image: public.ecr.aws/docker/library/redis:8-alpine
         ports: ["6379:6379"]
       mysql:
-        image: mysql:9.7
+        image: public.ecr.aws/docker/library/mysql:9.7
         env: {MYSQL_ROOT_PASSWORD: testpw, MYSQL_DATABASE: harness}
         ports: ["3306:3306"]
         options: --health-cmd "mysqladmin ping -ptestpw" --health-interval 5s --health-retries 20
