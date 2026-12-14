@@ -85,7 +85,7 @@ models:
   - {alias: llama-vllm, provider: local-vllm, model: meta-llama/Llama-3.1-8B-Instruct, context_window: 32768}
   # tools: false for a model that can't call tools: plain chat, no tools offered.
   - {alias: gemma-chat, provider: local-ollama, model: "gemma3:4b", tools: false}
-  # prompt_cache: on by default for anthropic and vertex-claude; opt-in for Bedrock models that support it.
+  # prompt_cache: off by default; true turns it on (anthropic, vertex-claude, and Bedrock models that support it).
   - {alias: bedrock-claude, provider: bedrock, model: "us.anthropic.claude-sonnet-5-5-v1:0", context_window: 200000, prompt_cache: true}
   - {alias: gemini, provider: vertex-gemini, model: google/gemini-2.5-pro, context_window: 1000000}
   - {alias: mistral, provider: mistral-lc, model: mistral-large-latest, context_window: 128000}

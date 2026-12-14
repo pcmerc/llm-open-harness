@@ -224,10 +224,9 @@ type ModelConfig struct {
 	MaxTokens     int      `yaml:"max_tokens"`
 	ContextWindow int      `yaml:"context_window"`
 	AllowedRoles  []string `yaml:"allowed_roles"` // empty = all roles
-	// PromptCache marks prompt-cache breakpoints. Default: on for anthropic
-	// and vertex-claude, off for bedrock (enable only for models that
-	// support it, e.g. Claude or Nova). OpenAI-compatible servers and Gemini
-	// cache automatically and ignore it.
+	// PromptCache marks prompt-cache breakpoints (anthropic, vertex-claude,
+	// and bedrock models that support it, e.g. Claude or Nova). Default off.
+	// OpenAI-compatible servers and Gemini cache automatically and ignore it.
 	PromptCache *bool `yaml:"prompt_cache"`
 	// Efforts lists the reasoning effort levels users may pick for this
 	// model, in the order shown. Empty hides the effort choice and sends no

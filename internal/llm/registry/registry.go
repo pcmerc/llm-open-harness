@@ -72,15 +72,9 @@ func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
 		}
 		r.providers[pc.Name] = llm.WithRetry(p, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second})
 	}
-	types := map[string]string{}
-	for _, pc := range cfg.Providers {
-		types[pc.Name] = pc.Type
-	}
 	for _, mc := range cfg.Models {
-		cache := types[mc.Provider] == "anthropic" || types[mc.Provider] == "vertex-claude"
-		if mc.PromptCache != nil {
-			cache = *mc.PromptCache
-		}
+		// Prompt caching is opt-in per model (prompt_cache: true).
+		cache := mc.PromptCache != nil && *mc.PromptCache
 		r.models[mc.Alias] = Model{ModelConfig: mc, Provider: r.providers[mc.Provider], Cache: cache}
 		r.order = append(r.order, mc.Alias)
 	}

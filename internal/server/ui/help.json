@@ -1029,7 +1029,7 @@
        ],
        [
         "models[].prompt_cache",
-        "Prompt caching (default on where supported)."
+        "Prompt caching: marks the stable start of each request as cacheable so later agent steps pay less for it. Default off; set true to turn it on for anthropic and vertex-claude models, and Bedrock models that support it (Claude, Nova). Cache writes cost more than ordinary input, so it pays off on longer runs. OpenAI-compatible servers and Gemini cache automatically and ignore it."
        ],
        [
         "models[].efforts",

@@ -102,7 +102,8 @@ the newest sequence number, so later events never reuse a number a live
 client has already seen. If a stream fails partway and the
 retry starts over, a `reset` delta tells clients to discard what they showed.
 
-**Prompt caching.** For Anthropic and Vertex Claude the request marks three
+**Prompt caching.** Off by default; with `prompt_cache: true` on a model,
+Anthropic and Vertex Claude requests mark three
 cache breakpoints: the last tool definition, the system prompt and the final
 message. Each agent step reuses the previous step's prefix. Bedrock gets the
 equivalent `cachePoint` blocks when enabled. Usage is normalized so that

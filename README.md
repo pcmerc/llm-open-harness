@@ -14,7 +14,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 
 | Area | What you get |
 |---|---|
-| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server, Ollama, **local-server presets** (vLLM, SGLang, LM Studio, llama.cpp, LocalAI, TGI) with model discovery and a reasoning display, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** is on by default for Claude on Anthropic and Vertex, opt-in for Bedrock. |
+| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server, Ollama, **local-server presets** (vLLM, SGLang, LM Studio, llama.cpp, LocalAI, TGI) with model discovery and a reasoning display, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** can be turned on per model for Claude on Anthropic, Vertex and Bedrock (off by default). |
 | **Tools** | `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `update_plan` (the agent's step checklist, shown live) and `http_fetch` (host allowlist + SSRF-safe). Inputs are decoded strictly against JSON Schema. |
 | **MCP** | Admin-configured Model Context Protocol servers over streamable HTTP or stdio (run in a hardened container). Tools are role-scoped, need approval by default, and their output is treated as untrusted. |
 | **Sandbox** | Each command runs in a fresh, isolated environment: a **Docker** container, a **Kubernetes** pod, or a **Firecracker** microVM. No network, read-only rootfs, all capabilities dropped, non-root, resource-limited. gVisor is optional. |
@@ -223,11 +223,12 @@ per call. Set `agent.disable_streaming: true` to turn streaming off.
 
 Prompt caching marks the stable prefix of each request (tools, system prompt
 and conversation so far) as cacheable, so each agent step only pays full price
-for what's new. It's on by default for `anthropic` and `vertex-claude`
-providers; set `prompt_cache: true` on a Bedrock model to enable it there, or
-`prompt_cache: false` on any model to turn it off. OpenAI and Gemini cache
-automatically; the harness reports cached token counts for every provider
-that returns them.
+for what's new. It's off by default: set `prompt_cache: true` on a model to
+turn it on (`anthropic` and `vertex-claude` models, and Bedrock models that
+support it, such as Claude or Nova). Cache writes cost more than ordinary
+input tokens, so it pays off for longer agent runs. OpenAI and Gemini cache
+automatically regardless of this setting; the harness reports cached token
+counts for every provider that returns them.
 
 Claude's reasoning (`thinking` and `redacted_thinking` blocks, or
 `reasoningContent` on Bedrock) is stored with the session and sent back
