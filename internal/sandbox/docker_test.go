@@ -14,7 +14,7 @@ func dockerOrSkip(t *testing.T) *Docker {
 	if err := exec.Command("docker", "info").Run(); err != nil {
 		t.Skip("docker not available")
 	}
-	return &Docker{cfg: config.Sandbox{Image: "alpine:3.20", Memory: "128m", CPUs: "0.5", PidsLimit: 64, Network: "none", Timeout: 60 * time.Second}}
+	return &Docker{cfg: config.Sandbox{Image: "alpine:3.25", Memory: "128m", CPUs: "0.5", PidsLimit: 64, Network: "none", Timeout: 60 * time.Second}}
 }
 
 func TestDockerIsolation(t *testing.T) {

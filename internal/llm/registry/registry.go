@@ -96,7 +96,7 @@ func buildProvider(ctx context.Context, pc config.ProviderConfig) (llm.Provider,
 	client := &http.Client{Timeout: timeout}
 	key := config.Secret(pc.APIKeyEnv)
 	if pc.APIKeyEnv != "" && key == "" {
-		return nil, fmt.Errorf("provider %s: environment variable %s is empty", pc.Name, pc.APIKeyEnv)
+		return nil, fmt.Errorf("provider %s: the variable named by api_key_env is empty", pc.Name)
 	}
 	switch pc.Type {
 	case "anthropic":

@@ -21,7 +21,7 @@ nodes:
         containerPath: /ws
 EOF
 kind create cluster --name "$CLUSTER" --config "$OUT/kind.yaml" --wait 180s >&2
-docker pull -q alpine:3.20 >&2 && kind load docker-image alpine:3.20 --name "$CLUSTER" >&2
+docker pull -q alpine:3.25 >&2 && kind load docker-image alpine:3.25 --name "$CLUSTER" >&2
 
 # Static RWX volume backed by the shared host directory.
 kubectl apply -f - >&2 <<EOF

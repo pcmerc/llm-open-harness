@@ -129,10 +129,22 @@ schedule says to wait.
 
 **Web UI.** Plain ES modules (`lib.js` helpers, `shell.js` layout and
 router, `views/*.js` pages), no build step. The layout is a left sidebar
-(customizable menu), the main area and, in sessions, the session rail
-(Environment, Context, Changes, Outputs), each hideable. User preferences are
+(customizable menu and Recents), the main area and, in sessions, one
+right-hand panel at a time: the Activity panel (Environment, Context,
+Changes, Outputs) or the Side panel (the plan), or none. User preferences are
 stored server-side. `ui/help.json` holds the user and admin help; tests fail
 if a route, config key, CLI command or sidebar item isn't documented there.
+
+**Plans, queue and sharing.** `update_plan` is a built-in, side-effect-free
+tool; the runner validates its input and emits a `plan_updated` event, and
+`GET /v1/sessions/{id}/plan` returns the latest one. Follow-up messages queue
+in `queued_messages`. When a turn finishes cleanly, the replica that ran it
+pops the oldest message (a single-row DELETE decides the winner) and starts
+it as the owner; if the run can't start, the message goes back in its place.
+A failed or stopped turn leaves the queue paused. `session_shares` grants
+read-only access; every read handler goes through one access check that
+returns owner, admin or shared, and every write handler still requires
+ownership (or `session:admin:all`).
 
 **Guardrails.** RBAC (admin, operator, viewer) gates every endpoint. Policy
 rules gate every tool call. `ask` creates a durable approval that any replica

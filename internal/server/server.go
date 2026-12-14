@@ -14,6 +14,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
@@ -38,6 +39,7 @@ type Server struct {
 	mu      sync.Mutex
 	cancels map[string]context.CancelFunc
 	runs    sync.WaitGroup
+	closing atomic.Bool // set by Shutdown; stops queued messages starting
 }
 
 type ctxKey int
@@ -131,6 +133,14 @@ func (s *Server) routes() []route {
 		a("PUT", "/v1/sessions/{id}/files/content", auth.PermSessionRunOwn, s.uploadFile),
 		a("GET", "/v1/sessions/{id}/archive", auth.PermSessionReadOwn, s.downloadArchive),
 		a("POST", "/v1/sessions/{id}/archive", auth.PermSessionRunOwn, s.uploadArchive),
+		a("GET", "/v1/sessions/{id}/plan", auth.PermSessionReadOwn, s.getPlan),
+		a("GET", "/v1/sessions/{id}/queue", auth.PermSessionReadOwn, s.listQueue),
+		a("POST", "/v1/sessions/{id}/queue", auth.PermSessionRunOwn, s.enqueueMessage),
+		a("POST", "/v1/sessions/{id}/queue/next", auth.PermSessionRunOwn, s.runNextQueued),
+		a("DELETE", "/v1/sessions/{id}/queue/{qid}", auth.PermSessionRunOwn, s.deleteQueued),
+		a("GET", "/v1/sessions/{id}/shares", auth.PermSessionReadOwn, s.listShares),
+		a("POST", "/v1/sessions/{id}/shares", auth.PermSessionRunOwn, s.addShare),
+		a("DELETE", "/v1/sessions/{id}/shares/{user_id}", auth.PermSessionReadOwn, s.removeShare),
 		a("POST", "/v1/approvals/{id}", auth.PermApprovalOwn, s.decideApproval),
 
 		a("GET", "/v1/projects", auth.PermSessionReadOwn, s.listProjects),
@@ -163,6 +173,7 @@ func (s *Server) routes() []route {
 
 // Shutdown cancels in-flight runs and waits for them to persist state.
 func (s *Server) Shutdown(ctx context.Context) {
+	s.closing.Store(true)
 	s.mu.Lock()
 	for _, c := range s.cancels {
 		c()

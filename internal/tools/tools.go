@@ -129,7 +129,7 @@ func sandboxReq(env *Env, command string, timeout time.Duration) sandbox.Request
 
 // Builtins returns the default tool set. httpAllow enables http_fetch when non-empty.
 func Builtins(httpAllow []string) []Tool {
-	ts := []Tool{ReadFile{}, WriteFile{}, EditFile{}, ListDir{}, SearchFiles{}, Bash{}}
+	ts := []Tool{ReadFile{}, WriteFile{}, EditFile{}, ListDir{}, SearchFiles{}, Bash{}, Plan{}}
 	if len(httpAllow) > 0 {
 		ts = append(ts, NewHTTPFetch(httpAllow))
 	}

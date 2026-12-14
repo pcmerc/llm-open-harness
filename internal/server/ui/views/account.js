@@ -38,10 +38,15 @@ route(/^#\/sessions$/, async (_, q) => {
     isAdmin() ? el("a", { class: "btn ghost", href: all ? "#/sessions" : "#/sessions?all=true", text: all ? "Only mine" : "All users" }) : null,
     canCreate() ? el("a", { class: "btn primary", href: "#/new" }, icon("plus"), el("span", { text: "New session" })) : null,
   ], list));
-  const [ss, projects] = await Promise.all([api("GET", `/v1/sessions?limit=200${all ? "&all=true" : ""}`), api("GET", "/v1/projects").catch(() => [])]);
+  const [ss, shared, projects] = await Promise.all([api("GET", `/v1/sessions?limit=200${all ? "&all=true" : ""}`),
+    api("GET", "/v1/sessions?scope=shared&limit=200").catch(() => []), api("GET", "/v1/projects").catch(() => [])]);
   const pname = new Map(projects.map((p) => [p.id, p.name]));
-  if (!ss.length) { list.append(emptyState("chat", "No sessions yet", "Start one from New.", canCreate() ? el("a", { class: "btn primary", href: "#/new", text: "New session" }) : null)); return; }
+  if (!ss.length && !shared.length) { list.append(emptyState("chat", "No sessions yet", "Start one from New.", canCreate() ? el("a", { class: "btn primary", href: "#/new", text: "New session" }) : null)); return; }
   list.append(...ss.map((s) => sessionRow(s, pname.get(s.project_id))));
+  if (shared.length) {
+    list.append(el("h2", { class: "list-heading", text: "Shared with you" }), el("p", { class: "muted sm", text: "Read-only sessions other people shared with you." }),
+      ...shared.map((s) => sessionRow(s, null)));
+  }
 });
 
 export function sessionRow(s, projectName) {

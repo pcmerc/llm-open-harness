@@ -78,10 +78,22 @@
      "p": "Click the sidebar icon next to the logo, or press Ctrl+B (⌘B on macOS). While it is hidden, a sidebar button appears at the top left of each page to bring it back."
     },
     {
-     "h": "Recent sessions and account menu"
+     "p": "Items marked **Beta** (Projects and Explore) are newer and may change."
     },
     {
-     "p": "Up to 15 recent sessions are listed with a status dot (blue: running, amber: waiting for approval, red: failed). **All** opens the full list. Click your name for API keys, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
+     "h": "Recents"
+    },
+    {
+     "p": "Up to 15 of your recent sessions are listed with a status dot (blue: running, amber: waiting for approval, red: failed). Click **Recents ›** for the full list. Hover a session and click its **⋯** button to open, rename or delete it without opening it first."
+    },
+    {
+     "p": "Sessions other people shared with you appear under **Shared with you**, marked with a people icon. Their ⋯ menu has **Leave shared session**, which removes it from your list."
+    },
+    {
+     "h": "Account menu"
+    },
+    {
+     "p": "Your name and role are shown at the bottom of the sidebar. Click them for API keys, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
     }
    ]
   },
@@ -122,12 +134,39 @@
     },
     {
      "ul": [
-      "**Send**: type in the box at the bottom and press Enter. Shift+Enter adds a new line. You can send a message while the session is idle; while a run is active, wait for it to finish or press **Stop**.",
-      "**Attach** (upload icon): upload files into the workspace root. They become the starting point for change tracking, so they don't show as changes.",
+      "**Send**: type in the box at the bottom and press Enter. Shift+Enter adds a new line.",
+      "**Queue**: while the agent is working, press Enter (or the queue button) to queue a follow-up instead of waiting. Ctrl+Enter (⌘↵) queues at any time. Queued messages appear above the box and run in order, each after the previous turn finishes. Remove one with its ×. If a turn fails or you press **Stop**, the queue pauses; click **Run next** to continue. Up to 20 messages can wait.",
+      "**Attach** (+ icon): upload files into the workspace root. They become the starting point for change tracking, so they don't show as changes.",
       "**Saved prompt** (book icon): insert a prompt from Your library.",
       "**Stop**: cancels the current run. Work done so far is kept.",
       "**Approvals**: when the policy says a tool call needs approval, a card shows the exact input. Approve or Deny it, optionally with a reason the agent will see. Unanswered approvals expire (15 minutes by default) and count as denied.",
       "**Title**: double-click to rename, or use the ⋯ menu."
+     ]
+    },
+    {
+     "h": "Tool calls and live status"
+    },
+    {
+     "p": "Consecutive tool calls are grouped into one line that says what happened, such as **Ran 3 commands** or **Read 2 files, edited 1 file**. Click it to expand the individual calls, then click a call to see its input and output. A spinner on the group means a call is still running; failures are counted in red."
+    },
+    {
+     "p": "While a run is active, a status line at the bottom of the transcript shows what the agent is doing right now (for example *Running go test ./...* or *Writing main.go*) and how long the turn has been running. When the turn ends, the duration is added to the *Run finished* note."
+    },
+    {
+     "h": "Plan"
+    },
+    {
+     "p": "For tasks with several steps the agent publishes a plan: a checklist it ticks off as it works. The plan appears as a card at the bottom of the transcript, with finished steps folded into **N earlier steps** (click to expand), and in full in the Side panel. A dashed circle is a pending step, a spinning circle the step in progress, and a filled check a completed step."
+    },
+    {
+     "h": "Chips under the message box"
+    },
+    {
+     "ul": [
+      "**/workspace**: opens the workspace file browser.",
+      "**Sandbox** (for example *docker*): where commands run; opens the Activity panel.",
+      "**Project** or **No project**: opens the project, or moves the session into one.",
+      "**Model**: switch the model used from the next turn. Only models your role may use are listed, and the model can't be changed while a turn is running."
      ]
     },
     {
@@ -138,7 +177,8 @@
       "**Rename**, **Move to project** (the session picks up the project's instructions and settings on the next run).",
       "**Workspace files**: browse `/workspace`, download single files, upload, or save a file to Your library.",
       "**Download workspace (.tar.gz)**: everything in the workspace in one archive.",
-      "**View options → Hide session rail / Show session rail**.",
+      "**Share**: give other users read-only access (see Sharing a session).",
+      "**View options → Show/Hide activity panel** and **Show/Hide side panel**.",
       "**Delete session**: removes the history and workspace. This can't be undone."
      ]
     },
@@ -148,14 +188,72 @@
    ]
   },
   {
-   "id": "session-rail",
-   "title": "Session rail (right sidebar)",
+   "id": "share",
+   "title": "Sharing a session",
    "blocks": [
     {
-     "p": "The session rail shows details of the open session in four cards. Click a card's header to collapse or expand it; your choice is remembered."
+     "p": "Click **Share** at the top right of a session (or **Share** in the ⋯ menu), enter the email address of another user on this server and click **Share**. They can then open the session from **Shared with you** in their sidebar or on the Sessions page."
     },
     {
-     "p": "To hide or show the rail, click the rail button in the session's title bar, choose **View options → Hide session rail** in the ⋯ menu, press Ctrl+. (⌘. on macOS), or click × in the rail's header. On narrow screens the rail opens over the page."
+     "p": "Sharing is read-only. People you share with see the transcript, the plan, changes and diffs, outputs and context usage, live as the agent works. They can't send or queue messages, approve tool calls, change settings or the model, see your instructions, project memory or tool settings, or download workspace files or archives."
+    },
+    {
+     "p": "The Share dialog lists everyone with access; click **Remove** to revoke it immediately. Someone you shared with can remove the session from their list with **Leave shared session**. A session can be shared with up to 50 people. Sharing and revoking are recorded in the audit log, and deleting a session removes all its shares."
+    }
+   ]
+  },
+  {
+   "id": "panels",
+   "title": "Right-hand panels",
+   "blocks": [
+    {
+     "p": "The right side of a session shows one panel at a time: the **Activity panel** or the **Side panel**. Three buttons at the top right of the session control them:"
+    },
+    {
+     "table": {
+      "head": [
+       "Button",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "Share",
+        "Share the session read-only with other users. Shown to the session's owner and to administrators."
+       ],
+       [
+        "Activity panel",
+        "Show or hide Environment, Context, Changes and Outputs. Ctrl+. (⌘. on macOS)."
+       ],
+       [
+        "Show side panel",
+        "Show or hide the Side panel with the agent's plan. Ctrl+Shift+. (⌘⇧. on macOS)."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Opening one panel closes the other. You can also use **View options** in the ⋯ menu, or × in a panel's header. Which panel is open (or none) is saved to your account. On narrow screens the panel opens over the page."
+    }
+   ]
+  },
+  {
+   "id": "side-panel",
+   "title": "Side panel",
+   "blocks": [
+    {
+     "p": "The Side panel shows the **Plan** for the current task in full: every step with its status and a progress bar (for example *3 of 7 steps done*). It updates live as the agent works. If the agent hasn't published a plan, the panel says so; short tasks often don't need one."
+    },
+    {
+     "p": "Open it with the side-panel button at the top right, Ctrl+Shift+., or **Open in side panel** on the plan card in the transcript."
+    }
+   ]
+  },
+  {
+   "id": "activity-panel",
+   "title": "Activity panel",
+   "blocks": [
+    {
+     "p": "The Activity panel shows details of the open session in four cards. Click a card's header to collapse or expand it; your choice is remembered."
     },
     {
      "h": "Environment"
@@ -164,6 +262,7 @@
      "ul": [
       "**Where it runs**: the sandbox type (Docker container, Kubernetes pod, Firecracker microVM, or local) and what isolation it gives, the image, network access, CPU/memory/process limits and the command timeout.",
       "**Folder**: the agent always works in `/workspace`. **Browse** opens the file browser.",
+      "In a session shared with you, Environment shows where it runs but not the owner's instructions, memory or tool settings.",
       "**Model** and whether prompt caching is on, and the session's **Project**.",
       "**Instructions**: for a session in a project, edits the project's instructions (shared by all its sessions); otherwise edits this session's instructions. Click **Save**; the change applies from the next run.",
       "**Memory**: the project's memory, notes that carry over between its sessions. The agent reads memory but never writes it, so a malicious file can't plant instructions for future sessions.",
@@ -264,7 +363,7 @@
    "title": "Plugins",
    "blocks": [
     {
-     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files` and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`."
+     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`."
     },
     {
      "p": "Each tool shows the policy decision for your role: **Runs automatically**, **Asks for approval** or **Blocked**. Some rules depend on the input (for example a specific command), so a tool can be allowed for some calls and ask for others. Administrators configure tools and MCP servers."
@@ -442,11 +541,11 @@
       "rows": [
        [
         "viewer",
-        "Sign in, view own sessions, manage own API keys."
+        "Sign in, view own sessions and sessions shared with them, manage own API keys."
        ],
        [
         "operator",
-        "Everything a viewer can, plus create and run sessions, approve own tool calls, and use projects, the library and schedules."
+        "Everything a viewer can, plus create, run and share sessions, approve own tool calls, and use projects, the library and schedules."
        ],
        [
         "admin",
@@ -474,7 +573,11 @@
        ],
        [
         "Ctrl+. / ⌘.",
-        "Hide or show the session rail"
+        "Show or hide the Activity panel"
+       ],
+       [
+        "Ctrl+Shift+. / ⌘⇧.",
+        "Show or hide the Side panel"
        ],
        [
         "Ctrl+K / ⌘K",
@@ -486,7 +589,11 @@
        ],
        [
         "Enter / Shift+Enter",
-        "Send / new line (in a session)"
+        "Send (or queue, while the agent works) / new line (in a session)"
+       ],
+       [
+        "Ctrl+Enter / ⌘↵",
+        "Queue a message (in a session)"
        ],
        [
         "Esc",
@@ -502,7 +609,7 @@
    "title": "Appearance and preferences",
    "blocks": [
     {
-     "p": "Choose System, Light or Dark in the account menu. Theme, hidden menu items and their order, sidebar and rail visibility and collapsed rail cards are saved to your account on the server, not in the browser."
+     "p": "Choose System, Light or Dark in the account menu. Theme, hidden menu items and their order, sidebar visibility, which right-hand panel is open and collapsed Activity panel cards are saved to your account on the server, not in the browser."
     }
    ]
   }
@@ -786,7 +893,7 @@
        ],
        [
         "sandbox.image",
-        "Container image for commands. Default alpine:3.20."
+        "Container image for commands. Default alpine:3.25."
        ],
        [
         "sandbox.memory",
@@ -1138,7 +1245,12 @@
       "Web sessions use HttpOnly cookies plus CSRF protection; the UI has a strict Content Security Policy and never renders untrusted HTML.",
       "Preferences are stored on the server, validated as a small JSON object, and never in browser storage.",
       "Search escapes wildcards and returns only the caller's data unless an admin asks for all.",
-      "Rate limits apply per user and per IP for sign-in endpoints."
+      "Rate limits apply per user and per IP for sign-in endpoints.",
+      "Shared sessions are read-only. Guests get 404 for every write, for workspace files and archives, and for the share list, and Environment hides the owner's instructions, memory and verify commands. Shares are checked on every request, so revoking takes effect immediately. Unknown session ids and sessions you can't read both return 404.",
+      "Sharing looks users up by exact email, so an operator can tell whether an address has an account here. Keep that in mind if account existence is sensitive in your organization.",
+      "Queued messages run as the session owner, with the owner's role, budget and concurrency limit, exactly like a message sent directly. A failed or stopped turn pauses the queue instead of continuing unattended.",
+      "The plan is model output: it is validated (at most 50 steps of 300 bytes), shown as plain text, and never executed.",
+      "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value."
      ]
     }
    ]
@@ -1155,7 +1267,8 @@
       "`apikey.bootstrap`, `apikey.create`, `apikey.revoke`",
       "`auth.web_login`, `auth.sso_login`, `auth.sso_state_mismatch`, `auth.logout`",
       "`approval.approved`, `approval.denied`, `tool.denied` (blocked by policy, or needing approval in an unattended run)",
-      "`session.create`, `session.update`, `session.delete`, `session.run`, `session.cancel`, `session.changes_reviewed`",
+      "`session.create`, `session.update` (includes model switches), `session.delete`, `session.run`, `session.queue`, `session.cancel`, `session.changes_reviewed`",
+      "`session.share`, `session.unshare` (with the user affected)",
       "`project.create`, `project.update`, `project.delete`",
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
@@ -1253,7 +1366,7 @@
        ],
        [
         "GET /v1/sessions",
-        "List sessions (?limit=, ?all=true for admins)."
+        "List sessions (?limit=, ?all=true for admins, ?scope=shared for sessions shared with you)."
        ],
        [
         "POST /v1/sessions",
@@ -1261,11 +1374,11 @@
        ],
        [
         "GET /v1/sessions/{id}",
-        "Session details."
+        "Session details, including `access`: owner, admin or shared."
        ],
        [
         "PATCH /v1/sessions/{id}",
-        "Rename, move to a project, or change config (system_prompt, verify_commands, auto_approve, disabled_tools)."
+        "Rename, move to a project, switch model (between turns; checked against the owner's role), or change config (system_prompt, verify_commands, auto_approve, disabled_tools)."
        ],
        [
         "DELETE /v1/sessions/{id}",
@@ -1282,6 +1395,38 @@
        [
         "GET /v1/sessions/{id}/messages",
         "Transcript."
+       ],
+       [
+        "GET /v1/sessions/{id}/plan",
+        "The agent's latest plan: steps with status pending, in_progress or completed. Readable by anyone who can read the session."
+       ],
+       [
+        "GET /v1/sessions/{id}/queue",
+        "Queued follow-up messages, oldest first."
+       ],
+       [
+        "POST /v1/sessions/{id}/queue",
+        "Queue a message ({text}). Starts at once if the session is idle; otherwise runs after the current turn finishes successfully. At most 20 per session."
+       ],
+       [
+        "POST /v1/sessions/{id}/queue/next",
+        "Start the oldest queued message (after a failed or stopped turn paused the queue)."
+       ],
+       [
+        "DELETE /v1/sessions/{id}/queue/{qid}",
+        "Remove a queued message."
+       ],
+       [
+        "GET /v1/sessions/{id}/shares",
+        "Who the session is shared with (owner or admin)."
+       ],
+       [
+        "POST /v1/sessions/{id}/shares",
+        "Share read-only with an active user by email ({email}); returns the share list. Owner or admin. At most 50 per session."
+       ],
+       [
+        "DELETE /v1/sessions/{id}/shares/{user_id}",
+        "Revoke a share. The owner or an admin can revoke anyone's; a shared user can remove their own."
        ],
        [
         "GET /v1/sessions/{id}/events",

@@ -220,7 +220,13 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		uid = ""
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	ss, err := s.Store.ListSessions(r.Context(), uid, limit)
+	var ss []*store.Session
+	var err error
+	if r.URL.Query().Get("scope") == "shared" {
+		ss, err = s.Store.ListSharedWith(r.Context(), p.User.ID, limit)
+	} else {
+		ss, err = s.Store.ListSessions(r.Context(), uid, limit)
+	}
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -295,7 +301,7 @@ func (s *Server) newSession(ctx context.Context, user *store.User, title, model,
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	sess, access, ok := s.loadReadableSession(w, r)
 	if !ok {
 		return
 	}
@@ -306,8 +312,9 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, struct {
 		*store.Session
-		LastEventSeq int64 `json:"last_event_seq"`
-	}{sess, seq})
+		LastEventSeq int64  `json:"last_event_seq"`
+		Access       string `json:"access"` // owner | admin | shared
+	}{sess, seq, access})
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
@@ -399,12 +406,23 @@ func (s *Server) launchRun(sess *store.Session, owner *store.User, text string, 
 	s.trackRun(sess.ID, cancel)
 	s.runs.Add(1)
 	go func() {
+		var runErr error
+		// Runs last, after the slot is released: a turn that finished
+		// cleanly starts the next queued message. A failed or stopped turn
+		// pauses the queue until someone chooses Run next.
+		defer func() {
+			if runErr == nil {
+				if err := s.drainQueue(sess.ID); err != nil && !errors.Is(err, errQueueEmpty) {
+					slog.Warn("start queued message", "session", sess.ID, "err", err)
+				}
+			}
+		}()
 		defer s.runs.Done()
 		defer release()
 		defer s.untrackRun(sess.ID)
 		defer cancel()
-		if err := s.Runner.RunWith(rctx, lease, owner, text, opts); err != nil {
-			slog.Warn("run ended with error", "session", sess.ID, "err", err)
+		if runErr = s.Runner.RunWith(rctx, lease, owner, text, opts); runErr != nil {
+			slog.Warn("run ended with error", "session", sess.ID, "err", runErr)
 		}
 	}()
 	return nil
@@ -427,7 +445,7 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	sess, _, ok := s.loadReadableSession(w, r)
 	if !ok {
 		return
 	}
@@ -445,7 +463,7 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
 // events returns events after ?after=N as JSON, or streams them as SSE when
 // the client sends Accept: text/event-stream.
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	sess, _, ok := s.loadReadableSession(w, r)
 	if !ok {
 		return
 	}
@@ -510,7 +528,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 // ---------- approvals ----------
 
 func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	sess, _, ok := s.loadReadableSession(w, r)
 	if !ok {
 		return
 	}

@@ -209,7 +209,7 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nav := regexp.MustCompile(`\{ id: "([a-z]+)", label: "[^"]+", icon: "[a-z]+", href: "[^"]+", help: "([a-z-]+)" \}`).FindAllStringSubmatch(string(shell), -1)
+	nav := regexp.MustCompile(`\{ id: "([a-z]+)", label: "[^"]+", icon: "[a-z]+", href: "[^"]+", help: "([a-z-]+)"(?:, badge: "[A-Za-z]+")? \}`).FindAllStringSubmatch(string(shell), -1)
 	if len(nav) != 7 {
 		t.Fatalf("expected 7 sidebar items in shell.js, found %d", len(nav))
 	}
@@ -234,7 +234,7 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 			}
 		}
 	}
-	for _, must := range []string{"session-rail", "sidebar", "shortcuts", "cli", "roles"} {
+	for _, must := range []string{"panels", "activity-panel", "side-panel", "share", "sidebar", "shortcuts", "cli", "roles"} {
 		if !user[must] {
 			t.Errorf("user help is missing section %q", must)
 		}

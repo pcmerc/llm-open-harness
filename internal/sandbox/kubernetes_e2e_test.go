@@ -21,7 +21,7 @@ func TestKubernetesE2E(t *testing.T) {
 	}
 	root := os.Getenv("HARNESS_TEST_KUBE_WORKSPACE_ROOT")
 	cfg := config.Sandbox{
-		Mode: "kubernetes", Image: "alpine:3.20", Memory: "256m", CPUs: "0.5", Network: "none",
+		Mode: "kubernetes", Image: "alpine:3.25", Memory: "256m", CPUs: "0.5", Network: "none",
 		Timeout: 90 * time.Second, WorkspaceRoot: root,
 		Kubernetes: config.KubernetesSandbox{
 			Namespace: "harness-sandbox", WorkspacePVC: "harness-workspaces", APIServer: api,

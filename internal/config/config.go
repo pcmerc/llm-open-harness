@@ -350,7 +350,7 @@ func (c *Config) applyDefaults() {
 		}
 	}
 	if c.Sandbox.Image == "" {
-		c.Sandbox.Image = "alpine:3.20"
+		c.Sandbox.Image = "alpine:3.25"
 	}
 	if c.Sandbox.Memory == "" {
 		c.Sandbox.Memory = "512m"
@@ -408,6 +408,9 @@ var validRoles = map[string]bool{"admin": true, "operator": true, "viewer": true
 
 // Validate checks semantic constraints.
 func (c *Config) Validate() error {
+	if err := c.validateEnvNames(); err != nil {
+		return err
+	}
 	switch c.Database.Driver {
 	case "sqlite", "postgres", "mysql":
 	default:
@@ -520,6 +523,38 @@ func (c *Config) Validate() error {
 	case "allow", "ask", "deny":
 	default:
 		return fmt.Errorf("config: policy.default must be allow|ask|deny")
+	}
+	return nil
+}
+
+// validateEnvNames checks that every *_env field holds an environment
+// variable name. A common mistake is pasting the secret itself; the error
+// names the field but never echoes the value, so the secret stays out of logs.
+func (c *Config) validateEnvNames() error {
+	check := func(field, v string) error {
+		if v != "" && !envName.MatchString(v) {
+			return fmt.Errorf("config: %s must name an environment variable (letters, digits, underscore), not hold the secret itself", field)
+		}
+		return nil
+	}
+	if err := check("auth.token_pepper_env", c.Auth.TokenPepperEnv); err != nil {
+		return err
+	}
+	if err := check("rate_limit.redis_url_env", c.RateLimit.RedisURLEnv); err != nil {
+		return err
+	}
+	if err := check("sandbox.kubernetes.token_env", c.Sandbox.Kubernetes.TokenEnv); err != nil {
+		return err
+	}
+	for i, p := range c.Providers {
+		if err := check(fmt.Sprintf("providers[%d].api_key_env", i), p.APIKeyEnv); err != nil {
+			return err
+		}
+	}
+	for i, o := range c.Auth.OIDC {
+		if err := check(fmt.Sprintf("auth.oidc[%d].client_secret_env", i), o.ClientSecretEnv); err != nil {
+			return err
+		}
 	}
 	return nil
 }

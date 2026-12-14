@@ -186,7 +186,7 @@ func newLimiter(ctx context.Context, cfg *config.Config, st *store.Store) (ratel
 	case "redis":
 		url := config.Secret(cfg.RateLimit.RedisURLEnv)
 		if url == "" {
-			return nil, fmt.Errorf("rate_limit: %s is empty", cfg.RateLimit.RedisURLEnv)
+			return nil, errors.New("rate_limit: the variable named by redis_url_env is empty")
 		}
 		if strings.HasPrefix(url, "redis://") && !isLoopbackURL(url) {
 			slog.Warn("redis connection is not TLS (use rediss://)")

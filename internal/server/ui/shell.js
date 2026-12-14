@@ -2,7 +2,7 @@
 // router. Views live in views/*.js and render into the main area.
 "use strict";
 
-import { el, icon, api, seg, relTime, menu, toast, errorText } from "./lib.js";
+import { el, icon, api, seg, relTime, menu, toast, errorText, modal, form, field, confirmDialog } from "./lib.js";
 
 export const state = {
   me: null,          // {user, auth, tokens_used_today, tokens_per_day}
@@ -18,11 +18,11 @@ export const canCreate = () => !!(state.me && state.me.user.role !== "viewer");
 export const NAV = [
   { id: "new", label: "New", icon: "plus", href: "#/new", help: "new" },
   { id: "search", label: "Search", icon: "search", href: "#/search", help: "search" },
-  { id: "projects", label: "Projects", icon: "folder", href: "#/projects", help: "projects" },
+  { id: "projects", label: "Projects", icon: "folder", href: "#/projects", help: "projects", badge: "Beta" },
   { id: "library", label: "Your library", icon: "book", href: "#/library", help: "library" },
   { id: "plugins", label: "Plugins", icon: "plug", href: "#/plugins", help: "plugins" },
   { id: "scheduled", label: "Scheduled", icon: "clock", href: "#/scheduled", help: "scheduled" },
-  { id: "explore", label: "Explore", icon: "compass", href: "#/explore", help: "explore" },
+  { id: "explore", label: "Explore", icon: "compass", href: "#/explore", help: "explore", badge: "Beta" },
 ];
 
 // ---------- preferences ----------
@@ -68,24 +68,68 @@ export function toggleLeft() {
   if (!narrowLeft()) setPref("left_hidden", hide);
 }
 
-export function toggleRail() {
+// The right side of a session shows one panel at a time: the Activity panel
+// (Environment, Context, Changes, Outputs) or the Side panel (the plan).
+export const PANELS = ["activity", "side"];
+const savedPanel = () => {
+  const p = state.prefs.panel;
+  if (p === "none" || PANELS.includes(p)) return p;
+  return state.prefs.rail_hidden ? "none" : "activity"; // older preference
+};
+
+export function setPanel(name) {
   const app = document.getElementById("app");
-  const hide = app.dataset.rail !== "hidden";
-  app.dataset.rail = hide ? "hidden" : "shown";
-  if (!narrowRail()) setPref("rail_hidden", hide);
-  for (const b of document.querySelectorAll(".rail-toggle")) b.setAttribute("aria-pressed", String(!hide));
+  app.dataset.panel = PANELS.includes(name) ? name : "none";
+  if (!narrowRail()) setPref("panel", app.dataset.panel);
+  for (const b of document.querySelectorAll(".panel-toggle")) b.setAttribute("aria-pressed", String(b.dataset.panel === app.dataset.panel));
+}
+
+// togglePanel opens a panel, or closes it if it is already open.
+export function togglePanel(name) {
+  setPanel(document.getElementById("app").dataset.panel === name ? "none" : name);
 }
 
 function fitLayout() {
   const app = document.getElementById("app");
   app.dataset.left = narrowLeft() || state.prefs.left_hidden ? "hidden" : "shown";
-  app.dataset.rail = narrowRail() || state.prefs.rail_hidden ? "hidden" : "shown";
+  app.dataset.panel = narrowRail() ? "none" : savedPanel();
 }
 
 // ---------- sidebar ----------
 
 let editingNav = false;
 let recentsCache = [];
+let sharedCache = [];
+
+// recentMenu is the ⋯ menu on a Recents row.
+function recentMenu(anchor, s, shared) {
+  const base = `/v1/sessions/${seg(s.id)}`;
+  const open = { label: "Open", icon: "chat", onclick: () => go(`#/s/${seg(s.id)}`) };
+  if (shared) {
+    menu(anchor, [open, "-", { label: "Leave shared session", icon: "logout", danger: true, onclick: async () => {
+      try { await api("DELETE", `${base}/shares/${seg(state.me.user.id)}`); toast("Removed from your list"); refreshRecents(); } catch (e) { toast(errorText(e), "error"); }
+    } }]);
+    return;
+  }
+  const items = [open];
+  if (canCreate()) {
+    items.push({ label: "Rename", icon: "edit", onclick: async () => {
+      const t = await modal("Rename session", (close) => form({}, async (f) => close(f.elements.t.value),
+        field("Title", el("input", { name: "t", value: s.title || "", maxlength: 200, autofocus: true })),
+        el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: "Save" }))));
+      if (t === undefined) return;
+      try { await api("PATCH", base, { title: t }); refreshRecents(); } catch (e) { toast(errorText(e), "error"); }
+    } }, "-", { label: "Delete", icon: "trash", danger: true, onclick: async () => {
+      if (!await confirmDialog("Delete session", `Delete "${s.title || "Untitled session"}", its history and its workspace record? This can't be undone.`, "Delete", true)) return;
+      try {
+        await api("DELETE", base);
+        refreshRecents();
+        if ((location.hash || "") === `#/s/${seg(s.id)}`) go("#/new");
+      } catch (e) { toast(errorText(e), "error"); }
+    } });
+  }
+  menu(anchor, items);
+}
 
 export function renderSidebar() {
   const side = document.getElementById("sidebar");
@@ -123,25 +167,32 @@ export function renderSidebar() {
       if (n.id === "new" && !canCreate()) continue;
       const active = cur === n.href || cur.startsWith(n.href + "/") || cur.startsWith(n.href + "?");
       nav.append(el("a", { href: n.href, class: `nav-item ${active ? "active" : ""}`, "aria-current": active ? "page" : null },
-        icon(n.icon), el("span", { text: n.label })));
+        icon(n.icon), el("span", { text: n.label }), n.badge ? el("span", { class: "nav-badge", text: n.badge }) : null));
     }
     nav.append(el("button", { type: "button", class: "nav-customize", onclick: () => { editingNav = true; renderSidebar(); } },
       icon("edit"), el("span", { text: "Edit menu" })));
   }
 
   const recents = el("div", { class: "recents" }, el("div", { class: "side-label" },
-    el("span", { text: "Recent sessions" }), el("a", { href: "#/sessions", class: "side-more", text: "All" })));
+    el("a", { href: "#/sessions", class: "side-more", title: "All sessions" }, el("span", { text: "Recents" }), icon("chevron"))));
   const list = el("div", { class: "recent-list" });
   recents.append(list);
-  const fill = (items) => {
-    list.replaceChildren(...items.slice(0, 15).map((s) => {
-      const active = cur === `#/s/${seg(s.id)}`;
-      return el("a", { href: `#/s/${seg(s.id)}`, class: `recent ${active ? "active" : ""}`, title: s.title || s.id },
-        el("span", { class: `dot ${s.status}` }), el("span", { class: "recent-title", text: s.title || "Untitled session" }));
-    }));
-    if (!items.length) list.append(el("p", { class: "muted sm", text: "No sessions yet." }));
+  const row = (s, shared) => {
+    const active = cur === `#/s/${seg(s.id)}`;
+    const more = el("button", { type: "button", class: "icon-btn sm recent-more", title: "Session options", "aria-label": `Options for ${s.title || "Untitled session"}`, "aria-haspopup": "menu" }, icon("more"));
+    more.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); recentMenu(more, s, shared); });
+    return el("div", { class: `recent ${active ? "active" : ""}` },
+      el("a", { href: `#/s/${seg(s.id)}`, class: "recent-link", title: s.title || s.id },
+        el("span", { class: `dot ${s.status}` }), el("span", { class: "recent-title", text: s.title || "Untitled session" }),
+        shared ? el("span", { class: "recent-shared", title: "Shared with you (read-only)" }, icon("users")) : null),
+      more);
   };
-  fill(recentsCache);
+  list.append(...recentsCache.slice(0, 15).map((s) => row(s, false)));
+  if (!recentsCache.length) list.append(el("p", { class: "muted sm", text: "No sessions yet." }));
+  if (sharedCache.length) {
+    list.append(el("div", { class: "side-label sub" }, el("span", { text: "Shared with you" })),
+      ...sharedCache.slice(0, 10).map((s) => row(s, true)));
+  }
 
   const u = state.me.user;
   const userBtn = el("button", { type: "button", class: "user-btn", "aria-haspopup": "menu", onclick: (ev) => {
@@ -158,7 +209,7 @@ export function renderSidebar() {
     items.push("-", { label: "Sign out", icon: "logout", onclick: () => signOut() });
     menu(userBtn, items);
   } }, el("span", { class: "avatar", text: (u.name || u.email || "?").slice(0, 1).toUpperCase() }),
-  el("span", { class: "user-meta" }, el("span", { class: "user-name", text: u.name || u.email }), el("span", { class: "user-role", text: u.role })),
+  el("span", { class: "user-meta" }, el("span", { class: "user-name", text: u.name || u.email }), el("span", { class: "user-role", text: ` · ${u.role[0].toUpperCase()}${u.role.slice(1)}` })),
   icon("more"));
 
   side.replaceChildren(
@@ -170,7 +221,9 @@ export function renderSidebar() {
 }
 
 export async function refreshRecents() {
-  try { recentsCache = await api("GET", "/v1/sessions?limit=30"); } catch (_) { return; }
+  try {
+    [recentsCache, sharedCache] = await Promise.all([api("GET", "/v1/sessions?limit=30"), api("GET", "/v1/sessions?scope=shared&limit=20")]);
+  } catch (_) { return; }
   renderSidebar();
 }
 
@@ -253,7 +306,8 @@ export function startKeyboard() {
   document.addEventListener("keydown", (e) => {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); toggleLeft(); }
-    else if (mod && e.key === ".") { e.preventDefault(); toggleRail(); }
+    else if (mod && e.code === "Period" && e.shiftKey) { e.preventDefault(); togglePanel("side"); }
+    else if (mod && e.code === "Period") { e.preventDefault(); togglePanel("activity"); }
     else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); go("#/search"); }
     else if (e.key === "Escape") { document.querySelectorAll(".menu").forEach((m) => m.remove()); }
   });

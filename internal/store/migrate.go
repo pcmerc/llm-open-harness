@@ -185,6 +185,23 @@ var migrations = []string{
 		prefs {{TEXT}} NOT NULL,
 		updated_at {{BIG}} NOT NULL
 	)`,
+	// 6: read-only session sharing and queued follow-up messages
+	`CREATE TABLE session_shares (
+		session_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		created_by {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (session_id, user_id)
+	);
+	CREATE INDEX session_shares_user ON session_shares(user_id, created_at);
+	CREATE TABLE queued_messages (
+		id {{ID}} PRIMARY KEY,
+		session_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		body {{TEXT}} NOT NULL,
+		created_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX queued_session ON queued_messages(session_id, created_at)`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
