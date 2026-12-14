@@ -19,8 +19,10 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
+	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
+	"github.com/pcmerc/llm-open-harness/internal/tools"
 	"github.com/pcmerc/llm-open-harness/internal/websearch"
 )
 
@@ -49,6 +51,15 @@ type Runner struct {
 	// runs their scripts (nil: scripts are off).
 	Skills       func(userID string) skills.Catalog
 	SkillScripts *skills.Scripts
+	// Tools and Policy run MCP tools in Chat; MCPChat reports whether a
+	// server's tools are offered in Chat (mcp_servers[].chat). Any nil
+	// turns MCP off.
+	Tools   *tools.Registry
+	Policy  *policy.Engine
+	MCPChat func(server string) bool
+	// Wake, when set, signals that an approval was decided on this
+	// replica; other replicas' decisions are found by polling.
+	Wake func(key string) (<-chan struct{}, func())
 	// Audit records security-relevant actions (web fetches, memory changes).
 	Audit func(ctx context.Context, actorID, action, target string, detail any)
 	// LeaseTTL is how long a run lease lasts without renewal (default 30s).
@@ -150,8 +161,10 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 			slog.Warn("chat: end run", "chat", req.Chat.ID, "err", err)
 		}
 	}()
-	// Answers left streaming by a server that stopped are not running.
+	// Answers left streaming by a server that stopped are not running,
+	// and nothing is waiting for their approvals.
 	_ = r.Store.FailStreamingChatMessages(ctx, req.Chat.ID)
+	_ = r.Store.ExpireChatApprovals(ctx, req.Chat.ID)
 
 	msg := &store.ChatMessage{ChatID: req.Chat.ID, ParentID: req.Parent.ID, Role: store.ChatAssistant,
 		Content: Stored{}.Encode(), Model: req.Model.Alias, Status: store.ChatStreaming}
@@ -175,6 +188,9 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 	err := r.run(runCtx, req, st, send)
 	cancel(nil)
 	wg.Wait()
+	if aerr := r.Store.ExpireChatApprovals(context.WithoutCancel(ctx), req.Chat.ID); aerr != nil {
+		slog.Warn("chat: expire approvals", "chat", req.Chat.ID, "err", aerr)
+	}
 
 	st.mu.Lock()
 	msg.Content = st.contentLocked()
@@ -329,6 +345,9 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	if tools && len(skillList) > 0 {
 		specs = append(specs, skillSpecs(r.SkillScripts != nil)...)
 	}
+	if tools {
+		specs = append(specs, r.mcpSpecs(req.User.Role)...)
+	}
 
 	var userTexts []string
 	for _, m := range path {
@@ -372,7 +391,7 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	history := fitContext(system, exchanges, req.Model.ContextWindow-req.Model.MaxTokens)
 
 	// Once web content is in the answer, memories can't change in it.
-	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs)}
+	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs), msgID: st.msg.ID}
 	if len(skillList) > 0 {
 		tc.skills = cat
 	}
@@ -722,6 +741,9 @@ type toolCtx struct {
 	fetches  int
 	searches int
 	scripts  int
+	mcpCalls int
+	// msgID is the answer being written.
+	msgID string
 	// skills is the user's catalog when they have skills.
 	skills skills.Catalog
 	// readWeb is set once web content entered the answer. Memories can't
@@ -738,6 +760,9 @@ func (t *toolCtx) run(ctx context.Context, u llm.ContentBlock) llm.ContentBlock 
 	switch u.ToolName {
 	case skills.ToolUse, skills.ToolRead, skills.ToolScript:
 		return t.skillTool(ctx, u)
+	}
+	if IsMCP(u.ToolName) {
+		return t.mcp(ctx, u)
 	}
 	var in struct {
 		URL     string `json:"url"`

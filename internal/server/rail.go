@@ -48,10 +48,17 @@ func (s *Server) environment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	model := map[string]any{"alias": sess.Model}
+	disabled := agent.DisabledTools(project, sess)
 	if m, ok := s.Models.Model(sess.Model); ok {
 		model["provider"], model["model"], model["context_window"], model["prompt_cache"] = m.ModelConfig.Provider, m.Model, m.ContextWindow, m.Cache
+		// What the composer's paper clip can attach for this model.
+		model["attachments"], model["read_by_vision"] = nonNil(m.Media), nonNil(s.Chat.Vision.Kinds(m))
 	}
-	disabled := agent.DisabledTools(project, sess)
+	attach := map[string]any{"max_bytes": s.Cfg.Chat.Attachments.MaxBytes, "max_per_message": s.Cfg.Chat.Attachments.MaxPerMessage}
+	search := ""
+	if s.Runner.Search != nil && !disabled[agent.WebSearchName] {
+		search = s.Runner.Search.Name()
+	}
 	tools := s.toolsFor(owner.Role, sess.Config.AutoApprove)
 	type toolState struct {
 		toolInfo
@@ -73,12 +80,14 @@ func (s *Server) environment(w http.ResponseWriter, r *http.Request) {
 		ts = append(ts, st)
 	}
 	out := map[string]any{
-		"sandbox":   sandbox,
-		"workspace": map[string]any{"path": "/workspace", "session_id": sess.ID},
-		"model":     model,
-		"session":   map[string]any{"instructions": sess.Config.SystemPrompt, "verify_commands": sess.Config.VerifyCommands, "auto_approve": sess.Config.AutoApprove},
-		"tools":     ts,
-		"project":   nil,
+		"sandbox":     sandbox,
+		"workspace":   map[string]any{"path": "/workspace", "session_id": sess.ID},
+		"model":       model,
+		"session":     map[string]any{"instructions": sess.Config.SystemPrompt, "verify_commands": sess.Config.VerifyCommands, "auto_approve": sess.Config.AutoApprove},
+		"tools":       ts,
+		"project":     nil,
+		"attachments": attach,
+		"web_search":  search,
 	}
 	if project != nil {
 		out["project"] = map[string]any{"id": project.ID, "name": project.Name, "instructions": project.Instructions, "memory": project.Memory}
@@ -180,4 +189,11 @@ func (s *Server) resetChanges(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, "session.changes_reviewed", sess.ID, nil)
 	w.WriteHeader(204)
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

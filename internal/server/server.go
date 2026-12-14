@@ -79,6 +79,10 @@ func (s *Server) Handler() http.Handler {
 	if s.Chat == nil {
 		s.Chat = s.newChatRunner()
 	}
+	if s.Cfg.Agent.WebSearch && s.Chat.Search != nil && s.Runner.Search == nil {
+		// Coding sessions search through the service configured for Chat.
+		s.Runner.Search, s.Runner.SearchResults = s.Chat.Search, s.Cfg.Chat.WebSearch.MaxResults
+	}
 	s.setupSkills()
 	mux := http.NewServeMux()
 

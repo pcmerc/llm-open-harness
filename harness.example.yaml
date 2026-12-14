@@ -104,6 +104,7 @@ agent:
   approval_timeout: 15m
   run_timeout: 1h
   disable_streaming: false      # true: one response per model call instead of token streaming
+  web_search: false             # true: web_search tool (chat.web_search's service) for Code messages sent with Search on
   # Older tool output is sent to the model as a short preview with an id;
   # the model reads the rest with read_tool_output. Saves input tokens in
   # long sessions. Stored messages keep the full output.
@@ -175,6 +176,7 @@ mcp_servers: []
 #    url: https://api.githubcopilot.com/mcp/
 #    headers_env: {Authorization: GITHUB_MCP_AUTH}   # env var holds "Bearer <token>"
 #    allowed_roles: [admin, operator]      # empty = every role
+#    chat: true                            # also offer these tools in Chat (policy and approvals apply)
 #    tools: [get_issue, list_issues, create_issue]   # optional allowlist
 #    timeout: 60s
 #  - name: fetch
@@ -208,7 +210,7 @@ mail:
   # username: harness@example.com
   # password_env: SMTP_PASSWORD # required with username; sent only over TLS
   # from: "LLM Open Harness <harness@example.com>"
-  # events: [invite, approval, schedule_failed, share]
+  # events: [invite, approval, schedule_failed, share, chat_share]
   # max_per_user_hour: 20
 
 # Your library: private saved prompts and files per user.
@@ -242,6 +244,7 @@ chat:
   max_tool_rounds: 5
   max_message_chars: 100000
   run_timeout: 10m
+  mcp_approval_timeout: 5m   # MCP calls in Chat (mcp_servers[].chat) that need approval wait this long for the owner
   attachments:                # kinds per model: models[].attachments
     max_bytes: 10485760       # 10 MiB per file
     max_per_message: 5

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"time"
@@ -65,10 +66,12 @@ type Part struct {
 	URL      string `json:"url,omitempty"`
 	Content  string `json:"content,omitempty"`
 	MemoryID string `json:"memory_id,omitempty"`
-	// Status is running, done, error or blocked (a URL the user has to
-	// allow first).
+	// Status is running, done, error, blocked (a URL the user has to
+	// allow first) or approval (an MCP tool call waiting for the user).
 	Status string `json:"status,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// ApprovalID names the approval while Status is approval.
+	ApprovalID string `json:"approval_id,omitempty"`
 }
 
 // AttachmentInfo describes an attached file without its bytes.
@@ -187,6 +190,11 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		p.Content = in.Content
 	case ToolMemoryDelete:
 		p.MemoryID = in.ID
+	default:
+		if IsMCP(b.ToolName) {
+			// The arguments, so the user knows what they approve.
+			p.Content = firstLine(compactJSON(b.ToolInput), 300)
+		}
 	}
 	r, ok := results[b.ToolUseID]
 	if !ok {
@@ -200,6 +208,12 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		}
 	case r.IsError:
 		p.Status, p.Detail = "error", firstLine(r.ToolOutput, 300)
+		if IsMCP(b.ToolName) {
+			// The first sentence: the rest is guidance for the model.
+			if i := strings.Index(p.Detail, ". "); i > 0 {
+				p.Detail = p.Detail[:i+1]
+			}
+		}
 	default:
 		p.Status = "done"
 		switch b.ToolName {
@@ -230,4 +244,13 @@ func fetchTitle(out string) string {
 		}
 	}
 	return ""
+}
+
+// compactJSON is raw JSON without insignificant spaces ("" if invalid).
+func compactJSON(raw json.RawMessage) string {
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil {
+		return ""
+	}
+	return b.String()
 }

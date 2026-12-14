@@ -65,13 +65,17 @@ type Chat struct {
 	// MaxMessageChars bounds one user message. Default 100000.
 	MaxMessageChars int `yaml:"max_message_chars"`
 	// RunTimeout bounds one answer. Default 10m.
-	RunTimeout  time.Duration   `yaml:"run_timeout"`
-	Attachments ChatAttachments `yaml:"attachments"`
-	WebFetch    ChatWebFetch    `yaml:"web_fetch"`
-	WebSearch   ChatWebSearch   `yaml:"web_search"`
-	Memory      ChatMemory      `yaml:"memory"`
-	Projects    ChatProjects    `yaml:"projects"`
-	Vision      ChatVision      `yaml:"vision"`
+	RunTimeout time.Duration `yaml:"run_timeout"`
+	// MCPApprovalTimeout is how long an answer waits for the user to
+	// approve an MCP tool call (mcp_servers[].chat) before the call is
+	// refused. Default 5m; at most run_timeout.
+	MCPApprovalTimeout time.Duration   `yaml:"mcp_approval_timeout"`
+	Attachments        ChatAttachments `yaml:"attachments"`
+	WebFetch           ChatWebFetch    `yaml:"web_fetch"`
+	WebSearch          ChatWebSearch   `yaml:"web_search"`
+	Memory             ChatMemory      `yaml:"memory"`
+	Projects           ChatProjects    `yaml:"projects"`
+	Vision             ChatVision      `yaml:"vision"`
 }
 
 // ChatVision names a model that reads pictures and scanned PDF pages for
@@ -256,6 +260,9 @@ type MCPServer struct {
 
 	AllowedRoles []string `yaml:"allowed_roles"` // empty = every role
 	Tools        []string `yaml:"tools"`         // allowlist of server tool names; empty = all
+	// Chat offers this server's tools in Chat too (models with tool
+	// calling), with the same roles, policy and approvals. Off by default.
+	Chat bool `yaml:"chat"`
 	// TrustAnnotations honours the server's readOnlyHint, letting policy
 	// auto-allow tools the server claims are read-only. Off by default:
 	// annotations are self-reported by the server.
@@ -460,6 +467,11 @@ type Agent struct {
 	// ToolOutputHistory shortens older tool output in what is sent to the
 	// model.
 	ToolOutputHistory ToolOutputHistory `yaml:"tool_output_history"`
+	// WebSearch offers coding sessions a web_search tool, through the
+	// service in chat.web_search, for messages sent with Search on. Off by
+	// default: queries leave the server even when the sandbox has no
+	// network, so a workspace's contents could reach the search service.
+	WebSearch bool `yaml:"web_search"`
 }
 
 // ToolOutputHistory controls how earlier tool output is sent to the model.
@@ -654,6 +666,9 @@ func (c *Config) applyDefaults() {
 	}
 	def(&c.Chat.MaxToolRounds, 5)
 	def(&c.Chat.MaxMessageChars, 100000)
+	if c.Chat.MCPApprovalTimeout == 0 {
+		c.Chat.MCPApprovalTimeout = 5 * time.Minute
+	}
 	if c.Chat.RunTimeout == 0 {
 		c.Chat.RunTimeout = 10 * time.Minute
 	}
@@ -1172,6 +1187,9 @@ func (c *Config) validateChat() error {
 	}
 	if ch.MaxMessageChars < 1 || ch.RunTimeout < 0 {
 		return fmt.Errorf("config: chat.max_message_chars and chat.run_timeout must be positive")
+	}
+	if ch.MCPApprovalTimeout < 10*time.Second || ch.MCPApprovalTimeout > ch.RunTimeout {
+		return fmt.Errorf("config: chat.mcp_approval_timeout must be at least 10s and at most chat.run_timeout")
 	}
 	if a := ch.Attachments; a.MaxBytes < 1 || a.MaxBytes > 100<<20 || a.MaxPerMessage < 1 || a.MaxPerMessage > 20 {
 		return fmt.Errorf("config: chat.attachments.max_bytes must be 1 byte to 100 MiB and max_per_message 1-20")

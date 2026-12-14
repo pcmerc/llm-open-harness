@@ -7,8 +7,9 @@
 "use strict";
 
 import { el, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, menu, relTime, fmtSize, markdown, extLink,
-  copyText, streamPost, emptyState, effortName } from "../lib.js";
+  copyText, streamPost, emptyState, effortName, debounce } from "../lib.js";
 import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref } from "../shell.js";
+import { shareDialog } from "./session.js";
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -231,17 +232,48 @@ function thread(messages, leaf) {
   return { path, siblings };
 }
 
+// leafFrom is the end of the newest branch below message id.
+function leafFrom(messages, id) {
+  let cur = messages.find((m) => m.id === id);
+  if (!cur) return "";
+  for (let n = 0; n <= messages.length; n++) {
+    const kids = messages.filter((m) => m.parent_id === cur.id);
+    if (!kids.length) break;
+    cur = kids[kids.length - 1];
+  }
+  return cur.id;
+}
+
 function messageText(m) {
   return m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n\n");
 }
 
 const hostOf = (u) => { try { return new URL(u).host; } catch (_) { return u; } };
 
-route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
+route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   const base = `/v1/chats/${seg(id)}`;
   const [detail, models, settings] = await Promise.all([api("GET", base), loadModels(), loadSettings()]);
+  // Pending MCP approvals show on their tool calls, also when the answer
+  // runs in another tab and only the stored message is loaded here.
+  const withApprovals = (d) => {
+    for (const a of d.approvals || []) {
+      const m = d.messages.find((x) => x.id === a.message_id);
+      if (!m) continue;
+      const part = { type: "tool", tool_id: a.tool_use_id, name: a.tool, content: a.subject, status: "approval", approval_id: a.id };
+      const i = m.parts.findIndex((x) => x.type === "tool" && x.tool_id === a.tool_use_id);
+      if (i >= 0) m.parts[i] = { ...m.parts[i], status: "approval", approval_id: a.id }; else m.parts.push(part);
+    }
+    return d.messages;
+  };
   let chat = detail.chat;
-  let messages = detail.messages;
+  let messages = withApprovals(detail);
+  // Someone else's chat shared with this user: read-only. Branch arrows
+  // only change what this page shows, never the owner's chat.
+  const shared = detail.access === "shared";
+  const canWrite = () => canCreate() && !shared;
+  // ?m= (from search) shows the branch holding that message.
+  const focusId = q.get("m");
+  if (focusId && messages.some((m) => m.id === focusId)) chat.current_leaf = leafFrom(messages, focusId);
   let streaming = false; // this page is writing an answer
   let liveId = null;
   let alive = true;
@@ -255,7 +287,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
   setTitle();
   const showProject = async () => {
     projectEl.replaceChildren();
-    if (!chat.project_id) return;
+    if (!chat.project_id || shared) return;
     try {
       const p = (await api("GET", `/v1/chat/projects/${seg(chat.project_id)}`)).project;
       projectEl.append(el("a", { href: `#/chat/projects/${seg(p.id)}`, class: "crumb" }, icon("folder"), el("span", { text: p.name })), el("span", { class: "crumb", text: "/" }));
@@ -264,7 +296,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
   showProject();
 
   const rename = async () => {
-    if (!canCreate()) return;
+    if (!canWrite()) return;
     const t = await modal("Rename chat", (close) => form({}, async (f) => close(f.elements.t.value),
       field("Title", el("input", { name: "t", value: chat.title || "", maxlength: 120, autofocus: true })),
       el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: "Save" }))));
@@ -284,15 +316,23 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
     if (pid === undefined) return;
     try { chat = await api("PATCH", base, { project_id: pid }); showProject(); } catch (e) { toast(errorText(e), "error"); }
   };
-  const moreBtn = el("button", { type: "button", class: "icon-btn", hidden: !canCreate(), title: "Chat options", "aria-label": "Chat options", "aria-haspopup": "menu" }, icon("more"));
+  const share = () => shareDialog(base, { title: "Share chat",
+    text: "People you add can read this chat: every version of its messages, the files attached to it, and the pages, searches and memories it used. They can't write in it, change it or see your other chats, projects or memories." });
+  const leave = async () => {
+    if (!await confirmDialog("Leave shared chat", "Remove this chat from your list? You'll need to be shared it again to read it.", "Leave", true)) return;
+    try { await api("DELETE", `${base}/shares/${seg(state.me.user.id)}`); refreshRecents(); go("#/chat"); } catch (e) { toast(errorText(e), "error"); }
+  };
+  const moreBtn = el("button", { type: "button", class: "icon-btn", hidden: !canWrite() && !shared, title: "Chat options", "aria-label": "Chat options", "aria-haspopup": "menu" }, icon("more"));
   moreBtn.addEventListener("click", (ev) => {
     ev.stopPropagation();
+    if (shared) { menu(moreBtn, [{ label: "Leave shared chat", icon: "logout", danger: true, onclick: leave }]); return; }
     const items = [{ label: "Rename", icon: "edit", onclick: rename }, { label: "Move to project", icon: "folder", onclick: moveToProject },
+      { label: "Share", icon: "share", onclick: share },
       "-", { label: "Delete", icon: "trash", danger: true, onclick: async () => {
         if (!await confirmDialog("Delete chat", `Delete "${chat.title || "New chat"}" and its messages? This can't be undone.`, "Delete", true)) return;
         try { await api("DELETE", base); refreshRecents(); go("#/chat"); } catch (e) { toast(errorText(e), "error"); }
       } }];
-    if (canCreate()) menu(moreBtn, items);
+    if (canWrite()) menu(moreBtn, items);
   });
 
   const list = el("div", { class: "chat-thread", role: "log", "aria-live": "polite", "aria-relevant": "additions" });
@@ -317,7 +357,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
 
   // Remember saves (an edited part of) a message to memory, with any model:
   // the user writes the memory, not the model.
-  const canRemember = () => canCreate() && settings.memory_available && settings.memory_enabled;
+  const canRemember = () => canWrite() && settings.memory_available && settings.memory_enabled;
   const remember = async (text) => {
     const max = settings.memory_max_chars || 500;
     const saved = await modal("Save to memory", (close) => form({}, async (f) => {
@@ -338,6 +378,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
     const i = sibs.findIndex((x) => x.id === m.id);
     const pick = async (j) => {
       if (streaming || chat.running) return;
+      if (shared) { chat.current_leaf = leafFrom(messages, sibs[j].id); draw(); return; }
       try { const r = await api("POST", `${base}/leaf`, { message_id: sibs[j].id }); chat.current_leaf = r.current_leaf; draw(); } catch (e) { toast(errorText(e), "error"); }
     };
     return el("span", { class: "versions" },
@@ -360,7 +401,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
   const toolNode = (p, m, isLast) => {
     if (p.name === "web_fetch") {
       if (p.status === "blocked") {
-        const allow = isLast && !streaming && !chat.running && canCreate() ? el("button", { type: "button", class: "btn sm primary", onclick: () => {
+        const allow = isLast && !streaming && !chat.running && canWrite() ? el("button", { type: "button", class: "btn sm primary", onclick: () => {
           send(`${base}/messages`, { text: `You may read this page: ${p.url}`, parent_id: m.id, model: box.model(), web_search: box.search() });
         } }, icon("check"), el("span", { text: "Allow and continue" })) : null;
         return el("div", { class: "tool-card blocked" }, icon("globe"),
@@ -397,7 +438,47 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
       return el("div", { class: `tool-line ${p.status}` }, icon("wand"), el("span", { text: `${label} ` }), el("code", { text: p.content || "" }),
         p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
     }
+    if (p.name.startsWith("mcp__")) return mcpNode(p);
     return el("div", { class: `tool-line ${p.status}` }, icon("plug"), el("span", { text: p.name }));
+  };
+
+  // A tool from an MCP server the administrator offers in Chat. A call that
+  // needs approval waits here until the chat's owner approves or denies it.
+  const mcpNode = (p) => {
+    const [server, ...rest] = p.name.slice(5).split("__");
+    const tool = rest.join("__") || server;
+    const args = p.content ? el("code", { class: "tool-args", text: p.content }) : null;
+    if (p.status === "approval") {
+      const decide = async (approve, btns) => {
+        btns.forEach((b) => { b.disabled = true; });
+        try {
+          await api("POST", `${base}/approvals/${encodeURIComponent(p.approval_id)}`, { approve });
+          p.status = approve ? "running" : "error";
+          if (!approve) p.detail = "The user denied this tool call.";
+          delete p.approval_id;
+          draw();
+        } catch (e) {
+          btns.forEach((b) => { b.disabled = false; });
+          toast(errorText(e), "error");
+        }
+      };
+      let actions = el("p", { class: "muted sm", text: "Waiting for the chat's owner to approve it." });
+      if (canWrite() && p.approval_id) {
+        const yes = el("button", { type: "button", class: "btn sm primary" }, icon("check"), el("span", { text: "Approve" }));
+        const no = el("button", { type: "button", class: "btn sm" }, icon("x"), el("span", { text: "Deny" }));
+        yes.onclick = () => decide(true, [yes, no]);
+        no.onclick = () => decide(false, [yes, no]);
+        actions = el("div", { class: "tool-actions" }, yes, no);
+      }
+      return el("div", { class: "tool-card approval" }, icon("plug"),
+        el("div", { class: "tool-body" },
+          el("div", {}, "Wants to use ", el("strong", { text: tool }), el("span", { class: "muted", text: ` from ${server}` })), args,
+          el("div", { class: "muted sm", text: "Its result goes back to the model. Approve only if you expect this call." })), actions);
+    }
+    const label = p.status === "running" ? "Using" : p.status === "error" ? "Couldn't use" : "Used";
+    return el("div", { class: `tool-line ${p.status}` }, icon("plug"), el("span", { text: `${label} ` }), el("strong", { text: tool }),
+      el("span", { class: "muted", text: ` (${server}) ` }), args,
+      p.status === "error" && p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
   };
 
   const renderMessage = (m, sibs, isLast) => {
@@ -421,7 +502,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
         el("div", { class: "msg-actions" }, versionNav(m, sibs),
           el("button", { type: "button", class: "icon-btn sm", title: "Copy", "aria-label": "Copy message", onclick: () => copyText(text) }, icon("copy")),
           canRemember() && text ? el("button", { type: "button", class: "icon-btn sm", title: "Remember…", "aria-label": "Save to memory", onclick: () => remember(text) }, icon("brain")) : null,
-          canCreate() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Edit", "aria-label": "Edit message", onclick: edit }, icon("edit")) : null));
+          canWrite() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Edit", "aria-label": "Edit message", onclick: edit }, icon("edit")) : null));
       return node;
     }
     const body = el("div", { class: "answer" });
@@ -440,7 +521,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
     return el("div", { class: "msg assistant", "data-id": m.id }, body,
       m.status === "streaming" ? null : el("div", { class: "msg-actions" }, versionNav(m, sibs),
         text ? el("button", { type: "button", class: "icon-btn sm", title: "Copy", "aria-label": "Copy answer", onclick: () => copyText(text) }, icon("copy")) : null,
-        canCreate() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Regenerate", "aria-label": "Regenerate answer", onclick: () => {
+        canWrite() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Regenerate", "aria-label": "Regenerate answer", onclick: () => {
           send(`${base}/regenerate`, { message_id: m.parent_id, model: box.model(), web_search: box.search() });
         } }, icon("refresh")) : null,
         el("span", { class: "msg-meta", text: [m.model, m.output_tokens ? `${m.input_tokens + m.output_tokens} tokens` : ""].filter(Boolean).join(" · ") })));
@@ -456,7 +537,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
       return n;
     });
     const last = path[path.length - 1];
-    if (last && last.role === "user" && !streaming && !chat.running && canCreate()) {
+    if (last && last.role === "user" && !streaming && !chat.running && canWrite()) {
       items.push(el("div", { class: "msg assistant" }, el("p", { class: "muted", text: "This message has no answer yet." }),
         el("button", { type: "button", class: "btn sm", onclick: () => send(`${base}/regenerate`, { message_id: last.id, model: box.model(), web_search: box.search() }) }, icon("refresh"), el("span", { text: "Answer it" }))));
     }
@@ -542,7 +623,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
       streaming = false;
       chat.running = false;
       if (alive) {
-        try { const d = await api("GET", base); chat = d.chat; messages = d.messages; } catch (_) { /* keep local */ }
+        try { const d = await api("GET", base); chat = d.chat; messages = withApprovals(d); } catch (_) { /* keep local */ }
         draw();
         refreshRecents();
       }
@@ -555,21 +636,29 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
     while (alive && chat.running && !streaming) {
       await new Promise((r) => setTimeout(r, 1500));
       if (!alive || streaming) return;
-      try { const d = await api("GET", base); chat = d.chat; messages = d.messages; draw(); } catch (_) { return; }
+      try { const d = await api("GET", base); chat = d.chat; messages = withApprovals(d); draw(); } catch (_) { return; }
     }
   };
 
   setMain(el("div", { class: "session chat-page" },
     el("div", { class: "session-main" },
       el("header", { class: "session-head" }, leftToggle(), el("div", { class: "session-heading" }, projectEl, titleEl),
-        el("div", { class: "page-actions" }, helpLink("chat"), moreBtn)),
+        el("div", { class: "page-actions" }, shared ? el("span", { class: "badge info", title: "Someone shared this chat with you. You can read it but not change it." },
+          `Shared by ${(detail.owner && (detail.owner.name || detail.owner.email)) || "another user"} · read-only`) : null,
+        canWrite() ? el("button", { type: "button", class: "btn sm", title: "Share read-only with other users", onclick: share }, icon("share"), el("span", { text: "Share" })) : null,
+        helpLink("chat"), moreBtn)),
       scroller,
-      el("div", { class: "composer-wrap" }, canCreate() ? box.node : el("p", { class: "muted center", text: "Your role can read chats but not write in them." })))));
+      el("div", { class: "composer-wrap" }, canWrite() ? box.node : el("p", { class: "muted center", text: shared ? "Shared with you: you can read this chat but not write in it." : "Your role can read chats but not write in them." })))));
   // setMain ran the previous view's cleanup; register this one's now.
   state.cleanup.push(() => { alive = false; document.title = "Open Harness"; });
   document.getElementById("app").dataset.view = "chat";
   draw();
   scroller.scrollTop = scroller.scrollHeight;
+  const focused = focusId && nodes.get(focusId);
+  if (focused) {
+    focused.scrollIntoView({ block: "center" });
+    focused.classList.add("flash");
+  }
   if (pending && pending.chatId === id) {
     const p = pending;
     pending = null;
@@ -577,7 +666,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
   } else if (chat.running) {
     follow();
   }
-  box.focus();
+  if (canWrite()) box.focus();
 });
 
 // ---------- all chats ----------
@@ -585,8 +674,25 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
 route(/^#\/chat\/all$/, async () => {
   const [chats, projects] = await Promise.all([api("GET", "/v1/chats"), api("GET", "/v1/chat/projects").catch(() => [])]);
   const pname = new Map(projects.map((p) => [p.id, p.name]));
-  const q = el("input", { type: "search", placeholder: "Search your chats", "aria-label": "Search chats", class: "search-input" });
+  const q = el("input", { type: "search", placeholder: "Search your chats", "aria-label": "Search chats", class: "search-input", maxlength: 200 });
   const body = el("div", { class: "list" });
+  // Message text is searched on the server (two characters or more).
+  const found = el("div", { class: "search-results" });
+  let seq = 0;
+  const searchText = debounce(async () => {
+    const needle = q.value.trim();
+    const mine = ++seq;
+    if (needle.length < 2) { found.replaceChildren(); return; }
+    let data;
+    try { data = await api("GET", `/v1/search?${new URLSearchParams({ q: needle, scope: "chats" })}`); } catch (e) { found.replaceChildren(el("p", { class: "error", text: errorText(e) })); return; }
+    if (mine !== seq) return;
+    const hits = data.hits.filter((h) => h.kind === "chat_message");
+    found.replaceChildren(...(hits.length ? [el("section", { class: "result-group" },
+      el("h2", { class: "group-title" }, icon("search"), el("span", { text: `In messages (${hits.length})` })),
+      el("div", { class: "result-list" }, hits.map((h) => el("a", { class: "result", href: `#/chat/c/${seg(h.chat_id)}?m=${seg(h.id)}` },
+        el("div", { class: "result-title" }, el("strong", { text: h.title || "New chat" }), el("span", { class: "muted sm", text: relTime(h.updated_at) })),
+        el("p", { class: "snippet", text: h.snippet })))))] : []));
+  }, 250);
   const show = () => {
     const needle = q.value.trim().toLowerCase();
     const rows = chats.filter((c) => !needle || (c.title || "").toLowerCase().includes(needle));
@@ -594,12 +700,13 @@ route(/^#\/chat\/all$/, async () => {
       el("div", { class: "row-main" }, el("div", { class: "row-title", text: c.title || "New chat" }),
         el("div", { class: "row-sub", text: [c.project_id ? pname.get(c.project_id) : "", `Last message ${relTime(c.updated_at)}`].filter(Boolean).join(" · ") })),
       c.running ? el("span", { class: "dot running", title: "Writing an answer" }) : null)));
-    if (!rows.length) body.append(emptyState("chat", needle ? "No chats match" : "No chats yet", needle ? "" : "Start one from New chat.",
+    if (!rows.length) body.append(emptyState("chat", needle ? "No chat titles match" : "No chats yet", needle ? "" : "Start one from New chat.",
       needle || !canCreate() ? null : el("a", { href: "#/chat", class: "btn primary", text: "New chat" })));
+    searchText();
   };
   q.addEventListener("input", show);
   show();
   setMain(page("Chats", [helpLink("chat-history"), canCreate() ? el("a", { href: "#/chat", class: "btn primary" }, icon("plus"), el("span", { text: "New chat" })) : null],
-    el("p", { class: "muted", text: `${chats.length} chat${chats.length === 1 ? "" : "s"}. Titles are searched here; open a chat to read it.` }), q, body));
+    el("p", { class: "muted", text: `${chats.length} chat${chats.length === 1 ? "" : "s"}. Search matches titles and the text of every message, in every version.` }), q, body, found));
   q.focus();
 });

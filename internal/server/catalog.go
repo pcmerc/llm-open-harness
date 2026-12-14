@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"io"
 	"net/http"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
+	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
 // BuiltinTemplates are starter tasks shown in Explore. Administrators can
@@ -55,6 +57,13 @@ func (s *Server) toolsFor(role string, autoApprove []string) []toolInfo {
 		d := s.Runner.Policy.Decide(policy.Input{Role: role, Tool: sp.Name, ReadOnly: t.ReadOnly(), AutoApprove: autoApprove})
 		ti.Decision, ti.Reason = string(d.Decision), d.Reason
 		out = append(out, ti)
+	}
+	if s.Runner.Search != nil {
+		// Offered only for messages sent with Search on.
+		t := agent.WebSearchTool(s.Runner.Search)
+		sp := t.Spec()
+		d := s.Runner.Policy.Decide(policy.Input{Role: role, Tool: sp.Name, ReadOnly: true, AutoApprove: autoApprove})
+		out = append(out, toolInfo{Name: sp.Name, Description: sp.Description, Source: "built-in", ReadOnly: true, Decision: string(d.Decision), Reason: d.Reason})
 	}
 	return out
 }
@@ -145,10 +154,24 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("all") == "true" && p.Can(auth.PermSessionReadAll) {
 		uid = ""
 	}
-	hits, err := s.Store.Search(r.Context(), uid, q, 20)
-	if err != nil {
-		s.internal(w, r, err)
-		return
+	// scope=chats searches only chats. Chats are private: they are always
+	// the caller's own, even when an administrator searches all sessions.
+	chatsOnly := r.URL.Query().Get("scope") == "chats"
+	hits := []store.SearchHit{}
+	if !chatsOnly {
+		var err error
+		if hits, err = s.Store.Search(r.Context(), uid, q, 20); err != nil {
+			s.internal(w, r, err)
+			return
+		}
+	}
+	if !s.Cfg.Chat.Disabled {
+		ch, err := s.Store.SearchChats(r.Context(), p.User.ID, q, 20)
+		if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		hits = append(hits, ch...)
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].UpdatedAt.After(hits[j].UpdatedAt) })
 	writeJSON(w, 200, map[string]any{"query": q, "hits": hits})

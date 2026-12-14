@@ -337,6 +337,35 @@ var migrations = []string{
 	);
 	CREATE INDEX skills_user ON skills(user_id);
 	CREATE INDEX skills_shared ON skills(shared)`,
+	// 12: read-only chat sharing. The owner shares a chat with named users;
+	// nobody else, administrators included, can read it.
+	`CREATE TABLE chat_shares (
+		chat_id {{ID}} NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created_by {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (chat_id, user_id)
+	);
+	CREATE INDEX chat_shares_user ON chat_shares(user_id, created_at)`,
+	// 13: approvals for MCP tool calls in Chat. The answer waits until the
+	// chat's owner approves or denies; any replica can record the decision.
+	// subject (the tool's arguments) is sealed.
+	`CREATE TABLE chat_approvals (
+		id {{ID}} PRIMARY KEY,
+		chat_id {{ID}} NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		message_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		tool_use_id {{STR}} NOT NULL,
+		tool {{STR}} NOT NULL,
+		subject {{TEXT}} NOT NULL,
+		status {{STR}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		decided_at {{BIG}} NOT NULL DEFAULT 0
+	);
+	CREATE INDEX chat_approvals_chat ON chat_approvals(chat_id, status)`,
+	// 14: a queued coding-session message remembers whether it was sent
+	// with web search on.
+	`ALTER TABLE queued_messages ADD COLUMN web_search {{BIG}} NOT NULL DEFAULT 0`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

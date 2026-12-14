@@ -226,8 +226,34 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     const who = { user: "You", assistant: "Agent" }[role] || role;
     return el("div", { class: `msg ${role}` }, el("div", { class: "who" }, role === "assistant" ? el("span", { class: "logo xs" }, icon("sparkle")) : null, el("span", { text: who })), ...body);
   }
+  // Chips for files attached to a message (workspace paths).
+  function attChips(paths) {
+    if (!paths || !paths.length) return null;
+    return el("div", { class: "att-row msg-atts" }, paths.map((p) => el("span", { class: "att-chip", title: `${p} (in the workspace)` },
+      icon(/\.(png|jpe?g|gif|webp)$/i.test(p) ? "layers" : "file"), el("span", { class: "att-name", text: p }))));
+  }
+  const attachedRe = /^<attached_(?:document|picture|file) path="((?:[^"\\]|\\.)*)"/;
   function renderMessage(role, blocks) {
     blocks = blocks || [];
+    if (role === "user") {
+      // Attached files show as chips, not as the text given to the model.
+      const paths = [];
+      blocks = blocks.filter((b) => {
+        if (b.type === "media") { paths.push(b.media_name); return false; }
+        const m = b.type === "text" && attachedRe.exec(b.text || "");
+        if (m) { try { paths.push(JSON.parse(`"${m[1]}"`)); } catch (_) { paths.push(m[1]); } return false; }
+        return true;
+      });
+      if (paths.length && !blocks.some((b) => b.type === "text" && b.text)) {
+        transcript.append(msgBox("user", attChips(paths)));
+        return;
+      }
+      if (paths.length) {
+        const texts = blocks.filter((b) => b.type === "text" && b.text);
+        transcript.append(msgBox("user", ...texts.map((b) => el("div", { class: "text", text: b.text })), attChips(paths)));
+        return;
+      }
+    }
     if (role === "user" && blocks.length && blocks.every((b) => b.type === "tool_result")) {
       for (const b of blocks) finishTool(b.tool_use_id, b.tool_output, b.is_error);
       return;
@@ -338,49 +364,80 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   const autosize = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 260)}px`; };
   input.addEventListener("input", autosize);
   const sendBtn = el("button", { type: "submit", class: "btn primary icon-only", title: "Send", "aria-label": "Send", disabled: !canRun }, icon("up"));
+  // Files from the paper clip are saved in the workspace and attached to the
+  // next message: the agent also gets a document's text, or the picture.
+  const attached = []; // {path, node}
+  const attRow = el("div", { class: "att-row" });
+  const detach = (x) => { attached.splice(attached.indexOf(x), 1); x.node.remove(); };
   const attach = el("input", { type: "file", multiple: true, hidden: true, onchange: async () => {
     const files = [...attach.files];
     attach.value = "";
     for (const f of files) {
-      try { await rawPut(`${base}/files/content?path=${encodeURIComponent(f.name)}`, f); toast(`Uploaded ${f.name}`); }
-      catch (e) { toast(`${f.name}: ${errorText(e)}`, "error"); }
+      const path = f.name.replace(/[\\/]/g, "_");
+      try {
+        await rawPut(`${base}/files/content?path=${encodeURIComponent(path)}`, f);
+        if (attached.some((x) => x.path === path)) continue;
+        const x = { path };
+        x.node = el("div", { class: "att-chip", title: `${path} is saved in the workspace and attached to your next message` },
+          icon(/\.(png|jpe?g|gif|webp)$/i.test(path) ? "layers" : "file"), el("span", { class: "att-name", text: path }),
+          el("span", { class: "muted sm", text: fmtSize(f.size) }),
+          el("button", { type: "button", class: "icon-btn sm", title: "Don't attach (the file stays in the workspace)", "aria-label": `Don't attach ${path}`, onclick: () => detach(x) }, icon("x")));
+        attached.push(x);
+        attRow.append(x.node);
+      } catch (e) { toast(`${f.name}: ${errorText(e)}`, "error"); }
     }
     changesCard.refresh();
   } });
+  // Web search is off by default in each session: queries leave the server
+  // even when the sandbox has no network.
+  let search = false;
+  const searchBtn = el("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", hidden: true, onclick: () => {
+    search = !search;
+    searchBtn.setAttribute("aria-pressed", String(search));
+  } }, icon("globe"), el("span", { text: "Search" }));
+  api("GET", `${base}/environment`).then((env) => {
+    if (!env.web_search || !canRun) return;
+    searchBtn.hidden = false;
+    searchBtn.title = `Let the agent search the web with ${env.web_search} for this message. Only its search queries are sent to the search service, never your files.`;
+  }).catch(() => {});
   let localEcho = null; // text this tab sent and already shows
   let forceQueue = false;
   const composer = form({ class: "composer" }, async () => {
     const text = input.value;
-    if (!text.trim()) return;
+    const paths = attached.map((x) => x.path);
+    if (!text.trim() && !paths.length) return;
     const queueIt = forceQueue || busy();
     forceQueue = false;
     if (queueIt) {
-      const r = await api("POST", `${base}/queue`, { text });
+      if (paths.length) { toast("Files can't be attached to a queued message; send it when the run ends", "error"); return; }
+      const r = await api("POST", `${base}/queue`, { text, web_search: search });
       input.value = "";
       autosize();
       if (!r.started) toast("Queued");
       loadQueue();
       return;
     }
-    const mineBox = msgBox("user", el("div", { class: "text", text }));
+    const mineBox = msgBox("user", text.trim() ? el("div", { class: "text", text }) : null, attChips(paths));
     stick(() => transcript.append(mineBox));
     localEcho = text;
     // Mark running before the request: a fast run can finish (and its
     // run_finished arrive on the stream) before the POST returns.
     const prev = sess.status;
     setStatus("running");
-    try { await api("POST", `${base}/messages`, { text }); }
+    try { await api("POST", `${base}/messages`, { text, attachments: paths, web_search: search }); }
     catch (e) { mineBox.remove(); localEcho = null; setStatus(prev); throw e; }
     input.value = "";
     autosize();
-  }, queueBox, el("div", { class: "composer-box" }, input,
+    attached.splice(0);
+    attRow.replaceChildren();
+  }, queueBox, el("div", { class: "composer-box" }, attRow, input,
     el("div", { class: "composer-bar" },
       el("div", { class: "composer-tools" },
-        el("button", { type: "button", class: "icon-btn", title: "Attach files to the workspace", "aria-label": "Attach files", disabled: !canRun, onclick: () => attach.click() }, icon("plus")),
+        el("button", { type: "button", class: "icon-btn", title: "Attach files: they are saved in the workspace, and the agent also gets a document's text or the picture", "aria-label": "Attach files", disabled: !canRun, onclick: () => attach.click() }, icon("clip")),
         el("button", { type: "button", class: "icon-btn", title: "Insert a saved prompt", "aria-label": "Insert a saved prompt", disabled: !canRun, onclick: async () => {
           const t = await pickPrompt().catch((e) => toast(errorText(e), "error"));
           if (t) { input.value = input.value ? `${input.value}\n\n${t}` : t; autosize(); input.focus(); }
-        } }, icon("book")), attach),
+        } }, icon("book")), attach, searchBtn),
       el("div", { class: "composer-tools" }, el("span", { class: "composer-hint" }), stopBtn, sendBtn))));
   input.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
@@ -554,7 +611,9 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   const dropLive = () => { if (live) { live.box.remove(); live = null; } };
   const refreshAfterTools = debounce(() => { changesCard.refresh(); ctxCard.refresh(); }, 800);
   on("run_started", (d) => {
-    if (d.text && d.text !== localEcho) stick(() => transcript.append(msgBox("user", el("div", { class: "text", text: d.text }))));
+    if ((d.text || d.attachments) && d.text !== localEcho) {
+      stick(() => transcript.append(msgBox("user", d.text ? el("div", { class: "text", text: d.text }) : null, attChips(d.attachments))));
+    }
     localEcho = null;
     runStart = Date.now();
     setActivity("Thinking");
@@ -623,7 +682,9 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
 
 // ---------- share dialog ----------
 
-async function shareDialog(base) {
+// shareDialog manages read-only shares of a session or a chat (base is its
+// API path). opts.title and opts.text describe what people get.
+export async function shareDialog(base, opts = {}) {
   const list = el("ul", { class: "share-list" });
   async function load() {
     let sh;
@@ -638,8 +699,8 @@ async function shareDialog(base) {
       } }))));
   }
   load();
-  await modal("Share session", () => el("div", {},
-    el("p", { class: "muted", text: "People you add can read this session: the transcript, plan, changes and outputs. They can't send messages, approve tool calls, change settings, see your private instructions or download workspace files." }),
+  await modal(opts.title || "Share session", () => el("div", {},
+    el("p", { class: "muted", text: opts.text || "People you add can read this session: the transcript, plan, changes and outputs. They can't send messages, approve tool calls, change settings, see your private instructions or download workspace files." }),
     form({ class: "share-form" }, async (f) => {
       try { await api("POST", `${base}/shares`, { email: f.elements.email.value }); f.reset(); load(); toast("Shared"); }
       catch (e) { toast(errorText(e), "error"); }

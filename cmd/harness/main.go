@@ -41,6 +41,15 @@ Agent:
   harness approve|deny APPROVAL_ID [reason]
   harness history SESSION_ID
 
+Chat:
+  harness ask [-chat ID] [-model ALIAS] [-effort E] [-search] [-attach FILE]... [-project ID] MESSAGE|-
+                                                 ask in a new chat (or continue one) and stream the answer
+  harness chats [list [-shared] | show ID | search QUERY | delete ID | stop ID | shares ID | share ID EMAIL | unshare ID USER_ID]
+
+Skills:
+  harness skills [list [-all] | show ID | import [-replace] ZIP|DIR | export ID [FILE] | enable ID | disable ID | delete ID]
+  harness skills install-github [-ref REF] [-path DIR] [-skill DIR]... [-share=false] [-preview] OWNER/REPO   (admin)
+
 Workspace files:
   harness files SESSION_ID [DIR]                 list a workspace directory
   harness upload SESSION_ID LOCAL [REMOTE]       upload a file, or a directory (as tar.gz)
@@ -252,6 +261,12 @@ func dispatch(cl *client, cmd string, args []string) error {
 			return err
 		}
 		printJSON(v)
+	case "ask":
+		return ask(cl, args)
+	case "chats":
+		return chats(cl, args)
+	case "skills":
+		return skillsCmd(cl, args)
 	case "files":
 		return listFiles(cl, args)
 	case "upload":

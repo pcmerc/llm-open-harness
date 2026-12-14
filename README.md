@@ -21,17 +21,18 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, per-tool output caps, and older tool output sent as a short preview the model can read back in full (`read_tool_output`) to save input tokens. |
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, and model access by role. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
+| **Attachments and web search in Code** | Files attached with the paper clip are saved in the workspace and given to the agent with the message: a document's text (PDF, Office, OpenDocument, RTF, EPUB, email, text), pictures for models that see them, or a vision model's description for those that don't. With `agent.web_search: true` the agent gets a `web_search` tool for messages sent with **Search** on (off by default, since queries leave the server even when the sandbox has no network). |
 | **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Skills, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
-| **Chat** | A second harness on the same server and models: a conversation UI (switch with the Chat / Code icons at the top of the sidebar) with Markdown answers, web search on request (SearXNG, Brave or Tavily, for every model), attachments (documents such as PDF, Word, Excel and PowerPoint, old and new, OpenDocument, RTF, EPUB, Outlook .msg and text are read for every model and cut to the best-matching passages when long; images for models that see them, or read by a configured vision model such as gemma3 for text-only models, which also reads scanned PDFs), edit and regenerate with kept versions (‹ 2/3 ›), reading the web pages you link with any model, local or cloud (SSRF-safe; models with tool calling can also read pages on request, with your approval for links you didn't give), chat projects with instructions and knowledge files, and memory that every model uses (you save memories, or a model with tool calling proposes them). Chats are private to their owner. |
+| **Chat** | A second harness on the same server and models: a conversation UI (switch with the Chat / Code icons at the top of the sidebar) with Markdown answers, web search on request (SearXNG, Brave or Tavily, for every model), attachments (documents such as PDF, Word, Excel and PowerPoint, old and new, OpenDocument, RTF, EPUB, Outlook .msg and text are read for every model and cut to the best-matching passages when long; images for models that see them, or read by a configured vision model such as gemma3 for text-only models, which also reads scanned PDFs), edit and regenerate with kept versions (‹ 2/3 ›), reading the web pages you link with any model, local or cloud (SSRF-safe; models with tool calling can also read pages on request, with your approval for links you didn't give), chat projects with instructions and knowledge files, and memory that every model uses (you save memories, or a model with tool calling proposes them). Chats are private to their owner, who can share one read-only with named users; Search covers your chats' titles and message text. |
 | **Skills** | Reusable instructions (a `SKILL.md` with optional references, templates and scripts, the format Claude Code uses) that models load when a task calls for them, in Chat and in coding sessions, with every model: models with tool calling load them themselves, others get the one you start with `/name` or that one short extra call picks. Write or import (zip) your own, private until an administrator shares them; administrators install them from GitHub at a pinned commit. Bundled scripts run only when turned on, in the sandbox without network. |
 | **Projects** | Group sessions with shared instructions, user-edited memory, a default model, verify commands, auto-approved and disabled tools. |
-| **Library and search** | Private saved prompts and files you can reuse in any session; full-text search over sessions, messages, projects and the library. |
+| **Library and search** | Private saved prompts and files you can reuse in any session; full-text search over sessions, messages, projects, the library and your own chats. |
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
 | **Encryption at rest** | Optional AES-256-GCM encryption of conversations and tool output, session titles and settings, projects, the library (prompts and files), skills, schedules, audit details and change-tracking baselines (`encryption.key_env`), with key rotation and `harness-server reencrypt`. |
 | **Users** | OIDC SSO (Okta, Entra ID, Google, any OIDC IdP) with group→role mapping, API keys, admin/operator/viewer roles, and an audit log. |
-| **Email notifications** | Optional SMTP (TLS required) for invitations and for approvals waiting, failed scheduled tasks and shared sessions. Queued in the database, retried with backoff, capped per user, and each user picks which ones they get. Emails carry only a link, never session content. |
+| **Email notifications** | Optional SMTP (TLS required) for invitations and for approvals waiting, failed scheduled tasks and shared sessions and chats. Queued in the database, retried with backoff, capped per user, and each user picks which ones they get. Emails carry only a link, never session content. |
 | **Scale** | Stateless replicas with SQLite, Postgres or MySQL. Session leases give one runner per session across the cluster, and events stream over SSE from any replica. |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md).
@@ -83,6 +84,21 @@ export HARNESS_SERVER=http://127.0.0.1:8080 HARNESS_TOKEN=olh_k_...
 
 The CLI streams the agent's progress and prompts `approve? [y/N]` whenever a
 tool call needs approval.
+
+Ask in Chat from the terminal (a new chat, or `-chat ID` to continue one),
+with files and web search, and manage skills:
+
+```bash
+./bin/harness ask -model claude -attach report.pdf "Summarize the risks in this report"
+```
+
+```bash
+git diff | ./bin/harness ask -model claude -
+```
+
+```bash
+./bin/harness skills import ./my-skill            # a folder with SKILL.md, or a .zip
+```
 
 Move files in and out of a session's workspace:
 
@@ -287,7 +303,7 @@ Admins can email an invitation when adding a user, check the settings and
 queue under **Admin → Email**, and send themselves a test email. Users choose
 under **Notifications** (account menu) whether to be emailed when a tool call
 waits for their approval, a scheduled task fails, or someone shares a session
-with them. Emails say only what happened and link back to the server. See
+or a chat with them. Emails say only what happened and link back to the server. See
 [docs/SECURITY.md](docs/SECURITY.md#email-notifications).
 
 ## Streaming and prompt caching
@@ -386,6 +402,12 @@ them, for example `{tool: "mcp__github__get_*", decision: allow}`. stdio
 servers run in a locked-down container, never directly on the host. A server
 that is unreachable at startup is retried in the background and its tools
 appear once it connects (set `required: true` to refuse to start instead).
+
+Set `chat: true` on a server to offer its tools in Chat as well, to models
+that can call tools. The same roles and policy apply; a call the policy
+answers with "ask" shows **Approve** and **Deny** buttons to the chat's owner
+and waits up to `chat.mcp_approval_timeout` (5 minutes). The result is
+untrusted, so memories can't change later in that answer.
 
 ## SSO login
 

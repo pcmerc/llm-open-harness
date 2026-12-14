@@ -63,6 +63,9 @@ func (s *Server) validateRunConfig(role string, verify, autoApprove, disabled []
 			return "too many tools listed"
 		}
 		for _, t := range list {
+			if t == agent.WebSearchName && s.Runner.Search != nil {
+				continue
+			}
 			if _, ok := s.Runner.Tools.Get(t, role); !ok {
 				return "unknown tool " + t
 			}

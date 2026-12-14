@@ -235,7 +235,7 @@ func TestSharesQueueAndLatestEvent(t *testing.T) {
 
 			var ids []string
 			for _, txt := range []string{"a", "b", "c"} {
-				q := &QueuedMessage{SessionID: sess.ID, UserID: owner.ID, Text: txt}
+				q := &QueuedMessage{SessionID: sess.ID, UserID: owner.ID, Text: txt, WebSearch: txt == "a"}
 				if err := s.EnqueueMessage(ctx, q); err != nil {
 					t.Fatal(err)
 				}
@@ -249,13 +249,13 @@ func TestSharesQueueAndLatestEvent(t *testing.T) {
 				t.Fatal("deleted another session's queued message")
 			}
 			first, err := s.PopQueued(ctx, sess.ID)
-			if err != nil || first == nil || first.Text != "a" {
+			if err != nil || first == nil || first.Text != "a" || !first.WebSearch {
 				t.Fatalf("pop: %v %+v", err, first)
 			}
 			if err := s.RequeueMessage(ctx, first); err != nil {
 				t.Fatal(err)
 			}
-			if q, _ := s.ListQueue(ctx, sess.ID); len(q) != 2 || q[0].Text != "a" || q[1].Text != "c" {
+			if q, _ := s.ListQueue(ctx, sess.ID); len(q) != 2 || q[0].Text != "a" || !q[0].WebSearch || q[1].Text != "c" || q[1].WebSearch {
 				t.Fatalf("queue order after requeue: %+v", q)
 			}
 

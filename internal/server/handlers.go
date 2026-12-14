@@ -365,11 +365,14 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Text string `json:"text"`
+		// Attachments are workspace paths.
+		Attachments []string `json:"attachments"`
+		WebSearch   bool     `json:"web_search"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" || len(in.Text) > 200_000 || !utf8.ValidString(in.Text) {
+	if (strings.TrimSpace(in.Text) == "" && len(in.Attachments) == 0) || len(in.Text) > 200_000 || !utf8.ValidString(in.Text) {
 		writeErr(w, 400, "text must be non-empty valid UTF-8 up to 200k bytes")
 		return
 	}
@@ -378,7 +381,32 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	if err := s.launchRun(sess, owner, in.Text, agent.RunOptions{}); err != nil {
+	opts := agent.RunOptions{WebSearch: in.WebSearch && s.Runner.Search != nil}
+	if len(in.Attachments) > 0 {
+		m, ok := s.Models.Model(sess.Model)
+		if !ok {
+			writeErr(w, 400, "the session's model is not configured")
+			return
+		}
+		// A run can't start while files are read: the workspace is held.
+		release, ok := s.holdWorkspace(w, r, sess)
+		if !ok {
+			return
+		}
+		blocks, names, err := s.sessionAttachments(r.Context(), sess, owner, m, in.Attachments)
+		release()
+		var ae *attachError
+		switch {
+		case errors.As(err, &ae):
+			writeErr(w, 400, ae.msg)
+			return
+		case err != nil:
+			s.internal(w, r, err)
+			return
+		}
+		opts.Attachments, opts.AttachedPaths = blocks, names
+	}
+	if err := s.launchRun(sess, owner, in.Text, opts); err != nil {
 		switch {
 		case errors.Is(err, errTooManyRuns):
 			writeErr(w, 429, "too many concurrent runs")
@@ -391,7 +419,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.audit(r, "session.run", sess.ID, map[string]any{"chars": len(in.Text)})
+	s.audit(r, "session.run", sess.ID, map[string]any{"chars": len(in.Text), "attachments": len(opts.Attachments), "web_search": opts.WebSearch})
 	writeJSON(w, 202, map[string]string{"status": "accepted", "events": "/v1/sessions/" + sess.ID + "/events"})
 }
 

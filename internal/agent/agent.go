@@ -27,6 +27,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 	"github.com/pcmerc/llm-open-harness/internal/tools"
+	"github.com/pcmerc/llm-open-harness/internal/websearch"
 )
 
 // Session statuses.
@@ -90,6 +91,10 @@ type Runner struct {
 	// SkillScripts runs their scripts (nil: off).
 	Skills       func(userID string) skills.Catalog
 	SkillScripts *skills.Scripts
+	// Search, when set (agent.web_search), offers web_search to runs sent
+	// with Search on; SearchResults is results per search.
+	Search        websearch.Searcher
+	SearchResults int
 }
 
 // EgressHosts returns the project's narrowing of the admin egress list:
@@ -128,6 +133,18 @@ type RunOptions struct {
 	// DenyApprovals makes tool calls that need approval fail immediately
 	// instead of waiting for a person.
 	DenyApprovals bool
+	// Attachments are added to the user's message: the text of attached
+	// documents and pictures, and media blocks (pictures and PDFs the model
+	// takes itself) that name a workspace path and carry no bytes.
+	Attachments []llm.ContentBlock
+	// AttachedPaths names the attached files, for clients.
+	AttachedPaths []string
+	// WebSearch offers the web_search tool for this run, when the runner
+	// has a search service.
+	WebSearch bool
+
+	// extra are tools offered for this run only.
+	extra map[string]tools.Tool
 }
 
 var ErrBusy = errors.New("session is already running")
@@ -254,8 +271,14 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 	_ = r.Store.SetSessionStatus(ctx, sessionID, StatusRunning)
 	// The text lets live clients show messages they didn't send themselves
 	// (queued follow-ups, scheduled runs); the full text is in the history.
-	r.emit(ctx, sessionID, EvRunStarted, map[string]any{"user_id": user.ID, "unattended": opts.Unattended,
-		"text": tools.Truncate(userText, 20000)})
+	started := map[string]any{"user_id": user.ID, "unattended": opts.Unattended, "text": tools.Truncate(userText, 20000)}
+	if len(opts.AttachedPaths) > 0 {
+		started["attachments"] = opts.AttachedPaths
+	}
+	if opts.WebSearch && r.Search != nil {
+		started["web_search"] = true
+	}
+	r.emit(ctx, sessionID, EvRunStarted, started)
 
 	finalStatus := StatusIdle
 	defer func() {
@@ -293,8 +316,13 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 			return findToolOutput(ctx, r.Store, sessionID, id)
 		}}
 
-	if strings.TrimSpace(userText) != "" {
-		if err := r.appendMessage(ctx, sessionID, llm.TextMessage(llm.RoleUser, userText)); err != nil {
+	if strings.TrimSpace(userText) != "" || len(opts.Attachments) > 0 {
+		var content []llm.ContentBlock
+		if strings.TrimSpace(userText) != "" {
+			content = append(content, llm.ContentBlock{Type: llm.BlockText, Text: userText})
+		}
+		content = append(content, opts.Attachments...)
+		if err := r.appendMessage(ctx, sessionID, llm.Message{Role: llm.RoleUser, Content: content}); err != nil {
 			return err
 		}
 	}
@@ -311,6 +339,12 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 	r.addSkills(ctx, env, &prompt, user.ID, userText, model.ToolsEnabled(), disabled)
 	system := prompt.Text()
 	toolSpecs := r.ToolSpecs(user.Role, disabled)
+	opts.extra = nil
+	if opts.WebSearch && r.Search != nil && !disabled[WebSearchName] {
+		ws := &webSearchTool{s: r.Search, results: r.SearchResults}
+		opts.extra = map[string]tools.Tool{WebSearchName: ws}
+		toolSpecs = append(toolSpecs, ws.Spec())
+	}
 	if !model.ToolsEnabled() {
 		// The model can't call tools (models[].tools: false): offer none and
 		// say so, so it answers in text instead of describing tool calls.
@@ -350,6 +384,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		if toolSpecs == nil {
 			msgs = textOnlyHistory(msgs)
 		}
+		msgs = withMedia(root, msgs, model.Media)
 
 		resp, err := r.callModel(ctx, sessionID, model, llm.Request{
 			Model: model.Model, System: system, Messages: msgs, Tools: toolSpecs, MaxTokens: model.MaxTokens,
@@ -612,7 +647,10 @@ func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *sto
 		r.emit(ctx, sess.ID, EvToolResult, map[string]any{"tool_use_id": u.ToolUseID, "tool": u.ToolName, "is_error": true, "output": msg})
 		return result
 	}
-	tool, ok := r.Tools.Get(u.ToolName, user.Role)
+	tool, ok := opts.extra[u.ToolName]
+	if !ok {
+		tool, ok = r.Tools.Get(u.ToolName, user.Role)
+	}
 	if !ok || disabled[u.ToolName] {
 		return fail(fmt.Sprintf("unknown tool %q", u.ToolName))
 	}

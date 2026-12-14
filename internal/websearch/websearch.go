@@ -290,3 +290,34 @@ func clean(s string, n int) string {
 	}
 	return s
 }
+
+// Untrusted formats results for a model, inside a tag that marks them as
+// untrusted text. A closing tag in a result can't end the block early.
+func Untrusted(rs []Result) string {
+	var b strings.Builder
+	for i, r := range rs {
+		fmt.Fprintf(&b, "%d. %s\nURL: %s\n", i+1, r.Title, r.URL)
+		if r.Snippet != "" {
+			b.WriteString(r.Snippet + "\n")
+		}
+		b.WriteString("\n")
+	}
+	body := strings.ReplaceAll(strings.TrimSpace(b.String()), "</untrusted_search_results", "<\\/untrusted_search_results")
+	return "<untrusted_search_results>\n" + body + "\n</untrusted_search_results>"
+}
+
+// ErrorText says why a search failed, without server details.
+func ErrorText(err error) string {
+	var se *StatusError
+	switch {
+	case errors.Is(err, ErrQuery):
+		return "the search query is empty or too long"
+	case errors.As(err, &se) && (se.Code == 401 || se.Code == 403):
+		return "the search service refused the request (check its API key)"
+	case errors.As(err, &se) && se.Code == 429:
+		return "the search service's rate limit was reached; try again later"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "the search service took too long"
+	}
+	return "the search service couldn't be reached"
+}

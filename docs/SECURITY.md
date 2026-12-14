@@ -365,6 +365,25 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * **Owner only.** Chats, their attachments, chat projects, knowledge files and
   memories belong to one user; everyone else, admins included, gets 404.
   Message content, attachments and knowledge files are sealed at rest.
+* **Read-only chat shares.** The owner (and only the owner) can share a chat
+  with named, active users. They can read its messages (every branch) and
+  download attachments bound to its messages; every write route, the
+  branch selector, the share list and unsent uploads stay 404 for them.
+  Administrators get no access of their own. Shares are audited
+  (`chat.share`, `chat.unshare`), capped at 50 per chat and removed with
+  the chat. Search only ever covers the caller's own chats, including for
+  administrators searching every user's sessions.
+* **MCP tools in Chat.** Only servers with `mcp_servers[].chat: true` are
+  offered, and only to roles in their `allowed_roles`; a call to any other
+  tool name is refused. Each call goes through the same policy as coding
+  sessions (a blanket `*` allow never covers MCP tools). "ask" records a
+  pending approval with the call's arguments (sealed at rest) and waits for
+  the chat's owner: shared readers and administrators can't see or decide
+  it, a decision is accepted once, and the call is skipped after
+  `chat.mcp_approval_timeout` or when the answer stops. At most 20 calls per
+  answer, output is capped at 64 KB and treated as untrusted (memories can't
+  change later in that answer). `chat.mcp` audits the tool and outcome,
+  never the arguments or output; `chat.approval` audits decisions.
 * **Rendering.** Model answers are Markdown rendered by building DOM nodes
   with `textContent`; no model text is ever parsed as HTML. Images in answers
   become links and are never loaded (no tracking pixels or data exfiltration
@@ -400,6 +419,18 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   Result URLs join the fetch allowlist for that chat: the search service
   chose them, not the model, so they can't carry chat data out. Searches
   are audited as `chat.web_search` (never the query).
+* **Web search and attachments in coding sessions.** `web_search` is off
+  unless `agent.web_search` is set, and then offered only for messages sent
+  with Search on (default off in each session) and not disabled for the
+  session or project. It runs on the server, outside the sandbox and its
+  egress rules, so a prompt injection could put workspace data in a query:
+  that is why it is opt-in twice. Results are framed as untrusted; at most
+  10 searches per run. Attached files are workspace paths, opened through
+  the workspace root (no escapes), size-capped, and read only while the
+  workspace is held (no run can change them meanwhile). Pictures are stored
+  by path, not bytes, and re-read with a size cap and a type check for each
+  request; document text and vision descriptions are framed in tags whose
+  closing tag is escaped.
 * **Skills** (`skills`, also used by coding sessions). A skill is text the
   user (or an administrator) chose to give their models, so it is
   instructions, not untrusted data; that is why sharing is controlled:

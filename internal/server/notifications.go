@@ -20,6 +20,7 @@ var notificationEvents = map[string]string{
 	store.MailApproval:       "A tool call is waiting for my approval",
 	store.MailScheduleFailed: "A scheduled task did not run",
 	store.MailShare:          "Someone shared a session with me",
+	store.MailChatShare:      "Someone shared a chat with me",
 }
 
 type notificationPref struct {

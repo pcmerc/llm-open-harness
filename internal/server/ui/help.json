@@ -173,6 +173,8 @@
     {
      "ul": [
       "**Send**: type in the box at the bottom and press Enter. Shift+Enter adds a new line.",
+      "**Attach files**: the paper clip uploads files into the workspace and attaches them to your next message (shown as chips above the box; the × only detaches, the file stays). The agent can work on them with its tools, and the message also gives it what tools can't read: the text of documents (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, email and text files, up to 100,000 characters each) and pictures, for models that can see them. For models that can't, a vision model describes the picture when your administrator set one up; otherwise the picture is refused. Pictures are read from the workspace each time the model is called, so a picture you delete or replace is no longer shown. Attachments can't be queued: send them when the run ends.",
+      "**Search** (when your administrator turned it on for coding sessions): lets the agent search the web for this message with the `web_search` tool, for documentation, error messages or release notes. It is off in each session until you turn it on. Only the agent's search queries go to the search service, never your files, but they leave the server even when the sandbox has no network. Results are treated as untrusted. A queued message keeps the Search setting it was queued with.",
       "**Queue**: while the agent is working, press Enter (or the queue button) to queue a follow-up instead of waiting. Ctrl+Enter (⌘↵) queues at any time. Queued messages appear above the box and run in order, each after the previous turn finishes. Remove one with its ×. If a turn fails or you press **Stop**, the queue pauses; click **Run next** to continue. Up to 20 messages can wait.",
       "**Attach** (+ icon): upload files into the workspace root. They become the starting point for change tracking, so they don't show as changes.",
       "**Saved prompt** (book icon): insert a prompt from Your library.",
@@ -410,6 +412,12 @@
      "p": "With memory on, your saved memories are given to every model in every chat. The brain button under your own message saves it (shortened to the fact worth keeping) as a memory, with any model. Models that can use tools may also save a memory when you share something worth keeping; each save shows in the chat as **Saved to memory** with what was saved. Memories can't be saved or deleted in an answer that read a web page, and text that looks like a password or key is refused. Manage them under **Memory**."
     },
     {
+     "h": "Tools from MCP servers"
+    },
+    {
+     "p": "Your administrator can offer the tools of some MCP servers (for example a ticket tracker or an internal search) in Chat. Models that can call tools use them when your message needs them. Each call shows as **Used *tool* (server)** with its arguments. A call that your administrator's policy doesn't allow outright waits with **Approve** and **Deny** buttons that show the tool and exactly what it will be sent; the answer continues once you decide. A call nobody decides on within a few minutes (`chat.mcp_approval_timeout`, 5 minutes by default) does not run. Only the chat's owner can approve: people you share the chat with see the call but not the buttons. A tool's result is untrusted, like a web page, so memories can't be saved or deleted later in that answer."
+    },
+    {
      "h": "Documents"
     },
     {
@@ -419,7 +427,7 @@
      "h": "Privacy"
     },
     {
-     "p": "Chats, attachments, chat projects and memories are only visible to you; administrators can't open them. They are encrypted at rest when the server has an encryption key. The ⋯ menu renames, moves or deletes a chat; deleting removes its messages and files."
+     "p": "Chats, attachments, chat projects and memories are only visible to you and the people you share a chat with; administrators can't open them. They are encrypted at rest when the server has an encryption key. The ⋯ menu renames, moves or deletes a chat; deleting removes its messages and files."
     }
    ]
   },
@@ -428,7 +436,13 @@
    "title": "Chats list",
    "blocks": [
     {
-     "p": "**Chats** in the Chat sidebar lists all your chats, newest first, with their project and when the last message was written. Type in the search box to filter by title. A blue dot means an answer is being written. The sidebar also shows your recent chats; hover one and use its ⋯ menu to rename or delete it."
+     "p": "**Chats** in the Chat sidebar lists all your chats, newest first, with their project and when the last message was written. Type in the search box to filter by title; with two or more characters, matches in the text of your messages and answers (every version) are listed below under **In messages**, and opening one shows the version that holds it. A blue dot means an answer is being written. The sidebar also shows your recent chats; hover one and use its ⋯ menu to rename or delete it."
+    },
+    {
+     "p": "**Sharing a chat.** Click **Share** at the top right of a chat (or **Share** in its ⋯ menu), enter the email address of another user on this server and click **Share**. They find it under **Shared with you** in their Chat sidebar. Sharing is read-only: they can read every version of the messages, download the files attached to them and see the pages, searches and memories the chat used, but they can't write in it, regenerate, edit, rename or delete it, and they can't see your other chats, your projects or your memory. Switching versions with ‹ › only changes what they see, never your chat."
+    },
+    {
+     "p": "The Share dialog lists everyone with access; click **Remove** to revoke it at once. Someone you shared with can drop the chat from their list with **Leave shared chat**. A chat can be shared with up to 50 people. Nobody else can read your chats, administrators included. Sharing and revoking are recorded in the audit log, and deleting a chat removes its shares."
     }
    ]
   },
@@ -481,7 +495,7 @@
    "title": "Search",
    "blocks": [
     {
-     "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts and library files, newest first. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**. If your administrator turned on encryption at rest, only your newest 2,000 sessions, messages, projects and library items are searched."
+     "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts, library files, chats and chat messages, newest first. Chat messages match what you and the model wrote (every version), not the text of pages or search results the chat read; opening one shows the version that holds it. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**, which never includes other people's chats. If your administrator turned on encryption at rest, only your newest 2,000 sessions, messages, projects, library items, chats and chat messages are searched."
     }
    ]
   },
@@ -617,13 +631,13 @@
    "title": "Plugins",
    "blocks": [
     {
-     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking), `read_tool_output` (reads back earlier tool output that was shortened to save tokens; only this session's, without asking), `use_skill` and `read_skill_file` (load your skills; offered only when you have some, without asking), `run_skill_script` (when skill scripts are on: runs a skill's script in the sandbox without network) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
+     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking), `read_tool_output` (reads back earlier tool output that was shortened to save tokens; only this session's, without asking), `use_skill` and `read_skill_file` (load your skills; offered only when you have some, without asking), `run_skill_script` (when skill scripts are on: runs a skill's script in the sandbox without network) `web_search` (searches the web from the server, only for messages sent with **Search** on, when your administrator enabled it) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
     },
     {
      "p": "**Sandbox network** shows what commands in the sandbox can reach: nothing, anything, or only the listed hosts. A blocked host fails with an HTTP 403 from the harness egress proxy; ask your administrator to add it, or check the project's **Network access** setting."
     },
     {
-     "p": "Each tool shows the policy decision for your role: **Runs automatically**, **Asks for approval** or **Blocked**. Some rules depend on the input (for example a specific command), so a tool can be allowed for some calls and ask for others. Administrators configure tools and MCP servers."
+     "p": "Each tool shows the policy decision for your role: **Runs automatically**, **Asks for approval** or **Blocked**. Some rules depend on the input (for example a specific command), so a tool can be allowed for some calls and ask for others. Administrators configure tools and MCP servers. MCP servers your administrator offers in Chat are also listed for Chat, where a call that asks for approval waits for the chat's owner."
     }
    ]
   },
@@ -686,12 +700,16 @@
        [
         "Someone shared a session with me",
         "Another user shared a session with you."
+       ],
+       [
+        "Someone shared a chat with me",
+        "Another user shared a chat with you."
        ]
       ]
      }
     },
     {
-     "p": "Emails only say what happened and link back to the harness. They never contain prompts, messages, file contents, session or schedule names, or error details. Nothing is sent if the approval was already decided, the share was removed or your account is disabled by the time the email is due. You may also get one invitation email when an administrator adds you."
+     "p": "Emails only say what happened and link back to the harness. They never contain prompts, messages, file contents, session, chat or schedule names, or error details. Nothing is sent if the approval was already decided, the share was removed or your account is disabled by the time the email is due. You may also get one invitation email when an administrator adds you."
     }
    ]
   },
@@ -777,6 +795,30 @@
        [
         "harness history SESSION_ID",
         "Print the transcript."
+       ],
+       [
+        "harness ask [-chat ID] [-model ALIAS] [-effort E] [-search] [-attach FILE]... [-project ID] MESSAGE",
+        "Ask in Chat and stream the answer to stdout: a new chat (its ID is printed on stderr) or, with `-chat`, the next message in one (after the branch shown in the web UI). `-` or a pipe reads the message from stdin. `-attach` uploads files like the paper clip; `-search` turns web search on for this message; `-thinking` shows a reasoning model's thinking on stderr. Tool calls are listed on stderr; an MCP tool call that needs approval asks `approve? [y/N]` when stdin is a terminal, otherwise approve it in the web UI. Ctrl+C stops the answer."
+       ],
+       [
+        "harness chats [list [-shared] | show ID | search QUERY | delete ID | stop ID]",
+        "List your chats (or those shared with you), print a chat's shown branch as Markdown, search your chats' titles and messages, delete a chat or stop its answer."
+       ],
+       [
+        "harness chats share ID EMAIL | unshare ID USER_ID | shares ID",
+        "Share a chat read-only with another user, revoke a share, or list who can read it."
+       ],
+       [
+        "harness skills [list [-all] | show ID | enable ID | disable ID | delete ID]",
+        "List your skills and those shared with you (administrators: `-all` for everyone's), show one with its files, turn one on or off (a shared skill is turned off for you only) or delete one of yours."
+       ],
+       [
+        "harness skills import [-replace] SKILL.zip|DIR | export ID [FILE]",
+        "Import a skill from a .zip or a folder holding SKILL.md (zipped locally; hidden files and symlinks are left out), replacing your skill of the same name with `-replace`; export a skill as a .zip (never overwrites a file)."
+       ],
+       [
+        "harness skills install-github [-ref REF] [-path DIR] [-skill DIR]... [-share=false] [-preview] OWNER/REPO",
+        "Administrators: list (`-preview`) or install the skills in a GitHub repository, pinned to a commit; shared with everyone unless `-share=false`."
        ],
        [
         "harness files SESSION_ID [DIR]",
@@ -1387,6 +1429,10 @@
         "Turn off token streaming."
        ],
        [
+        "agent.web_search",
+        "Offer coding sessions a `web_search` tool through the service in chat.web_search, for messages sent with Search on (and not disabled for the session or project). Default false: search queries leave the server even when the sandbox has no network, so a prompt injection could send workspace contents to the search service in a query. Results are marked untrusted; at most 10 searches per run."
+       ],
+       [
         "sandbox.mode",
         "docker (default), kubernetes, firecracker, local (no isolation; development only) or none (no commands)."
        ],
@@ -1465,6 +1511,10 @@
        [
         "chat.run_timeout",
         "Longest time one Chat answer may take before it is stopped. Default 10m."
+       ],
+       [
+        "chat.mcp_approval_timeout",
+        "How long an MCP tool call in Chat that needs approval waits for the chat's owner before it is skipped. Default 5m; at least 10s and at most chat.run_timeout."
        ],
        [
         "chat.attachments.max_bytes",
@@ -1596,7 +1646,7 @@
        ],
        [
         "mail.events",
-        "Which emails the server sends: invite, approval, schedule_failed, share. Default all."
+        "Which emails the server sends: invite, approval, schedule_failed, share, chat_share. Default all."
        ],
        [
         "mail.max_per_user_hour",
@@ -1791,6 +1841,10 @@
         "Roles that see the server; empty means all."
        ],
        [
+        "mcp_servers[].chat",
+        "Also offer this server's tools in Chat, to models that can call tools and to the roles in allowed_roles. The policy decides each call as in coding sessions; \"ask\" waits for the chat's owner to approve (chat.mcp_approval_timeout). Output is untrusted: memories can't change later in that answer. Default false."
+       ],
+       [
         "mcp_servers[].tools",
         "Allowlist of tool names; empty means all."
        ],
@@ -1945,7 +1999,7 @@
    "title": "Tool policy and approvals",
    "blocks": [
     {
-     "p": "Every tool call, including MCP tools, is checked against `policy.rules` in order; the first match decides allow, ask or deny, otherwise `policy.default`. \"ask\" pauses the run and shows an approval card. Sessions and projects can auto-approve \"ask\" tools for themselves, but never override \"deny\". Users can also turn tools off per session or project, which hides them from the model."
+     "p": "Every tool call, including MCP tools, is checked against `policy.rules` in order; the first match decides allow, ask or deny, otherwise `policy.default`. \"ask\" pauses the run and shows an approval card. Sessions and projects can auto-approve \"ask\" tools for themselves, but never override \"deny\". Users can also turn tools off per session or project, which hides them from the model. MCP tools offered in Chat (`mcp_servers[].chat`) follow the same rules; there \"ask\" waits for the chat's owner, and sessions' auto-approve lists don't apply."
     },
     {
      "code": "policy:\n  default: ask\n  rules:\n    - {tool: read_file, decision: allow}\n    - {tool: bash, match: '^(go|npm) test', decision: allow}\n    - {tool: bash, match: 'curl|wget', decision: deny}\n    - {tool: '*', roles: [viewer], decision: deny}"
@@ -2015,6 +2069,8 @@
       "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
       "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive`, `workspace.upload_archive_failed`, `workspace.download_archive_failed`",
       "`chat.delete` (a chat and its messages were deleted)",
+      "`chat.share`, `chat.unshare` (a chat was shared read-only with a user, or a share was revoked; the user and, on share, their email)",
+      "`chat.mcp` (an MCP tool call in Chat: the tool and whether it was allowed, approved, denied or expired, and whether it succeeded; never its arguments or output), `chat.approval` (the chat's owner approved or denied an MCP tool call)",
       "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, `search` when it was a search result read for a model without tools, otherwise the model's web_fetch tool; and whether it worked)",
       "`chat.web_search` (Chat searched the web: the provider, whether it worked, the number of results and `by`: `model` for the web_search tool or `auto` when the app searched for a model without tools; never the query or results)",
       "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
@@ -2088,7 +2144,7 @@
        ],
        [
         "PUT /v1/me/notifications",
-        "Turn notification emails on or off, e.g. `{\"approval\": false}`. Kinds: approval, schedule_failed, share. Audited as `notifications.update`."
+        "Turn notification emails on or off, e.g. `{\"approval\": false}`. Kinds: approval, schedule_failed, share, chat_share. Audited as `notifications.update`."
        ],
        [
         "GET /v1/models",
@@ -2108,7 +2164,7 @@
        ],
        [
         "GET /v1/search",
-        "Search sessions, messages, projects and library (?q=, 2–200 chars; ?all=true for admins)."
+        "Search sessions, messages, projects, library and your own chats (?q=, 2–200 chars; ?all=true for admins, which never includes other users' chats; ?scope=chats for chats only). Hits have `kind` session, message, project, prompt, file, chat or chat_message; chat hits carry `chat_id`."
        ],
        [
         "GET /v1/plugins",
@@ -2140,7 +2196,7 @@
        ],
        [
         "POST /v1/sessions/{id}/messages",
-        "Send a message and start a run (409 if one is active)."
+        "Send a message and start a run (409 if one is active): `{text, attachments?, web_search?}`. `attachments` are up to chat.attachments.max_per_message workspace paths (each at most chat.attachments.max_bytes); the message also carries a document's text, a picture for models that take pictures (stored by path and read from the workspace for each request) or a vision model's description of it, and other files are named for the agent to read. 400 with the reason when a file can't be attached. `web_search: true` offers the web_search tool for this run when agent.web_search is on. Audited as `session.run` with the number of attachments and whether search was on."
        ],
        [
         "POST /v1/sessions/{id}/cancel",
@@ -2160,7 +2216,7 @@
        ],
        [
         "POST /v1/sessions/{id}/queue",
-        "Queue a message ({text}). Starts at once if the session is idle; otherwise runs after the current turn finishes successfully. At most 20 per session."
+        "Queue a message (`{text, web_search?}`; files can't be queued). Starts at once if the session is idle; otherwise runs after the current turn finishes successfully. At most 20 per session."
        ],
        [
         "POST /v1/sessions/{id}/queue/next",
@@ -2192,7 +2248,7 @@
        ],
        [
         "GET /v1/sessions/{id}/environment",
-        "Session rail: sandbox, workspace, model, instructions, memory and tools."
+        "Session rail: sandbox, workspace, model (with the kinds of files it takes itself, `attachments`, and those a vision model reads for it, `read_by_vision`), instructions, memory and tools; `attachments` (max_bytes, max_per_message) and `web_search` (the search service's name when web search can be offered in this session, else \"\")."
        ],
        [
         "GET /v1/sessions/{id}/context",
@@ -2256,7 +2312,7 @@
        ],
        [
         "GET /v1/chats",
-        "Your chats, most recently active first. `?project_id=` lists one Chat project's chats; `?limit=` (max 500). Chats are private: other users, administrators included, can't list or read them."
+        "Your chats, most recently active first. `?project_id=` lists one Chat project's chats; `?scope=shared` lists chats others shared with you; `?limit=` (max 500). Chats are private: other users, administrators included, can't list or read them unless the owner shares them."
        ],
        [
         "POST /v1/chats",
@@ -2264,7 +2320,7 @@
        ],
        [
         "GET /v1/chats/{id}",
-        "A chat and all its messages, every branch (`parent_id` links them; `chat.current_leaf` is the branch shown). Each message has `parts` (text, thinking, tool calls with status `done`, `error`, `running` or `blocked`) and `attachments`. While `chat.running` is true the answer is still being written and is saved about every second."
+        "A chat and all its messages, every branch (`parent_id` links them; `chat.current_leaf` is the branch shown). Each message has `parts` (text, thinking, tool calls with status `done`, `error`, `running`, `blocked` or `approval`) and `attachments`. While `chat.running` is true the answer is still being written and is saved about every second. The response's `access` is `owner` or `shared`; shared readers also get `owner` (name and email) and can only read: every other chat route answers 404. The owner also gets `approvals`: MCP tool calls waiting for a decision, each with `id`, `message_id`, `tool_use_id`, `tool` and `subject` (the arguments)."
        ],
        [
         "PATCH /v1/chats/{id}",
@@ -2291,12 +2347,28 @@
         "Stop the answer being written. What was written so far is kept, with status `stopped`."
        ],
        [
+        "POST /v1/chats/{id}/approvals/{aid}",
+        "Approve or deny an MCP tool call the answer is waiting for: `{approve: true|false}`. Owner only (404 otherwise); 409 when it was already decided or expired. Audited as `chat.approval`."
+       ],
+       [
+        "GET /v1/chats/{id}/shares",
+        "Who your chat is shared with (owner only)."
+       ],
+       [
+        "POST /v1/chats/{id}/shares",
+        "Share your chat read-only with another active user: `{email}`. Sharing twice is a no-op; at most 50 people (409). Audited as `chat.share`; the user may get a `chat_share` email."
+       ],
+       [
+        "DELETE /v1/chats/{id}/shares/{user_id}",
+        "Revoke a share. The owner can remove anyone; a shared user can remove themselves (Leave shared chat). Audited as `chat.unshare`."
+       ],
+       [
         "POST /v1/chat/attachments",
         "Upload a file to attach to a Chat message (body: the file, `?name=`). The type is read from the bytes: PNG, JPEG, GIF, WebP or PDF; others get 415. Limited by `chat.attachments.max_bytes`; at most 50 unsent uploads per user, and unsent uploads are deleted after a day."
        ],
        [
         "GET /v1/chat/attachments/{id}",
-        "Download one of your attachments (images inline, PDFs as a download, sandboxed)."
+        "Download one of your attachments, or one in a chat shared with you (images inline, PDFs as a download, sandboxed). Unsent uploads are only ever their uploader's."
        ],
        [
         "DELETE /v1/chat/attachments/{id}",

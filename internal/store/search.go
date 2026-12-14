@@ -11,9 +11,10 @@ import (
 
 // SearchHit is one search result.
 type SearchHit struct {
-	Kind      string    `json:"kind"` // session | message | project | prompt | file
+	Kind      string    `json:"kind"` // session | message | project | prompt | file | chat | chat_message
 	ID        string    `json:"id"`
 	SessionID string    `json:"session_id,omitempty"`
+	ChatID    string    `json:"chat_id,omitempty"`
 	Title     string    `json:"title"`
 	Snippet   string    `json:"snippet,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`

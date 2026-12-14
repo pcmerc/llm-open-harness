@@ -10,10 +10,12 @@ const KINDS = {
   project: { label: "Projects", icon: "folder", href: (h) => `#/projects/${seg(h.id)}` },
   prompt: { label: "Saved prompts", icon: "book", href: () => "#/library?tab=prompts" },
   file: { label: "Library files", icon: "file", href: () => "#/library?tab=files" },
+  chat: { label: "Chats", icon: "chat", href: (h) => `#/chat/c/${seg(h.chat_id)}` },
+  chat_message: { label: "Chat messages", icon: "chat", href: (h) => `#/chat/c/${seg(h.chat_id)}?m=${seg(h.id)}` },
 };
 
 route(/^#\/search$/, async (_, q) => {
-  const input = el("input", { type: "search", class: "search-input", placeholder: "Search sessions, messages, projects and your library", "aria-label": "Search", autofocus: true, maxlength: 200, value: q.get("q") || "" });
+  const input = el("input", { type: "search", class: "search-input", placeholder: "Search sessions, chats, projects and your library", "aria-label": "Search", autofocus: true, maxlength: 200, value: q.get("q") || "" });
   const all = isAdmin() ? el("input", { type: "checkbox", checked: q.get("all") === "true" }) : null;
   const results = el("div", { class: "search-results" });
   let seq = 0;
@@ -22,7 +24,7 @@ route(/^#\/search$/, async (_, q) => {
     const params = new URLSearchParams({ q: text });
     if (all && all.checked) params.set("all", "true");
     history.replaceState(null, "", `#/search${text ? `?${params}` : ""}`);
-    if (text.length < 2) { results.replaceChildren(emptyState("search", "Search everything", "Type at least two characters. Matches titles, message text, tool calls, projects, saved prompts and file names.")); return; }
+    if (text.length < 2) { results.replaceChildren(emptyState("search", "Search everything", "Type at least two characters. Matches titles, message text, tool calls, your chats, projects, saved prompts and file names.")); return; }
     const mine = ++seq;
     let data;
     try { data = await api("GET", `/v1/search?${params}`); } catch (e) { results.replaceChildren(el("p", { class: "error", text: errorText(e) })); return; }
@@ -40,7 +42,7 @@ route(/^#\/search$/, async (_, q) => {
   if (all) all.addEventListener("change", run);
   setMain(page("Search", [helpLink("search")],
     el("div", { class: "search-bar" }, icon("search"), input),
-    all ? el("label", { class: "check" }, all, el("span", { text: "Include every user's sessions (admin)" })) : null,
+    all ? el("label", { class: "check" }, all, el("span", { text: "Include every user's sessions (admin; chats stay your own)" })) : null,
     results));
   input.focus();
   run();

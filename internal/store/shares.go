@@ -123,6 +123,7 @@ type QueuedMessage struct {
 	SessionID string    `json:"session_id"`
 	UserID    string    `json:"user_id"`
 	Text      string    `json:"text"`
+	WebSearch bool      `json:"web_search,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -140,21 +141,21 @@ func (s *Store) EnqueueMessage(ctx context.Context, q *QueuedMessage) error {
 	}
 	q.ID = NewID()
 	q.CreatedAt = time.Now().UTC()
-	_, err := s.exec(ctx, `INSERT INTO queued_messages (id, session_id, user_id, body, created_at) VALUES (?,?,?,?,?)`,
-		q.ID, q.SessionID, q.UserID, s.Keys.SealString(aadQueued(q.ID), q.Text), ms(q.CreatedAt))
+	_, err := s.exec(ctx, `INSERT INTO queued_messages (id, session_id, user_id, body, web_search, created_at) VALUES (?,?,?,?,?,?)`,
+		q.ID, q.SessionID, q.UserID, s.Keys.SealString(aadQueued(q.ID), q.Text), b2i(q.WebSearch), ms(q.CreatedAt))
 	return err
 }
 
 // RequeueMessage puts back a message PopQueued removed, keeping its place.
 func (s *Store) RequeueMessage(ctx context.Context, q *QueuedMessage) error {
-	_, err := s.exec(ctx, `INSERT INTO queued_messages (id, session_id, user_id, body, created_at) VALUES (?,?,?,?,?)`,
-		q.ID, q.SessionID, q.UserID, s.Keys.SealString(aadQueued(q.ID), q.Text), ms(q.CreatedAt))
+	_, err := s.exec(ctx, `INSERT INTO queued_messages (id, session_id, user_id, body, web_search, created_at) VALUES (?,?,?,?,?,?)`,
+		q.ID, q.SessionID, q.UserID, s.Keys.SealString(aadQueued(q.ID), q.Text), b2i(q.WebSearch), ms(q.CreatedAt))
 	return err
 }
 
 // ListQueue lists a session's queued messages, oldest first.
 func (s *Store) ListQueue(ctx context.Context, sessionID string) ([]QueuedMessage, error) {
-	rows, err := s.query(ctx, `SELECT id, session_id, user_id, body, created_at FROM queued_messages
+	rows, err := s.query(ctx, `SELECT id, session_id, user_id, body, web_search, created_at FROM queued_messages
 		WHERE session_id=? ORDER BY created_at, id`, sessionID)
 	if err != nil {
 		return nil, err
@@ -163,14 +164,15 @@ func (s *Store) ListQueue(ctx context.Context, sessionID string) ([]QueuedMessag
 	out := []QueuedMessage{}
 	for rows.Next() {
 		var q QueuedMessage
-		var c int64
-		if err := rows.Scan(&q.ID, &q.SessionID, &q.UserID, &q.Text, &c); err != nil {
+		var c, ws int64
+		if err := rows.Scan(&q.ID, &q.SessionID, &q.UserID, &q.Text, &ws, &c); err != nil {
 			return nil, err
 		}
 		var err error
 		if q.Text, err = s.Keys.OpenString(aadQueued(q.ID), q.Text); err != nil {
 			return nil, fmt.Errorf("queued message %s: %w", q.ID, err)
 		}
+		q.WebSearch = ws != 0
 		q.CreatedAt = fromMS(c)
 		out = append(out, q)
 	}

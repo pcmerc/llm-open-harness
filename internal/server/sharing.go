@@ -215,7 +215,8 @@ func (s *Server) enqueueMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Text string `json:"text"`
+		Text      string `json:"text"`
+		WebSearch bool   `json:"web_search"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -224,7 +225,7 @@ func (s *Server) enqueueMessage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "text must be non-empty valid UTF-8 up to 200k bytes")
 		return
 	}
-	q := &store.QueuedMessage{SessionID: sess.ID, UserID: principal(r).User.ID, Text: in.Text}
+	q := &store.QueuedMessage{SessionID: sess.ID, UserID: principal(r).User.ID, Text: in.Text, WebSearch: in.WebSearch && s.Runner.Search != nil}
 	switch err := s.Store.EnqueueMessage(r.Context(), q); {
 	case errors.Is(err, store.ErrLimit):
 		writeErr(w, 409, "the queue is full")
@@ -316,7 +317,7 @@ func (s *Server) drainQueue(sessionID string) error {
 	}
 	owner, err := s.Store.GetUser(ctx, sess.UserID)
 	if err == nil {
-		err = s.launchRun(sess, owner, q.Text, agent.RunOptions{})
+		err = s.launchRun(sess, owner, q.Text, agent.RunOptions{WebSearch: q.WebSearch && s.Runner.Search != nil})
 	}
 	if err != nil {
 		if rerr := s.Store.RequeueMessage(ctx, q); rerr != nil {

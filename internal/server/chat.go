@@ -46,6 +46,21 @@ func (s *Server) newChatRunner() *chat.Runner {
 	if !c.WebFetch.Disabled {
 		r.Fetcher = chat.NewFetcher(c.WebFetch.MaxBytes, c.WebFetch.MaxChars, c.WebFetch.Timeout)
 	}
+	// MCP servers with chat: true are offered in Chat, through the same
+	// tool registry, roles and policy as coding sessions.
+	inChat := map[string]bool{}
+	for _, m := range s.Cfg.MCPServers {
+		if m.Chat {
+			inChat[m.Name] = true
+		}
+	}
+	if len(inChat) > 0 && s.Runner != nil {
+		r.Tools, r.Policy = s.Runner.Tools, s.Runner.Policy
+		r.MCPChat = func(name string) bool { return inChat[name] }
+		if s.Runner.Bus != nil {
+			r.Wake = s.Runner.Bus.Subscribe
+		}
+	}
 	if w := c.WebSearch; w.Provider != "" {
 		key := ""
 		if w.APIKeyEnv != "" {
@@ -120,7 +135,13 @@ func (s *Server) listChats(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > maxChatsListed {
 		limit = maxChatsListed
 	}
-	chats, err := s.Store.ListChats(r.Context(), principal(r).User.ID, r.URL.Query().Get("project_id"), limit)
+	var chats []*store.Chat
+	var err error
+	if r.URL.Query().Get("scope") == "shared" {
+		chats, err = s.Store.ListChatsSharedWith(r.Context(), principal(r).User.ID, limit)
+	} else {
+		chats, err = s.Store.ListChats(r.Context(), principal(r).User.ID, r.URL.Query().Get("project_id"), limit)
+	}
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -199,8 +220,49 @@ func (s *Server) chatDetail(ctx context.Context, c *store.Chat) (map[string]any,
 	return map[string]any{"chat": c, "messages": views}, nil
 }
 
-func (s *Server) getChat(w http.ResponseWriter, r *http.Request) {
+// decideChatApproval approves or denies an MCP tool call waiting in one of
+// the caller's chats. Only the chat's owner decides.
+func (s *Server) decideChatApproval(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.loadChat(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Approve *bool `json:"approve"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Approve == nil {
+		writeErr(w, 400, "approve (true or false) is required")
+		return
+	}
+	a, err := s.Store.GetChatApproval(r.Context(), r.PathValue("aid"))
+	if err != nil || a.ChatID != c.ID {
+		writeErr(w, 404, "no such approval in this chat")
+		return
+	}
+	status := store.ApprovalDenied
+	if *in.Approve {
+		status = store.ApprovalApproved
+	}
+	switch err := s.Store.DecideChatApproval(r.Context(), c.ID, a.ID, status); {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 409, "this tool call was already decided or is no longer waiting")
+		return
+	case err != nil:
+		s.internal(w, r, err)
+		return
+	}
+	if s.Runner != nil && s.Runner.Bus != nil {
+		s.Runner.Bus.Notify(chat.ApprovalWakeKey(a.ID))
+	}
+	s.audit(r, "chat.approval", c.ID, map[string]any{"tool": a.Tool, "status": status})
+	writeJSON(w, 200, map[string]string{"status": status})
+}
+
+func (s *Server) getChat(w http.ResponseWriter, r *http.Request) {
+	c, access, ok := s.loadReadableChat(w, r)
 	if !ok {
 		return
 	}
@@ -208,6 +270,23 @@ func (s *Server) getChat(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.internal(w, r, err)
 		return
+	}
+	out["access"] = access
+	// Tool calls waiting for the owner's decision (none for shared readers).
+	out["approvals"] = []*store.ChatApproval{}
+	if access == accessOwner {
+		ap, err := s.Store.ListPendingChatApprovals(r.Context(), c.ID)
+		if err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		out["approvals"] = ap
+	}
+	if access == accessShared {
+		// Who shared it: their name, or email when they have none.
+		if u, err := s.Store.GetUser(r.Context(), c.UserID); err == nil {
+			out["owner"] = map[string]string{"name": u.Name, "email": u.Email}
+		}
 	}
 	writeJSON(w, 200, out)
 }
@@ -650,14 +729,21 @@ func (s *Server) uploadChatAttachment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, attachmentInfo(a))
 }
 
-func (s *Server) loadChatAttachment(w http.ResponseWriter, r *http.Request) (*store.ChatAttachment, bool) {
-	return owned(s, w, r, "attachment", "", func(id string) (*store.ChatAttachment, error) { return s.Store.GetChatAttachment(r.Context(), id) },
-		func(a *store.ChatAttachment) string { return a.UserID })
-}
-
 func (s *Server) downloadChatAttachment(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.loadChatAttachment(w, r)
+	a, err := s.Store.GetChatAttachment(r.Context(), r.PathValue("id"))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.internal(w, r, err)
+		return
+	}
+	ok := false
+	if err == nil {
+		if ok, err = s.chatAttachmentReadable(r, a); err != nil {
+			s.internal(w, r, err)
+			return
+		}
+	}
 	if !ok {
+		writeErr(w, 404, "attachment not found")
 		return
 	}
 	// Pictures show inline; everything else downloads, and documents that a
@@ -1040,6 +1126,10 @@ func (s *Server) chatRoutes(a func(m, p string, perm auth.Permission, h http.Han
 		a("POST", "/v1/chats/{id}/regenerate", auth.PermSessionRunOwn, s.regenerateChat),
 		a("POST", "/v1/chats/{id}/leaf", auth.PermSessionReadOwn, s.setChatLeaf),
 		a("POST", "/v1/chats/{id}/stop", auth.PermSessionRunOwn, s.stopChat),
+		a("POST", "/v1/chats/{id}/approvals/{aid}", auth.PermSessionRunOwn, s.decideChatApproval),
+		a("GET", "/v1/chats/{id}/shares", auth.PermSessionReadOwn, s.listChatShares),
+		a("POST", "/v1/chats/{id}/shares", auth.PermSessionRunOwn, s.addChatShare),
+		a("DELETE", "/v1/chats/{id}/shares/{user_id}", auth.PermSessionReadOwn, s.removeChatShare),
 		a("POST", "/v1/chat/attachments", auth.PermSessionRunOwn, s.uploadChatAttachment),
 		a("GET", "/v1/chat/attachments/{id}", auth.PermSessionReadOwn, s.downloadChatAttachment),
 		a("DELETE", "/v1/chat/attachments/{id}", auth.PermSessionRunOwn, s.deleteChatAttachment),
