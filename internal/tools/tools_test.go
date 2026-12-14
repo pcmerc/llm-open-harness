@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func newEnv(t *testing.T) (*Env, string) {
@@ -115,5 +116,51 @@ func TestTruncateUTF8(t *testing.T) {
 	s := Truncate(strings.Repeat("é", 10), 5)
 	if !strings.HasPrefix(s, "éé") || strings.Contains(s[:4], "\xc3\n") {
 		t.Fatalf("bad truncation %q", s)
+	}
+}
+
+func TestTruncateMiddle(t *testing.T) {
+	s := strings.Repeat("a", 500) + strings.Repeat("é", 500) + strings.Repeat("z", 500)
+	got := TruncateMiddle(s, 200)
+	if !strings.HasPrefix(got, strings.Repeat("a", 80)) || !strings.HasSuffix(got, strings.Repeat("z", 120)) ||
+		!strings.Contains(got, "bytes omitted") || !utf8.ValidString(got) {
+		t.Fatalf("bad middle truncation %q", got)
+	}
+	if TruncateMiddle("short", 200) != "short" {
+		t.Fatal("short string changed")
+	}
+	mixed := strings.Repeat("é", 300)
+	if g := TruncateMiddle(mixed, 101); !utf8.ValidString(g) {
+		t.Fatalf("invalid UTF-8 %q", g)
+	}
+}
+
+func TestReadToolOutput(t *testing.T) {
+	env := &Env{MaxOutput: 1 << 10, ToolOutput: func(_ context.Context, id string) (string, bool, error) {
+		if id != "a" {
+			return "", false, nil
+		}
+		return "one\ntwo\nthree", true, nil
+	}}
+	run := func(in string) (string, error) {
+		return ReadToolOutput{}.Run(context.Background(), env, json.RawMessage(in))
+	}
+	if got, err := run(`{"id":"a"}`); err != nil || got != "[lines 1-3 of 3]\none\ntwo\nthree" {
+		t.Fatalf("got %q %v", got, err)
+	}
+	if got, _ := run(`{"id":"a","offset":3,"limit":5}`); got != "[lines 3-3 of 3]\nthree" {
+		t.Fatalf("got %q", got)
+	}
+	if got, _ := run(`{"id":"a","offset":9}`); got != "[the output has 3 lines]" {
+		t.Fatalf("got %q", got)
+	}
+	if _, err := run(`{"id":"b"}`); err == nil {
+		t.Fatal("unknown id accepted")
+	}
+	if _, err := run(`{"id":"a","path":"/etc/passwd"}`); err == nil {
+		t.Fatal("unknown field accepted")
+	}
+	if _, err := (ReadToolOutput{}).Run(context.Background(), &Env{}, json.RawMessage(`{"id":"a"}`)); err == nil {
+		t.Fatal("ran without a lookup")
 	}
 }

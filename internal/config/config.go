@@ -272,7 +272,24 @@ type Agent struct {
 	SystemPrompt       string        `yaml:"system_prompt"`
 	// DisableStreaming turns off token streaming to clients.
 	DisableStreaming bool `yaml:"disable_streaming"`
+	// ToolOutputHistory shortens older tool output in what is sent to the
+	// model.
+	ToolOutputHistory ToolOutputHistory `yaml:"tool_output_history"`
 }
+
+// ToolOutputHistory controls how earlier tool output is sent to the model.
+// Tool results from before the last KeepTurns model turns that are longer
+// than MinBytes are sent as a short preview with an id; the model calls
+// read_tool_output to read the full text, which stays in the session.
+type ToolOutputHistory struct {
+	// Shorten turns it on. Unset means true.
+	Shorten   *bool `yaml:"shorten"`
+	KeepTurns int   `yaml:"keep_turns"`
+	MinBytes  int   `yaml:"min_bytes"`
+}
+
+// Enabled reports whether older tool output is shortened. It defaults to true.
+func (t ToolOutputHistory) Enabled() bool { return t.Shorten == nil || *t.Shorten }
 
 type Sandbox struct {
 	Mode          string        `yaml:"mode"` // docker | kubernetes | firecracker | local | none
@@ -436,6 +453,8 @@ func (c *Config) applyDefaults() {
 	def(&c.Agent.MaxToolOutputBytes, 64<<10)
 	def(&c.Agent.KeepRecentMessages, 10)
 	def(&c.Agent.MaxVerifyAttempts, 3)
+	def(&c.Agent.ToolOutputHistory.KeepTurns, 4)
+	def(&c.Agent.ToolOutputHistory.MinBytes, 2048)
 	if c.Agent.CompactionRatio == 0 {
 		c.Agent.CompactionRatio = 0.75
 	}
@@ -567,6 +586,9 @@ func (c *Config) Validate() error {
 	case "sqlite", "postgres", "mysql":
 	default:
 		return fmt.Errorf("config: unsupported database driver %q", c.Database.Driver)
+	}
+	if h := c.Agent.ToolOutputHistory; h.KeepTurns < 1 || h.MinBytes < 0 {
+		return fmt.Errorf("config: agent.tool_output_history needs keep_turns >= 1 and min_bytes >= 0")
 	}
 	switch c.RateLimit.Backend {
 	case "memory", "database":

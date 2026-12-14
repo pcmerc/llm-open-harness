@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -147,7 +148,12 @@ func run(cfgPath string, args []string) error {
 	if cfg.Tools.HTTPFetch.Enabled {
 		allow = cfg.Tools.HTTPFetch.AllowedHosts
 	}
-	toolReg := tools.NewRegistry(tools.Builtins(allow)...)
+	builtins := tools.Builtins(allow)
+	if !cfg.Agent.ToolOutputHistory.Enabled() {
+		// Nothing is shortened, so there is nothing to read back.
+		builtins = slices.DeleteFunc(builtins, func(t tools.Tool) bool { return t.Spec().Name == tools.ReadToolOutputName })
+	}
+	toolReg := tools.NewRegistry(builtins...)
 	mcpMgr, err := mcp.Start(ctx, cfg.MCPServers, mcp.Options{SandboxRuntime: cfg.Sandbox.Runtime})
 	if err != nil {
 		return err

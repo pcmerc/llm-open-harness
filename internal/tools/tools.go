@@ -31,6 +31,9 @@ type Env struct {
 	// ProxyURL, when set, issues the egress proxy URL (with a grant valid
 	// for about timeout) for one sandboxed command.
 	ProxyURL func(timeout time.Duration) (string, error)
+	// ToolOutput, when set, returns the stored output of an earlier tool
+	// call in this session by its tool call id (for read_tool_output).
+	ToolOutput func(ctx context.Context, id string) (string, bool, error)
 }
 
 // Tool is a capability exposed to the model.
@@ -136,6 +139,41 @@ func Truncate(s string, max int) string {
 	return s[:cut] + fmt.Sprintf("\n…[truncated %d bytes]", len(s)-cut)
 }
 
+// TruncateMiddle caps s to about max bytes, keeping its start and its end
+// (where errors and summaries usually are), cut on UTF-8 boundaries.
+func TruncateMiddle(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	head, tail := runeFloor(s, max*2/5), runeCeil(s, len(s)-(max-max*2/5))
+	if tail < head {
+		tail = head
+	}
+	return s[:head] + fmt.Sprintf("\n…[%d bytes omitted]…\n", tail-head) + s[tail:]
+}
+
+// runeFloor moves i back to the start of the rune it falls in.
+func runeFloor(s string, i int) int {
+	if i >= len(s) {
+		return len(s)
+	}
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return i
+}
+
+// runeCeil moves i forward to the start of the next rune.
+func runeCeil(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return i
+}
+
 func schema(s string) json.RawMessage { return json.RawMessage(s) }
 
 func sandboxReq(env *Env, command string, timeout time.Duration) sandbox.Request {
@@ -144,7 +182,7 @@ func sandboxReq(env *Env, command string, timeout time.Duration) sandbox.Request
 
 // Builtins returns the default tool set. httpAllow enables http_fetch when non-empty.
 func Builtins(httpAllow []string) []Tool {
-	ts := []Tool{ReadFile{}, WriteFile{}, EditFile{}, ListDir{}, SearchFiles{}, Bash{}, Plan{}}
+	ts := []Tool{ReadFile{}, WriteFile{}, EditFile{}, ListDir{}, SearchFiles{}, Bash{}, Plan{}, ReadToolOutput{}}
 	if len(httpAllow) > 0 {
 		ts = append(ts, NewHTTPFetch(httpAllow))
 	}

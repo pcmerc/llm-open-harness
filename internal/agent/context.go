@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/store"
@@ -272,4 +273,95 @@ func textOnlyHistory(msgs []llm.Message) []llm.Message {
 		out = append(out, llm.Message{Role: m.Role, Content: blocks})
 	}
 	return out
+}
+
+// shortenPreviewBytes is how much of a shortened tool output's start and end
+// the model still sees.
+const shortenPreviewBytes = 400
+
+// shortenToolOutput replaces long tool output that answers a model turn
+// before the last keepTurns with a preview and its tool call id, which the
+// model passes to read_tool_output to read the rest. Only the request
+// changes: stored messages keep the full output. The cut-off moves in steps
+// of keepTurns turns, so between steps the start of the prompt stays the
+// same and provider prompt caches keep matching; up to 2*keepTurns-1 recent
+// turns are sent in full. Reasoning blocks are kept: they are the model's
+// own record, and providers accept earlier tool results being shortened.
+func shortenToolOutput(msgs []llm.Message, keepTurns, minBytes int) ([]llm.Message, int) {
+	if keepTurns < 1 {
+		return msgs, 0
+	}
+	turns := 0
+	for _, m := range msgs {
+		if m.Role == llm.RoleAssistant {
+			turns++
+		}
+	}
+	cutoff := (turns - keepTurns) / keepTurns * keepTurns // turns before this are shortened
+	if turns <= keepTurns || cutoff <= 0 {
+		return msgs, 0
+	}
+	out := make([]llm.Message, len(msgs))
+	turn, n := -1, 0
+	for i, m := range msgs {
+		out[i] = m
+		if m.Role == llm.RoleAssistant {
+			turn++
+			continue
+		}
+		if turn < 0 || turn >= cutoff {
+			continue
+		}
+		var blocks []llm.ContentBlock
+		for j, b := range m.Content {
+			if b.Type != llm.BlockToolResult || b.ToolUseID == "" || len(b.ToolOutput) <= max(minBytes, 2*shortenPreviewBytes+200) {
+				continue
+			}
+			if blocks == nil {
+				blocks = slices.Clone(m.Content)
+			}
+			blocks[j].ToolOutput = shortenedOutput(b.ToolUseID, b.ToolOutput)
+			n++
+		}
+		if blocks != nil {
+			out[i] = llm.Message{Role: m.Role, Content: blocks}
+		}
+	}
+	return out, n
+}
+
+func shortenedOutput(id, s string) string {
+	head := s[:runeStart(s, shortenPreviewBytes)]
+	tail := s[runeStart(s, len(s)-shortenPreviewBytes):]
+	return fmt.Sprintf("[earlier output shortened to save context: %d bytes, %d lines. Call %s with id %q to read it, or only the lines you need.]\n%s\n…\n%s",
+		len(s), strings.Count(s, "\n")+1, tools.ReadToolOutputName, id, head, tail)
+}
+
+// runeStart moves i back to the start of the rune it falls in.
+func runeStart(s string, i int) int {
+	for i > 0 && i < len(s) && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return max(i, 0)
+}
+
+// findToolOutput returns the stored output of tool call id in a session.
+// The newest match wins if a provider reused an id.
+func findToolOutput(ctx context.Context, st *store.Store, sessionID, id string) (string, bool, error) {
+	stored, err := st.ListMessages(ctx, sessionID, false)
+	if err != nil {
+		return "", false, err
+	}
+	for i := len(stored) - 1; i >= 0; i-- {
+		var blocks []llm.ContentBlock
+		if err := json.Unmarshal(stored[i].Content, &blocks); err != nil {
+			continue
+		}
+		for _, b := range blocks {
+			if b.Type == llm.BlockToolResult && b.ToolUseID == id {
+				return b.ToolOutput, true, nil
+			}
+		}
+	}
+	return "", false, nil
 }

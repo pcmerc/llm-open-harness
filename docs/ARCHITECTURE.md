@@ -43,7 +43,7 @@
 | `internal/llm/{anthropic,openai,ollama,bedrock,vertex,langchain}` | Wire-format adapters. Bedrock does its own SigV4 signing, checked against AWS's test vector. Vertex uses Google ADC. |
 | `internal/llm/registry` | Builds providers from config (including the local-server presets, which use the OpenAI-compatible adapter), resolves model aliases plus per-role model access, and lists provider models for admins. |
 | `internal/agent` | The loop: compaction and summarization, history repair, approval waits, the verification loop, budgets, leases and events. |
-| `internal/tools` | Tool interface, role-scoped registry, and built-ins: `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `http_fetch`. |
+| `internal/tools` | Tool interface, role-scoped registry, and built-ins: `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `update_plan`, `read_tool_output`, `http_fetch`. |
 | `internal/mcp` | MCP client: connects to admin-configured servers (streamable HTTP, or stdio inside a hardened container) and exposes their tools as `mcp__<server>__<tool>`. |
 | `internal/egress` | Sandbox egress proxy (`sandbox.network: proxy`): signed per-command grants, host/port allowlist checks, public-address-only dialing, audit; plus the `egress-relay` TCP forwarder. |
 | `internal/sandbox` | Command execution: hardened Docker, Kubernetes pods, Firecracker microVMs, local (dev only), or disabled. |
@@ -90,7 +90,17 @@ approval path.
 * *Repair:* if a run is interrupted between a tool call and its result, the
   next load injects synthetic error results. Every provider rejects dangling
   tool_use blocks, so without this the session would be stuck.
-* *Truncation:* tool outputs are capped per call (`max_tool_output_bytes`).
+* *Truncation:* tool outputs are capped per call (`max_tool_output_bytes`),
+  keeping the start and the end.
+* *Shortening:* each request sends older tool output (from before the last
+  `tool_output_history.keep_turns` model turns, longer than `min_bytes`) as
+  a 400-byte head and tail with the tool call id. The model calls
+  `read_tool_output` with the id, and optionally a line range, to read the
+  stored output again; it looks only in the running session's messages. The
+  cut-off moves in steps of `keep_turns` turns, so the prompt prefix stays
+  the same between steps and provider prompt caches keep matching. Only the
+  request changes: stored messages, the transcript and compaction see the
+  full output. It is skipped when the model can't call `read_tool_output`.
 
 **Streaming.** Providers that implement `llm.Streamer` deliver text deltas
 while the model generates. The runner coalesces them (up to 2 KiB, or every

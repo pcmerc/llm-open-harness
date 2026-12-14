@@ -281,7 +281,7 @@
      "h": "Context"
     },
     {
-     "p": "How full the model's context window is, as a percentage of the model's window, with a marker where automatic summarizing starts. Expand **Breakdown** to see the tokens per category: system prompt, instructions, memory, tool definitions, summary of earlier turns, your messages, agent replies, tool calls and tool results. Figures are estimates."
+     "p": "How full the model's context window is, as a percentage of the model's window, with a marker where automatic summarizing starts. Expand **Breakdown** to see the tokens per category: system prompt, instructions, memory, tool definitions, summary of earlier turns, your messages, agent replies, tool calls and tool results. Tool results count what is sent: older long output goes to the model as a short preview, and the agent reads the rest again when it needs it (`read_tool_output`). Your transcript always shows the full output. Figures are estimates."
     },
     {
      "h": "Changes"
@@ -371,7 +371,7 @@
    "title": "Plugins",
    "blocks": [
     {
-     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
+     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking), `read_tool_output` (reads back earlier tool output that was shortened to save tokens; only this session's, without asking) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
     },
     {
      "p": "**Sandbox network** shows what commands in the sandbox can reach: nothing, anything, or only the listed hosts. A blocked host fails with an HTTP 403 from the harness egress proxy; ask your administrator to add it, or check the project's **Network access** setting."
@@ -1082,7 +1082,19 @@
        ],
        [
         "agent.max_tool_output_bytes",
-        "Tool output kept per call. Default 64 KiB."
+        "Tool output kept per call. Longer output keeps its start and end. Default 64 KiB."
+       ],
+       [
+        "agent.tool_output_history.shorten",
+        "Send older tool output to the model as a short preview with an id; the model reads the rest with `read_tool_output`. Default true."
+       ],
+       [
+        "agent.tool_output_history.keep_turns",
+        "Tool output from at least this many recent model turns is sent in full. The cut-off moves in steps of this many turns so provider prompt caches keep matching. Default 4."
+       ],
+       [
+        "agent.tool_output_history.min_bytes",
+        "Tool output up to this size is always sent in full. Default 2048."
        ],
        [
         "agent.compaction_ratio",
