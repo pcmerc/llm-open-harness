@@ -98,6 +98,9 @@ type Request struct {
 	// PromptCache asks providers with explicit caching (Anthropic, Bedrock)
 	// to mark cache breakpoints. Providers with automatic caching ignore it.
 	PromptCache bool
+	// Effort is the reasoning effort level, already checked against the
+	// model's configured levels. Empty leaves the provider's default.
+	Effort string
 }
 
 // StopReason explains why generation ended.

@@ -294,7 +294,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 
 		resp, err := r.callModel(ctx, sessionID, model, llm.Request{
 			Model: model.Model, System: system, Messages: msgs, Tools: toolSpecs, MaxTokens: model.MaxTokens,
-			PromptCache: model.Cache,
+			PromptCache: model.Cache, Effort: model.Effort(sess.Config.Effort),
 		})
 		if err != nil {
 			return fmt.Errorf("model call failed: %w", err)

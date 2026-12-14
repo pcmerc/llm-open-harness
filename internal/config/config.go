@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -167,6 +168,30 @@ type ModelConfig struct {
 	// support it, e.g. Claude or Nova). OpenAI-compatible servers and Gemini
 	// cache automatically and ignore it.
 	PromptCache *bool `yaml:"prompt_cache"`
+	// Efforts lists the reasoning effort levels users may pick for this
+	// model, in the order shown. Empty hides the effort choice and sends no
+	// effort. Each level must be one the provider type accepts (EffortLevels).
+	Efforts []string `yaml:"efforts"`
+	// DefaultEffort is sent when a session has not picked a level. Empty
+	// leaves the provider's own default. Must be one of Efforts.
+	DefaultEffort string `yaml:"default_effort"`
+}
+
+// effortLevels lists, per provider type, the effort values its adapter sends:
+// output_config.effort for Claude, reasoning_effort for OpenAI-compatible
+// servers and Gemini, think for Ollama. Bedrock and the LangChain bridge
+// have no effort field.
+var effortLevels = map[string][]string{
+	"anthropic":     {"low", "medium", "high", "xhigh", "max"},
+	"vertex-claude": {"low", "medium", "high", "xhigh", "max"},
+	"openai":        {"none", "minimal", "low", "medium", "high", "xhigh"},
+	"vertex":        {"none", "minimal", "low", "medium", "high"},
+	"ollama":        {"low", "medium", "high"},
+}
+
+// EffortLevels returns the effort values a provider type accepts.
+func EffortLevels(providerType string) []string {
+	return effortLevels[providerType]
 }
 
 type Agent struct {
@@ -404,6 +429,33 @@ func (c *Config) applyDefaults() {
 	}
 }
 
+func validateEfforts(m ModelConfig, providerType string) error {
+	if len(m.Efforts) == 0 {
+		if m.DefaultEffort != "" {
+			return fmt.Errorf("config: model %q: default_effort needs efforts", m.Alias)
+		}
+		return nil
+	}
+	allowed := EffortLevels(providerType)
+	if len(allowed) == 0 {
+		return fmt.Errorf("config: model %q: provider type %q has no effort setting; remove efforts", m.Alias, providerType)
+	}
+	seen := map[string]bool{}
+	for _, e := range m.Efforts {
+		if !slices.Contains(allowed, e) {
+			return fmt.Errorf("config: model %q: effort %q is not one of %s for %s", m.Alias, e, strings.Join(allowed, ", "), providerType)
+		}
+		if seen[e] {
+			return fmt.Errorf("config: model %q: duplicate effort %q", m.Alias, e)
+		}
+		seen[e] = true
+	}
+	if m.DefaultEffort != "" && !seen[m.DefaultEffort] {
+		return fmt.Errorf("config: model %q: default_effort %q is not in efforts", m.Alias, m.DefaultEffort)
+	}
+	return nil
+}
+
 var validRoles = map[string]bool{"admin": true, "operator": true, "viewer": true}
 
 // Validate checks semantic constraints.
@@ -471,6 +523,10 @@ func (c *Config) Validate() error {
 		providers[p.Name] = true
 	}
 	aliases := map[string]bool{}
+	ptype := map[string]string{}
+	for _, p := range c.Providers {
+		ptype[p.Name] = p.Type
+	}
 	for _, m := range c.Models {
 		if !providers[m.Provider] {
 			return fmt.Errorf("config: model %q references unknown provider %q", m.Alias, m.Provider)
@@ -483,6 +539,9 @@ func (c *Config) Validate() error {
 			if !validRoles[r] {
 				return fmt.Errorf("config: model %q: unknown role %q", m.Alias, r)
 			}
+		}
+		if err := validateEfforts(m, ptype[m.Provider]); err != nil {
+			return err
 		}
 	}
 	for _, o := range c.Auth.OIDC {

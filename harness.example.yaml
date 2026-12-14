@@ -63,9 +63,15 @@ providers:
   - {name: mistral-lc, type: langchain, base_url: "http://127.0.0.1:8765", model_provider: mistralai, api_key_env: BRIDGE_SECRET}
 
 models:
-  - {alias: claude, provider: anthropic, model: claude-sonnet-5-5, max_tokens: 8192, context_window: 200000}
-  - {alias: claude-opus, provider: anthropic, model: claude-opus-5-5, max_tokens: 8192, context_window: 200000, allowed_roles: [admin]}
-  - {alias: gpt, provider: openai, model: gpt-5, max_tokens: 8192, context_window: 200000}
+  # efforts: levels users may pick in the Effort chip (empty = no chip, no effort sent).
+  # default_effort: sent when a session hasn't picked one (empty = the provider's default).
+  # List only levels the model accepts; allowed values per provider type are in the admin help.
+  - {alias: claude, provider: anthropic, model: claude-sonnet-5-5, max_tokens: 8192, context_window: 200000,
+     efforts: [low, medium, high, xhigh, max]}
+  - {alias: claude-opus, provider: anthropic, model: claude-opus-5-5, max_tokens: 8192, context_window: 200000, allowed_roles: [admin],
+     efforts: [low, medium, high, xhigh, max], default_effort: high}
+  - {alias: gpt, provider: openai, model: gpt-5, max_tokens: 8192, context_window: 200000,
+     efforts: [minimal, low, medium, high]}
   - {alias: qwen-local, provider: local-ollama, model: "qwen3:32b", context_window: 32000}
   # prompt_cache: on by default for anthropic and vertex-claude; opt-in for Bedrock models that support it.
   - {alias: bedrock-claude, provider: bedrock, model: "us.anthropic.claude-sonnet-5-5-v1:0", context_window: 200000, prompt_cache: true}

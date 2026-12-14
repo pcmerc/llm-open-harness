@@ -127,8 +127,8 @@ In the transcript, consecutive tool calls collapse into one line ("Ran 3
 commands, read 1 file") and a status line shows what the agent is doing and
 for how long. While it works, Enter **queues** a follow-up (Ctrl/⌘+Enter
 queues any time); queued messages run in order after each turn. Chips under
-the message box show the workspace, sandbox and project, and switch the
-model between turns.
+the message box show the workspace, sandbox and project, switch the model
+between turns, and set the reasoning **effort** for models that offer it.
 
 **Share** gives other users on the server read-only access: they see the
 transcript, plan, changes and outputs live, but can't send messages, approve
@@ -164,6 +164,22 @@ providers; set `prompt_cache: true` on a Bedrock model to enable it there, or
 `prompt_cache: false` on any model to turn it off. OpenAI and Gemini cache
 automatically; the harness reports cached token counts for every provider
 that returns them.
+
+## Reasoning effort
+
+List the levels a model accepts under `efforts` and users get an **Effort**
+chip on the New page and in the composer. The pick is stored per session and
+sent from the next turn: as `output_config.effort` to Claude (`anthropic`,
+`vertex-claude`), `reasoning_effort` to OpenAI-compatible servers and Gemini,
+and `think` to Ollama. `default_effort` sets the level used when a session
+hasn't picked one. Bedrock and the LangChain bridge have no effort setting, so
+config validation rejects `efforts` on them.
+
+```yaml
+models:
+  - {alias: claude, provider: anthropic, model: claude-sonnet-5-5,
+     efforts: [low, medium, high, xhigh, max], default_effort: high}
+```
 
 ## MCP servers
 

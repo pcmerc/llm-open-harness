@@ -109,16 +109,18 @@ func (s *Server) plugins(w http.ResponseWriter, r *http.Request) {
 func (s *Server) explore(w http.ResponseWriter, r *http.Request) {
 	role := principal(r).User.Role
 	type modelInfo struct {
-		Alias         string `json:"alias"`
-		Provider      string `json:"provider"`
-		Model         string `json:"model"`
-		ContextWindow int    `json:"context_window"`
-		PromptCache   bool   `json:"prompt_cache"`
+		Alias         string   `json:"alias"`
+		Provider      string   `json:"provider"`
+		Model         string   `json:"model"`
+		ContextWindow int      `json:"context_window"`
+		PromptCache   bool     `json:"prompt_cache"`
+		Efforts       []string `json:"efforts"`
+		DefaultEffort string   `json:"default_effort,omitempty"`
 	}
 	models := []modelInfo{}
 	for _, m := range s.Models.Models() {
 		if m.AllowedFor(role) {
-			models = append(models, modelInfo{m.Alias, m.ModelConfig.Provider, m.Model, m.ContextWindow, m.Cache})
+			models = append(models, modelInfo{m.Alias, m.ModelConfig.Provider, m.Model, m.ContextWindow, m.Cache, orEmpty(m.Efforts), m.DefaultEffort})
 		}
 	}
 	templates := append(append([]config.Template{}, BuiltinTemplates...), s.Cfg.Templates...)

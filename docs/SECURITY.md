@@ -246,6 +246,12 @@ Firecracker executor if that last one matters to you.
   concurrent-run cap apply. Only a cleanly finished turn starts the next
   message; after a failure or Stop the queue waits for a person. At most 20
   messages wait per session, and `session.queue` is audited.
+* The **effort** level is a closed set: only levels the administrator lists
+  for the model (themselves checked against a fixed per-provider list) are
+  accepted, by the API on create and update and again by the runner before
+  each model call. Higher effort costs more tokens; it still counts against
+  the owner's daily token budget. Guests can't change it, and changes are in
+  the `session.update` audit entry.
 * The plan is model output. `update_plan` input is validated (50 steps of up
   to 300 bytes, three statuses), rendered as text, and never executed.
 

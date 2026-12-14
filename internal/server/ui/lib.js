@@ -89,6 +89,7 @@ const ICONS = {
   panel: "M4 4h16v16H4zM14 4v16M16.5 8h1M16.5 11h1",
   plan: "M9 6h11M9 12h11M9 18h11M4 5l1 1 2-2M4 11l1 1 2-2M4.5 18h.01",
   queue: "M4 6h16M4 12h10M4 18h7M17 15v6M14 18h6",
+  gauge: "M4 16a8 8 0 1 1 16 0M12 16l4-5M12 16h.01",
   users: "M9 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a6 6 0 0 1 4 7",
 };
 
@@ -309,3 +310,8 @@ export function tabs(items, initial) {
 }
 
 export function linesToList(v) { return String(v || "").split("\n").map((s) => s.trim()).filter(Boolean); }
+
+// Reasoning effort levels, in display form. Unknown values show as sent.
+const EFFORT_NAMES = { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+export function effortName(e) { return EFFORT_NAMES[e] || e; }
+

@@ -1,7 +1,7 @@
 // New: start a session from a prompt, a template or a saved prompt.
 "use strict";
 
-import { el, icon, api, seg, form, field, toast, errorText, modal, linesToList } from "../lib.js";
+import { el, icon, api, seg, form, field, toast, errorText, modal, linesToList, effortName } from "../lib.js";
 import { state, route, setMain, page, go, canCreate, refreshRecents, helpLink } from "../shell.js";
 
 // pickPrompt lets the user choose a saved prompt; resolves with its text.
@@ -40,9 +40,24 @@ route(/^#\/new$/, async (_, q) => {
     const p = projects.find((x) => x.id === projectSel.value);
     if (p && p.default_model) modelSel.value = p.default_model;
   };
-  projectSel.addEventListener("change", syncModel);
+  // Effort only shows for models that offer levels; "" keeps the model default.
+  const effortSel = el("select", { name: "effort", "aria-label": "Effort" });
+  const effortPill = el("label", { class: "pill-select", title: "Reasoning effort: how hard the model thinks before acting" }, icon("gauge"), effortSel);
+  const syncEffort = () => {
+    const m = models.find((x) => x.alias === modelSel.value);
+    const levels = (m && m.efforts) || [];
+    const keep = levels.includes(effortSel.value) ? effortSel.value : "";
+    effortSel.replaceChildren(
+      el("option", { value: "", text: `Effort: default${m && m.default_effort ? ` (${effortName(m.default_effort)})` : ""}` }),
+      ...levels.map((e) => el("option", { value: e, text: `Effort: ${effortName(e)}` })));
+    effortSel.value = keep;
+    effortPill.hidden = levels.length === 0;
+  };
+  projectSel.addEventListener("change", () => { syncModel(); syncEffort(); });
+  modelSel.addEventListener("change", syncEffort);
   syncModel();
   if (draft.model) modelSel.value = draft.model;
+  syncEffort();
 
   const title = el("input", { name: "title", maxlength: 200, placeholder: "Defaults to the first line of the task", value: draft.title || "" });
   const verify = el("textarea", { name: "verify", rows: 2, placeholder: "One command per line, e.g. go test ./...", value: (draft.verify || []).join("\n") });
@@ -56,6 +71,7 @@ route(/^#\/new$/, async (_, q) => {
     const body = { model: modelSel.value, project_id: projectSel.value, title: title.value.trim() || text.split("\n")[0].slice(0, 80), config: {} };
     const v = linesToList(verify.value);
     if (v.length) body.config.verify_commands = v;
+    if (effortSel.value && !effortPill.hidden) body.config.effort = effortSel.value;
     if (instructions.value.trim()) body.config.system_prompt = instructions.value.trim();
     const aa = [...f.querySelectorAll("input[name=auto]:checked")].map((c) => c.value);
     if (aa.length) body.config.auto_approve = aa;
@@ -69,6 +85,7 @@ route(/^#\/new$/, async (_, q) => {
       el("div", { class: "hero-opts" },
         el("label", { class: "pill-select" }, icon("folder"), projectSel),
         el("label", { class: "pill-select" }, icon("cpu"), modelSel),
+        effortPill,
         el("button", { type: "button", class: "btn ghost sm", title: "Insert a saved prompt", onclick: async () => {
           const t = await pickPrompt().catch((e) => toast(errorText(e), "error"));
           if (t) { prompt.value = prompt.value ? `${prompt.value}\n\n${t}` : t; prompt.focus(); }

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -297,5 +299,83 @@ func TestSwitchModel(t *testing.T) {
 	e.call(t, "alice", "GET", base+"/context", nil, &cu)
 	if cu.Window != 50000 {
 		t.Fatalf("context window follows the model: %d", cu.Window)
+	}
+}
+
+// lastEffort runs one turn and returns the effort the model was sent.
+func (e *env) lastEffort(t *testing.T, sid, text string) string {
+	t.Helper()
+	var after int64
+	if ev, err := e.st.LatestEvent(t.Context(), sid, agent.EvRunFinished); err == nil && ev != nil {
+		after = ev.Seq
+	}
+	if c := e.call(t, "alice", "POST", "/v1/sessions/"+sid+"/messages", map[string]string{"text": text}, nil); c != 202 {
+		t.Fatalf("send %q: %d", text, c)
+	}
+	waitFor(t, e, sid, agent.EvRunFinished, after)
+	e.model.mu.Lock()
+	defer e.model.mu.Unlock()
+	return e.model.seen[len(e.model.seen)-1].Effort
+}
+
+func TestSessionEffort(t *testing.T) {
+	e := setup(t)
+	var models []struct {
+		Alias         string   `json:"alias"`
+		Efforts       []string `json:"efforts"`
+		DefaultEffort string   `json:"default_effort"`
+	}
+	e.call(t, "alice", "GET", "/v1/models", nil, &models)
+	if len(models) != 2 || len(models[0].Efforts) != 0 || models[0].Efforts == nil ||
+		strings.Join(models[1].Efforts, ",") != "low,high" || models[1].DefaultEffort != "low" {
+		t.Fatalf("models list: %+v", models)
+	}
+
+	// Creating with a level the model doesn't offer is refused.
+	if c := e.call(t, "alice", "POST", "/v1/sessions", map[string]any{"model": "fake-2", "config": map[string]any{"effort": "max"}}, nil); c != 400 {
+		t.Fatalf("create with unknown effort: %d", c)
+	}
+	var s store.Session
+	if c := e.call(t, "alice", "POST", "/v1/sessions", map[string]any{"model": "fake-2"}, &s); c != 201 {
+		t.Fatalf("create: %d", c)
+	}
+	if err := os.MkdirAll(filepath.Join(e.ws, s.ID), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	base := "/v1/sessions/" + s.ID
+	if got := e.lastEffort(t, s.ID, "one"); got != "low" {
+		t.Fatalf("model default effort: %q", got)
+	}
+	var got store.Session
+	if c := e.call(t, "alice", "PATCH", base, map[string]any{"config": map[string]any{"effort": "high"}}, &got); c != 200 || got.Config.Effort != "high" {
+		t.Fatalf("set effort: %d %+v", c, got.Config)
+	}
+	if got := e.lastEffort(t, s.ID, "two"); got != "high" {
+		t.Fatalf("picked effort: %q", got)
+	}
+	for _, bad := range []string{"max", "HIGH", "high; rm -rf /"} {
+		if c := e.call(t, "alice", "PATCH", base, map[string]any{"config": map[string]any{"effort": bad}}, nil); c != 400 {
+			t.Errorf("effort %q: %d", bad, c)
+		}
+	}
+	// A read-only guest cannot change it.
+	e.call(t, "alice", "POST", base+"/shares", map[string]string{"email": "bob@example.com"}, nil)
+	if c := e.call(t, "bob", "PATCH", base, map[string]any{"config": map[string]any{"effort": "low"}}, nil); c != 404 {
+		t.Fatalf("guest sets effort: %d", c)
+	}
+	// Switching to a model without effort levels drops the pick.
+	got = store.Session{}
+	if c := e.call(t, "alice", "PATCH", base, map[string]any{"model": "fake"}, &got); c != 200 || got.Config.Effort != "" {
+		t.Fatalf("switch model: %d %+v", c, got.Config)
+	}
+	if got := e.lastEffort(t, s.ID, "three"); got != "" {
+		t.Fatalf("effort sent to a model without levels: %q", got)
+	}
+	if c := e.call(t, "alice", "PATCH", base, map[string]any{"config": map[string]any{"effort": "low"}}, nil); c != 400 {
+		t.Fatalf("effort on a model without levels: %d", c)
+	}
+	// Clearing is always allowed.
+	if c := e.call(t, "alice", "PATCH", base, map[string]any{"config": map[string]any{"effort": ""}}, nil); c != 200 {
+		t.Fatalf("clear effort: %d", c)
 	}
 }

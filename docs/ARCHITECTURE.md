@@ -146,6 +146,15 @@ read-only access; every read handler goes through one access check that
 returns owner, admin or shared, and every write handler still requires
 ownership (or `session:admin:all`).
 
+**Reasoning effort.** A model lists its allowed levels in `efforts`; config
+validation checks them against what the provider type's adapter can send.
+The session stores its pick in `config.effort`, the API accepts only one of
+the model's levels, and the runner resolves the value again on every call
+(`registry.Model.Effort`): a pick the model doesn't offer falls back to the
+model's `default_effort`, so a stale or edited value never reaches a
+provider. Adapters put it in `output_config.effort` (Claude),
+`reasoning_effort` (OpenAI-compatible, Gemini) or `think` (Ollama).
+
 **Guardrails.** RBAC (admin, operator, viewer) gates every endpoint. Policy
 rules gate every tool call. `ask` creates a durable approval that any replica
 can decide, with a timeout that counts as a denial. Rate limits apply per IP
