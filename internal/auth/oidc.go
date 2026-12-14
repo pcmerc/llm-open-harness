@@ -1,0 +1,265 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+
+	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/store"
+)
+
+// OIDC manages SSO login against one or more identity providers.
+type OIDC struct {
+	providers map[string]*oidcProvider
+	store     *store.Store
+	tokens    *Tokens
+	bootstrap []string
+}
+
+type oidcProvider struct {
+	cfg      config.OIDCProvider
+	verifier *oidc.IDTokenVerifier
+	oauth    oauth2.Config
+}
+
+// NewOIDC performs discovery for each configured provider.
+func NewOIDC(ctx context.Context, cfg *config.Config, st *store.Store, tokens *Tokens) (*OIDC, error) {
+	o := &OIDC{providers: map[string]*oidcProvider{}, store: st, tokens: tokens}
+	for _, e := range cfg.Auth.BootstrapAdminEmails {
+		o.bootstrap = append(o.bootstrap, strings.ToLower(e))
+	}
+	redirect := strings.TrimRight(cfg.Server.PublicURL, "/") + "/auth/oidc/callback"
+	for _, pc := range cfg.Auth.OIDC {
+		secret := config.Secret(pc.ClientSecretEnv)
+		if pc.ClientSecretEnv != "" && secret == "" {
+			return nil, fmt.Errorf("oidc %s: %s is empty", pc.Name, pc.ClientSecretEnv)
+		}
+		p, err := oidc.NewProvider(ctx, pc.Issuer)
+		if err != nil {
+			return nil, fmt.Errorf("oidc %s: discovery: %w", pc.Name, err)
+		}
+		scopes := pc.Scopes
+		if len(scopes) == 0 {
+			scopes = []string{oidc.ScopeOpenID, "email", "profile"}
+		}
+		o.providers[pc.Name] = &oidcProvider{
+			cfg:      pc,
+			verifier: p.Verifier(&oidc.Config{ClientID: pc.ClientID}),
+			oauth: oauth2.Config{ClientID: pc.ClientID, ClientSecret: secret, Endpoint: p.Endpoint(),
+				RedirectURL: redirect, Scopes: scopes},
+		}
+	}
+	return o, nil
+}
+
+// Providers lists configured provider names.
+func (o *OIDC) Providers() []string {
+	var out []string
+	for k := range o.providers {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// LoginURL starts a login. cliPort>0 means a CLI is waiting on loopback.
+func (o *OIDC) LoginURL(ctx context.Context, provider string, cliPort int) (string, error) {
+	p, ok := o.providers[provider]
+	if !ok {
+		return "", errors.New("unknown identity provider")
+	}
+	if cliPort < 0 || cliPort > 65535 {
+		return "", errors.New("invalid cli port")
+	}
+	state, nonce, verifier := randomToken(""), randomToken(""), oauth2.GenerateVerifier()
+	if err := o.store.PutOIDCState(ctx, &store.OIDCState{
+		State: state, Provider: provider, Nonce: nonce, Verifier: verifier, CLIPort: cliPort,
+		ExpiresAt: time.Now().Add(10 * time.Minute),
+	}); err != nil {
+		return "", err
+	}
+	return p.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
+}
+
+type claims struct {
+	Email         string   `json:"email"`
+	EmailVerified *bool    `json:"email_verified"`
+	Name          string   `json:"name"`
+	PreferredUser string   `json:"preferred_username"`
+	Nonce         string   `json:"nonce"`
+	Groups        []string `json:"-"`
+}
+
+// CallbackResult is the outcome of a completed login.
+type CallbackResult struct {
+	User      *store.User
+	LoginCode string // one-time code, exchanged for a session token
+	CLIPort   int
+}
+
+// Callback completes the authorization-code flow and provisions the user.
+func (o *OIDC) Callback(ctx context.Context, state, code string) (*CallbackResult, error) {
+	st, err := o.store.TakeOIDCState(ctx, state)
+	if err != nil {
+		return nil, errors.New("invalid or expired login state")
+	}
+	p := o.providers[st.Provider]
+	if p == nil {
+		return nil, errors.New("unknown identity provider")
+	}
+	tok, err := p.oauth.Exchange(ctx, code, oauth2.VerifierOption(st.Verifier))
+	if err != nil {
+		return nil, fmt.Errorf("code exchange failed: %w", err)
+	}
+	raw, ok := tok.Extra("id_token").(string)
+	if !ok {
+		return nil, errors.New("no id_token in token response")
+	}
+	idt, err := p.verifier.Verify(ctx, raw) // checks signature, iss, aud, exp
+	if err != nil {
+		return nil, fmt.Errorf("id_token verification failed: %w", err)
+	}
+	var c claims
+	if err := idt.Claims(&c); err != nil {
+		return nil, err
+	}
+	if c.Nonce != st.Nonce {
+		return nil, errors.New("nonce mismatch")
+	}
+	var all map[string]any
+	_ = idt.Claims(&all)
+	gc := p.cfg.GroupsClaim
+	if gc == "" {
+		gc = "groups"
+	}
+	if gs, ok := all[gc].([]any); ok {
+		for _, g := range gs {
+			if s, ok := g.(string); ok {
+				c.Groups = append(c.Groups, s)
+			}
+		}
+	}
+
+	email := strings.ToLower(strings.TrimSpace(c.Email))
+	if email == "" && strings.Contains(c.PreferredUser, "@") {
+		// Entra ID often omits email; preferred_username is the UPN.
+		email = strings.ToLower(c.PreferredUser)
+	}
+	if email == "" {
+		return nil, errors.New("identity provider did not return an email")
+	}
+	if c.EmailVerified != nil && !*c.EmailVerified {
+		return nil, errors.New("email address is not verified")
+	}
+	if len(p.cfg.AllowedDomains) > 0 {
+		domain := email[strings.LastIndex(email, "@")+1:]
+		if !slices.Contains(p.cfg.AllowedDomains, domain) {
+			return nil, errors.New("email domain is not allowed")
+		}
+	}
+
+	role := o.mapRole(p.cfg, c.Groups)
+	isBootstrap := slices.Contains(o.bootstrap, email)
+	if isBootstrap {
+		role = RoleAdmin
+	}
+
+	u, err := o.store.GetUserByEmail(ctx, email)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		if role == "" {
+			return nil, errors.New("no role mapped for this account; contact an administrator")
+		}
+		u = &store.User{Email: email, Name: firstNonEmpty(c.Name, email), Role: role,
+			OIDCIssuer: idt.Issuer, OIDCSubject: idt.Subject, LastLoginAt: time.Now()}
+		if err := o.store.CreateUser(ctx, u); err != nil {
+			return nil, err
+		}
+		slog.Info("provisioned user via sso", "user_id", u.ID, "role", role, "idp", st.Provider)
+	case err != nil:
+		return nil, err
+	default:
+		if u.Disabled {
+			return nil, errors.New("account is disabled")
+		}
+		// Bind identity to (issuer, subject) on first login; afterwards refuse a
+		// different IdP identity claiming the same email (account takeover).
+		if u.OIDCSubject != "" && (u.OIDCIssuer != idt.Issuer || u.OIDCSubject != idt.Subject) {
+			return nil, errors.New("this email is bound to a different identity")
+		}
+		u.OIDCIssuer, u.OIDCSubject = idt.Issuer, idt.Subject
+		// Sync role from IdP groups when a mapping is configured.
+		if len(p.cfg.RoleMapping) > 0 || isBootstrap {
+			if role == "" {
+				return nil, errors.New("no role mapped for this account")
+			}
+			if role != u.Role {
+				slog.Info("role synced from idp", "user_id", u.ID, "from", u.Role, "to", role)
+				u.Role = role
+			}
+		}
+		u.LastLoginAt = time.Now()
+		if c.Name != "" {
+			u.Name = c.Name
+		}
+		if err := o.store.UpdateUser(ctx, u); err != nil {
+			return nil, err
+		}
+	}
+
+	codeTok := randomToken("olh_c_")
+	if err := o.store.CreateToken(ctx, &store.Token{Hash: HashToken(codeTok), UserID: u.ID, Kind: "login_code",
+		Prefix: codeTok[:10], ExpiresAt: time.Now().Add(2 * time.Minute)}); err != nil {
+		return nil, err
+	}
+	return &CallbackResult{User: u, LoginCode: codeTok, CLIPort: st.CLIPort}, nil
+}
+
+// mapRole picks the most privileged role among the user's mapped groups.
+func (o *OIDC) mapRole(pc config.OIDCProvider, groups []string) string {
+	rank := map[string]int{RoleViewer: 1, RoleOperator: 2, RoleAdmin: 3}
+	best := pc.DefaultRole
+	for _, g := range groups {
+		if r, ok := pc.RoleMapping[g]; ok && rank[r] > rank[best] {
+			best = r
+		}
+	}
+	return best
+}
+
+// ExchangeCode trades a one-time login code for a session token.
+func (o *OIDC) ExchangeCode(ctx context.Context, code string) (string, time.Time, error) {
+	if !strings.HasPrefix(code, "olh_c_") || len(code) > 128 {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	h := HashToken(code)
+	rec, err := o.store.GetTokenByHash(ctx, h)
+	if err != nil || rec.Kind != "login_code" {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	// Single use: whoever deletes the row wins.
+	if err := o.store.DeleteToken(ctx, rec.ID, rec.UserID); err != nil {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	if time.Now().After(rec.ExpiresAt) {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	return o.tokens.IssueSession(ctx, rec.UserID)
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}

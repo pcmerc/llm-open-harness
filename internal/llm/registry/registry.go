@@ -1,0 +1,129 @@
+// Package registry builds providers from config and resolves model aliases.
+package registry
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/llm"
+	"github.com/pcmerc/llm-open-harness/internal/llm/anthropic"
+	"github.com/pcmerc/llm-open-harness/internal/llm/bedrock"
+	"github.com/pcmerc/llm-open-harness/internal/llm/langchain"
+	"github.com/pcmerc/llm-open-harness/internal/llm/ollama"
+	"github.com/pcmerc/llm-open-harness/internal/llm/openai"
+	"github.com/pcmerc/llm-open-harness/internal/llm/vertex"
+)
+
+// Model is a resolved model alias.
+type Model struct {
+	config.ModelConfig
+	Provider llm.Provider
+}
+
+// AllowedFor reports whether role may use this model.
+func (m Model) AllowedFor(role string) bool {
+	return len(m.AllowedRoles) == 0 || slices.Contains(m.AllowedRoles, role)
+}
+
+type Registry struct {
+	providers map[string]llm.Provider
+	models    map[string]Model
+	order     []string
+}
+
+// Build constructs all configured providers. A provider whose credentials
+// are missing fails the build so misconfiguration is caught at startup.
+func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
+	r := &Registry{providers: map[string]llm.Provider{}, models: map[string]Model{}}
+	for _, pc := range cfg.Providers {
+		p, err := buildProvider(ctx, pc)
+		if err != nil {
+			return nil, err
+		}
+		r.providers[pc.Name] = llm.WithRetry(p, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second})
+	}
+	for _, mc := range cfg.Models {
+		r.models[mc.Alias] = Model{ModelConfig: mc, Provider: r.providers[mc.Provider]}
+		r.order = append(r.order, mc.Alias)
+	}
+	return r, nil
+}
+
+// New builds a registry from pre-constructed providers (tests, embedding).
+func New(models []Model) *Registry {
+	r := &Registry{providers: map[string]llm.Provider{}, models: map[string]Model{}}
+	for _, m := range models {
+		r.models[m.Alias] = m
+		r.order = append(r.order, m.Alias)
+	}
+	return r
+}
+
+func (r *Registry) Model(alias string) (Model, bool) {
+	m, ok := r.models[alias]
+	return m, ok
+}
+
+// Models lists models in config order.
+func (r *Registry) Models() []Model {
+	out := make([]Model, 0, len(r.order))
+	for _, a := range r.order {
+		out = append(out, r.models[a])
+	}
+	return out
+}
+
+func buildProvider(ctx context.Context, pc config.ProviderConfig) (llm.Provider, error) {
+	timeout := pc.Timeout
+	if timeout == 0 {
+		timeout = 5 * time.Minute
+	}
+	client := &http.Client{Timeout: timeout}
+	key := config.Secret(pc.APIKeyEnv)
+	if pc.APIKeyEnv != "" && key == "" {
+		return nil, fmt.Errorf("provider %s: environment variable %s is empty", pc.Name, pc.APIKeyEnv)
+	}
+	switch pc.Type {
+	case "anthropic":
+		if key == "" {
+			return nil, fmt.Errorf("provider %s: api_key_env is required", pc.Name)
+		}
+		return anthropic.New(pc.Name, pc.BaseURL, key, client), nil
+	case "openai":
+		return openai.New(pc.Name, pc.BaseURL, openai.StaticToken(key), client, nil), nil
+	case "ollama":
+		return ollama.New(pc.Name, pc.BaseURL, client), nil
+	case "bedrock":
+		return bedrock.New(pc.Name, bedrock.Options{
+			Region: pc.Region, Endpoint: pc.BaseURL, Client: client,
+			BearerToken: firstNonEmpty(key, os.Getenv("AWS_BEARER_TOKEN_BEDROCK")),
+			Credentials: bedrock.Credentials{
+				AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
+				SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+				SessionToken:    os.Getenv("AWS_SESSION_TOKEN"),
+			},
+		})
+	case "vertex":
+		return vertex.NewOpenAICompat(ctx, pc.Name, pc.Project, pc.Location, client)
+	case "vertex-claude":
+		return vertex.NewClaude(ctx, pc.Name, pc.Project, pc.Location, client)
+	case "langchain":
+		return langchain.New(pc.Name, pc.BaseURL, pc.ModelProvider, key, client), nil
+	default:
+		return nil, fmt.Errorf("provider %s: unknown type %q", pc.Name, pc.Type)
+	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

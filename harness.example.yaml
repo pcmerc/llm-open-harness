@@ -1,0 +1,105 @@
+# llm-open-harness configuration.
+# Secrets are NEVER written here: *_env fields name environment variables,
+# and ${VAR} is expanded only in database.dsn.
+
+server:
+  addr: 127.0.0.1:8080
+  public_url: https://harness.example.com   # required for SSO redirects
+  # tls_cert_file: /etc/harness/tls.crt
+  # tls_key_file: /etc/harness/tls.key
+  max_body_bytes: 4194304
+  trust_proxy_headers: false   # true only behind a proxy that overwrites X-Forwarded-For
+
+database:
+  driver: sqlite               # sqlite | postgres | mysql
+  dsn: file:harness.db
+  # driver: postgres
+  # dsn: postgres://harness:${DB_PASSWORD}@db:5432/harness?sslmode=verify-full
+  # driver: mysql
+  # dsn: harness:${DB_PASSWORD}@tcp(db:3306)/harness?tls=true
+
+auth:
+  session_ttl: 12h
+  bootstrap_admin_emails: [admin@example.com]
+  oidc:
+    - name: okta
+      issuer: https://example.okta.com/oauth2/default
+      client_id: 0oaEXAMPLE
+      client_secret_env: OKTA_CLIENT_SECRET
+      scopes: [openid, email, profile, groups]
+      groups_claim: groups
+      role_mapping: {harness-admins: admin, engineering: operator}
+      default_role: ""            # "" = deny users without a mapped group
+    - name: entra
+      issuer: https://login.microsoftonline.com/<tenant-id>/v2.0
+      client_id: 00000000-0000-0000-0000-000000000000
+      client_secret_env: ENTRA_CLIENT_SECRET
+      groups_claim: groups        # Entra emits group object IDs
+      role_mapping: {"11111111-2222-3333-4444-555555555555": operator}
+    - name: google
+      issuer: https://accounts.google.com
+      client_id: example.apps.googleusercontent.com
+      client_secret_env: GOOGLE_CLIENT_SECRET
+      allowed_domains: [example.com] # Google ID tokens carry no groups
+      default_role: viewer
+
+providers:
+  - {name: anthropic, type: anthropic, api_key_env: ANTHROPIC_API_KEY}
+  - {name: openai, type: openai, api_key_env: OPENAI_API_KEY}
+  - {name: local-ollama, type: ollama, base_url: "http://127.0.0.1:11434"}
+  - {name: local-vllm, type: openai, base_url: "http://127.0.0.1:8000/v1"}
+  # AWS Bedrock: AWS_BEARER_TOKEN_BEDROCK or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY[/AWS_SESSION_TOKEN]
+  - {name: bedrock, type: bedrock, region: us-east-1}
+  # Google Vertex AI via Application Default Credentials
+  - {name: vertex-gemini, type: vertex, project: my-project, location: us-central1}
+  - {name: vertex-claude, type: vertex-claude, project: my-project, location: us-east5}
+  # Anything else LangChain supports, via the bridge sidecar (bridges/langchain)
+  - {name: mistral-lc, type: langchain, base_url: "http://127.0.0.1:8765", model_provider: mistralai, api_key_env: BRIDGE_SECRET}
+
+models:
+  - {alias: claude, provider: anthropic, model: claude-sonnet-5-5, max_tokens: 8192, context_window: 200000}
+  - {alias: claude-opus, provider: anthropic, model: claude-opus-5-5, max_tokens: 8192, context_window: 200000, allowed_roles: [admin]}
+  - {alias: gpt, provider: openai, model: gpt-5, max_tokens: 8192, context_window: 200000}
+  - {alias: qwen-local, provider: local-ollama, model: "qwen3:32b", context_window: 32000}
+  - {alias: bedrock-claude, provider: bedrock, model: "us.anthropic.claude-sonnet-5-5-v1:0", context_window: 200000}
+  - {alias: gemini, provider: vertex-gemini, model: google/gemini-2.5-pro, context_window: 1000000}
+  - {alias: mistral, provider: mistral-lc, model: mistral-large-latest, context_window: 128000}
+
+agent:
+  max_iterations: 50
+  max_tool_output_bytes: 65536
+  compaction_ratio: 0.75        # summarize history above 75% of the context window
+  keep_recent_messages: 10
+  max_verify_attempts: 3
+  approval_timeout: 15m
+  run_timeout: 1h
+
+sandbox:
+  mode: docker                  # docker (recommended) | local (NO isolation, dev only) | none
+  image: harness-sandbox:latest # see sandbox/Dockerfile; any image with sh works
+  memory: 1g
+  cpus: "2"
+  pids_limit: 256
+  network: none                 # none | bridge
+  timeout: 2m
+  workspace_root: ./workspaces
+  # runtime: runsc              # gVisor for a stronger kernel boundary
+
+tools:
+  http_fetch:
+    enabled: false
+    allowed_hosts: [docs.python.org, "*.golang.org", pkg.go.dev]
+
+rate_limit:
+  requests_per_minute: 120
+  burst: 30
+  tokens_per_day: 5000000       # per user, 0 = unlimited
+  max_concurrent_runs: 4        # per user, per replica
+
+policy:
+  default: ask                  # for non-read-only tools without a matching rule
+  rules:                        # first match wins; built-in deny tripwires run first
+    - {tool: bash, match: '^(go (test|build|vet)|npm test|pytest|git (status|diff|log))\b', decision: allow}
+    - {tool: write_file, match: '^\.(github|git)/', decision: deny}
+    - {tool: edit_file, match: '^\.(github|git)/', decision: deny}
+    - {tool: "*", decision: deny, roles: [viewer]}

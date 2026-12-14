@@ -1,0 +1,107 @@
+// Package tools defines the tool interface and built-in tools.
+//
+// Security model: tool input is model output and is therefore untrusted.
+// Every tool validates its input with a strict decoder, file tools are
+// confined to the session workspace via os.Root (which rejects "..", absolute
+// paths and symlink escapes at the syscall level), and command execution only
+// happens through a sandbox.Executor.
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"time"
+	"unicode/utf8"
+
+	"github.com/pcmerc/llm-open-harness/internal/llm"
+	"github.com/pcmerc/llm-open-harness/internal/sandbox"
+)
+
+// Env is the per-session execution context handed to tools.
+type Env struct {
+	Root      *os.Root // confined workspace handle
+	RootPath  string   // absolute host path (for sandbox mounts only)
+	Exec      sandbox.Executor
+	MaxOutput int
+}
+
+// Tool is a capability exposed to the model.
+type Tool interface {
+	Spec() llm.ToolSpec
+	// Subject extracts the primary argument (command, path, URL) that policy
+	// rules match against. Must not fail; return "" if unparsable.
+	Subject(input json.RawMessage) string
+	// ReadOnly tools never mutate state; policy may auto-allow them.
+	ReadOnly() bool
+	Run(ctx context.Context, env *Env, input json.RawMessage) (string, error)
+}
+
+// Registry holds the tools available to a run.
+type Registry struct{ tools map[string]Tool }
+
+func NewRegistry(ts ...Tool) *Registry {
+	r := &Registry{tools: map[string]Tool{}}
+	for _, t := range ts {
+		r.tools[t.Spec().Name] = t
+	}
+	return r
+}
+
+func (r *Registry) Get(name string) (Tool, bool) {
+	t, ok := r.tools[name]
+	return t, ok
+}
+
+// Specs returns tool specs sorted by name (stable prompts help caching).
+func (r *Registry) Specs() []llm.ToolSpec {
+	out := make([]llm.ToolSpec, 0, len(r.tools))
+	for _, t := range r.tools {
+		out = append(out, t.Spec())
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// decode strictly unmarshals tool input, rejecting unknown fields.
+func decode(input json.RawMessage, v any) error {
+	if len(input) == 0 {
+		input = json.RawMessage(`{}`)
+	}
+	dec := json.NewDecoder(bytes.NewReader(input))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("invalid tool input: %w", err)
+	}
+	return nil
+}
+
+// Truncate caps s to max bytes on a UTF-8 boundary with a marker.
+func Truncate(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + fmt.Sprintf("\n…[truncated %d bytes]", len(s)-cut)
+}
+
+func schema(s string) json.RawMessage { return json.RawMessage(s) }
+
+func sandboxReq(env *Env, command string, timeout time.Duration) sandbox.Request {
+	return sandbox.Request{Command: command, Workspace: env.RootPath, Timeout: timeout, MaxOutput: env.MaxOutput}
+}
+
+// Builtins returns the default tool set. httpAllow enables http_fetch when non-empty.
+func Builtins(httpAllow []string) []Tool {
+	ts := []Tool{ReadFile{}, WriteFile{}, EditFile{}, ListDir{}, SearchFiles{}, Bash{}}
+	if len(httpAllow) > 0 {
+		ts = append(ts, NewHTTPFetch(httpAllow))
+	}
+	return ts
+}
