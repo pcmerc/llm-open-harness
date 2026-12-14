@@ -116,10 +116,17 @@ type Tools struct {
 }
 
 type RateLimit struct {
-	RequestsPerMinute int `yaml:"requests_per_minute"`
-	Burst             int `yaml:"burst"`
-	TokensPerDay      int `yaml:"tokens_per_day"`
-	MaxConcurrentRuns int `yaml:"max_concurrent_runs"`
+	// Backend: auto | memory | redis | database. auto = redis when
+	// redis_url_env is set, else database for postgres/mysql, else memory.
+	Backend     string `yaml:"backend"`
+	RedisURLEnv string `yaml:"redis_url_env"` // env var holding redis:// or rediss:// URL
+	// FailClosed rejects requests when the shared backend is unreachable
+	// (default: fail open and log, favoring availability).
+	FailClosed        bool `yaml:"fail_closed"`
+	RequestsPerMinute int  `yaml:"requests_per_minute"`
+	Burst             int  `yaml:"burst"`
+	TokensPerDay      int  `yaml:"tokens_per_day"`
+	MaxConcurrentRuns int  `yaml:"max_concurrent_runs"`
 }
 
 // PolicyRule is evaluated in order; first match wins.
@@ -223,6 +230,16 @@ func (c *Config) applyDefaults() {
 	def(&c.RateLimit.RequestsPerMinute, 120)
 	def(&c.RateLimit.Burst, 30)
 	def(&c.RateLimit.MaxConcurrentRuns, 4)
+	if c.RateLimit.Backend == "" || c.RateLimit.Backend == "auto" {
+		switch {
+		case c.RateLimit.RedisURLEnv != "":
+			c.RateLimit.Backend = "redis"
+		case c.Database.Driver != "sqlite":
+			c.RateLimit.Backend = "database"
+		default:
+			c.RateLimit.Backend = "memory"
+		}
+	}
 	if c.Policy.Default == "" {
 		c.Policy.Default = "ask"
 	}
@@ -240,6 +257,15 @@ func (c *Config) Validate() error {
 	case "sqlite", "postgres", "mysql":
 	default:
 		return fmt.Errorf("config: unsupported database driver %q", c.Database.Driver)
+	}
+	switch c.RateLimit.Backend {
+	case "memory", "database":
+	case "redis":
+		if c.RateLimit.RedisURLEnv == "" {
+			return fmt.Errorf("config: rate_limit.backend=redis requires redis_url_env")
+		}
+	default:
+		return fmt.Errorf("config: rate_limit.backend must be auto|memory|redis|database")
 	}
 	switch c.Sandbox.Mode {
 	case "docker", "local", "none":

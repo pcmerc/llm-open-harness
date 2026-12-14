@@ -91,10 +91,13 @@ tools:
     allowed_hosts: [docs.python.org, "*.golang.org", pkg.go.dev]
 
 rate_limit:
+  backend: auto                 # auto | memory | redis | database (auto: redis if redis_url_env, else database for postgres/mysql)
+  # redis_url_env: REDIS_URL    # env var with rediss://user:pass@host:6380/0 (TLS recommended)
+  fail_closed: false            # true = reject requests when the shared backend is down
   requests_per_minute: 120
   burst: 30
   tokens_per_day: 5000000       # per user, 0 = unlimited
-  max_concurrent_runs: 4        # per user, per replica
+  max_concurrent_runs: 4        # per user (shared across replicas with redis/database)
 
 policy:
   default: ask                  # for non-read-only tools without a matching rule

@@ -112,6 +112,19 @@ var migrations = []string{
 	CREATE INDEX audit_time ON audit_log(created_at);`,
 	// 2: rolling conversation summary produced by context compaction
 	`ALTER TABLE sessions ADD COLUMN summary {{TEXT}}`,
+	// 3: shared rate limiting (database backend)
+	`CREATE TABLE rate_windows (
+		rkey {{STR}} NOT NULL,
+		win {{BIG}} NOT NULL,
+		hits {{BIG}} NOT NULL,
+		PRIMARY KEY (rkey, win)
+	);
+	CREATE TABLE rate_slots (
+		id {{ID}} PRIMARY KEY,
+		rkey {{STR}} NOT NULL,
+		expires_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX rate_slots_key ON rate_slots(rkey, expires_at);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -82,7 +82,7 @@ func setup(t *testing.T) *env {
 	tokens := &auth.Tokens{Store: st, SessionTTL: time.Hour}
 	runner := &agent.Runner{Store: st, Models: reg, Tools: tools.NewRegistry(tools.Builtins(nil)...), Policy: policy.New(cfg.Policy),
 		Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent, Sandbox: cfg.Sandbox, Owner: "test"}
-	s := &Server{Cfg: cfg, Store: st, Tokens: tokens, Runner: runner, Models: reg, Limiter: ratelimit.NewMemory(10000, 1000, 4)}
+	s := &Server{Cfg: cfg, Store: st, Tokens: tokens, Runner: runner, Models: reg, Limiter: ratelimit.NewMemory(ratelimit.Limits{RequestsPerMinute: 10000, Burst: 1000, MaxConcurrent: 4})}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 

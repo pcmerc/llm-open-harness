@@ -104,9 +104,13 @@ func run(cfgPath string, args []string) error {
 		}
 	}
 
+	limiter, err := newLimiter(ctx, cfg, st)
+	if err != nil {
+		return err
+	}
 	srv := &server.Server{
 		Cfg: cfg, Store: st, Tokens: tokens, OIDC: oidc, Runner: runner, Models: models,
-		Limiter: ratelimit.NewMemory(cfg.RateLimit.RequestsPerMinute, cfg.RateLimit.Burst, cfg.RateLimit.MaxConcurrentRuns),
+		Limiter: limiter,
 	}
 	hs := &http.Server{
 		Addr:              cfg.Server.Addr,
@@ -144,6 +148,32 @@ func run(cfgPath string, args []string) error {
 	_ = hs.Shutdown(sctx)
 	srv.Shutdown(sctx)
 	return nil
+}
+
+func newLimiter(ctx context.Context, cfg *config.Config, st *store.Store) (ratelimit.Limiter, error) {
+	l := ratelimit.Limits{RequestsPerMinute: cfg.RateLimit.RequestsPerMinute, Burst: cfg.RateLimit.Burst, MaxConcurrent: cfg.RateLimit.MaxConcurrentRuns}
+	switch cfg.RateLimit.Backend {
+	case "redis":
+		url := config.Secret(cfg.RateLimit.RedisURLEnv)
+		if url == "" {
+			return nil, fmt.Errorf("rate_limit: %s is empty", cfg.RateLimit.RedisURLEnv)
+		}
+		if strings.HasPrefix(url, "redis://") && !isLoopbackURL(url) {
+			slog.Warn("redis connection is not TLS (use rediss://)")
+		}
+		return ratelimit.NewRedis(ctx, url, l)
+	case "database":
+		return ratelimit.NewDB(st, l), nil
+	default:
+		if cfg.Database.Driver != "sqlite" {
+			slog.Warn("rate_limit.backend=memory with a shared database: limits apply per replica")
+		}
+		return ratelimit.NewMemory(l), nil
+	}
+}
+
+func isLoopbackURL(u string) bool {
+	return strings.Contains(u, "@127.0.0.1") || strings.Contains(u, "//127.0.0.1") || strings.Contains(u, "localhost")
 }
 
 func isLoopback(addr string) bool {

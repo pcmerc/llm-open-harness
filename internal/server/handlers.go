@@ -306,7 +306,16 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Runs execute with the session owner's identity and budget.
-	release, ok := s.Limiter.Acquire("runs:" + owner.ID)
+	// Slot TTL bounds how long a crashed replica can hold it.
+	release, ok, err := s.Limiter.Acquire(r.Context(), "runs:"+owner.ID, s.Cfg.Agent.RunTimeout+5*time.Minute)
+	if err != nil {
+		slog.Warn("concurrency limiter unavailable", "err", err)
+		if s.Cfg.RateLimit.FailClosed {
+			writeErr(w, 503, "rate limiter unavailable")
+			return
+		}
+		release, ok = func() {}, true
+	}
 	if !ok {
 		writeErr(w, 429, "too many concurrent runs")
 		return

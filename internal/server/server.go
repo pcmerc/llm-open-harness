@@ -179,9 +179,20 @@ func (s *Server) clientIP(r *http.Request) string {
 	return host
 }
 
+// allow applies a rate limit, honoring the fail-open/closed setting when
+// the shared backend is unavailable.
+func (s *Server) allow(r *http.Request, key string) bool {
+	ok, err := s.Limiter.Allow(r.Context(), key)
+	if err != nil {
+		slog.Warn("rate limiter unavailable", "backend", s.Limiter.Name(), "err", err, "fail_closed", s.Cfg.RateLimit.FailClosed)
+		return !s.Cfg.RateLimit.FailClosed
+	}
+	return ok
+}
+
 func (s *Server) ipLimited(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.Limiter.Allow("ip:" + s.clientIP(r)) {
+		if !s.allow(r, "ip:"+s.clientIP(r)) {
 			w.Header().Set("Retry-After", "10")
 			writeErr(w, 429, "rate limit exceeded")
 			return
@@ -201,7 +212,7 @@ func (s *Server) authed(perm auth.Permission, h http.HandlerFunc) http.HandlerFu
 			writeErr(w, 401, "authentication required")
 			return
 		}
-		if !s.Limiter.Allow("ip:" + s.clientIP(r)) {
+		if !s.allow(r, "ip:"+s.clientIP(r)) {
 			writeErr(w, 429, "rate limit exceeded")
 			return
 		}
@@ -210,7 +221,7 @@ func (s *Server) authed(perm auth.Permission, h http.HandlerFunc) http.HandlerFu
 			writeErr(w, 401, "invalid or expired credentials")
 			return
 		}
-		if !s.Limiter.Allow("user:" + p.User.ID) {
+		if !s.allow(r, "user:"+p.User.ID) {
 			w.Header().Set("Retry-After", "5")
 			writeErr(w, 429, "rate limit exceeded")
 			return
