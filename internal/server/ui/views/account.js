@@ -1,7 +1,7 @@
 // Sign-in, all sessions, API keys and administration.
 "use strict";
 
-import { el, icon, api, seg, fmtTime, relTime, form, field, toast, errorText, confirmDialog, badge, tabs, emptyState, fmtNum } from "../lib.js";
+import { el, icon, api, seg, fmtTime, relTime, form, field, toast, errorText, confirmDialog, badge, tabs, emptyState, fmtNum, modal } from "../lib.js";
 import { state, route, setMain, page, go, loadPrefs, refreshRecents, renderSidebar, isAdmin, canCreate, helpLink } from "../shell.js";
 
 route(/^#\/login$/, async () => {
@@ -119,6 +119,22 @@ route(/^#\/notifications$/, async () => {
   try { show(await api("GET", "/v1/me/notifications")); } catch (e) { body.replaceChildren(el("p", { class: "error", text: errorText(e) })); }
 });
 
+// Your data: download everything you own, and how long it is kept.
+route(/^#\/data$/, async () => {
+  const r = state.me.retention || {};
+  const kept = [];
+  if (r.chat_days) kept.push(`Chats you haven't used for ${r.chat_days} days are deleted automatically.`);
+  if (r.session_days) kept.push(`Coding sessions you haven't used for ${r.session_days} days are deleted automatically, with their workspace files.`);
+  if (!kept.length) kept.push("This server doesn't delete your chats or sessions automatically.");
+  setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Your data" }), helpLink("your-data")), null,
+    el("div", { class: "card" }, el("h2", { text: "Download your data" }),
+      el("p", { text: "One zip file with your chats (with their files), coding-session transcripts, projects, memories, library, skills, settings and token usage, as JSON and Markdown. Workspace files aren't included: download them from each session." }),
+      el("p", { class: "muted sm", text: "You can download once every few minutes. Large libraries take a while." }),
+      el("div", { class: "row-actions" }, el("a", { class: "btn primary", href: "/v1/me/export", download: "" }, icon("download"), el("span", { text: "Download my data" })))),
+    el("div", { class: "card" }, el("h2", { text: "How long your data is kept" }), ...kept.map((t) => el("p", { text: t })),
+      el("p", { class: "muted sm", text: "When an administrator deletes your account, it is disabled at once and your data is deleted after a grace period, unless they restore it." }))));
+});
+
 // ---------- admin ----------
 
 route(/^#\/admin$/, async (_, q) => {
@@ -134,11 +150,30 @@ route(/^#\/admin$/, async (_, q) => {
     };
     async function load() {
       const us = await api("GET", "/v1/admin/users");
-      rows.replaceChildren(...us.map((u) => el("tr", {},
-        el("td", { text: u.email }), el("td", { text: u.name }),
-        el("td", {}, roleSelect(u.role, { "aria-label": `Role for ${u.email}`, onchange: (ev) => patch(u, { role: ev.target.value }) })),
-        el("td", {}, el("label", { class: "switch" }, el("input", { type: "checkbox", checked: u.disabled, "aria-label": `Disable ${u.email}`, onchange: (ev) => patch(u, { disabled: ev.target.checked }) }), el("span", {}))),
-        el("td", { text: relTime(u.last_login_at) }))));
+      const me = state.me.user.id;
+      const del = async (u) => {
+        if (!await confirmDialog(`Delete ${u.email}?`, "The account is disabled and signed out now, and its running work is stopped. Its chats, sessions, workspaces, library, memories and skills are deleted after the grace period, unless you restore it before then. Skills it shared with everyone are kept and become yours.", "Delete account", true)) return;
+        try { const x = await api("DELETE", `/v1/admin/users/${seg(u.id)}`); toast(`Scheduled for deletion on ${fmtTime(x.delete_after)}`); } catch (e) { toast(errorText(e), "error"); }
+        await load();
+      };
+      const restore = async (u) => {
+        try { await api("POST", `/v1/admin/users/${seg(u.id)}/restore`); toast("Account restored and enabled"); } catch (e) { toast(errorText(e), "error"); }
+        await load();
+      };
+      rows.replaceChildren(...us.map((u) => {
+        const pending = !!u.delete_after;
+        return el("tr", {},
+          el("td", {}, el("span", { text: u.email }),
+            u.scim ? el("span", { class: "badge info user-badge", text: "SCIM", title: "Managed by your identity provider through SCIM: it may change this account's email, name, status and role" }) : null,
+            pending ? el("div", { class: "muted sm", text: `Deleted on ${fmtTime(u.delete_after)}` }) : null),
+          el("td", { text: u.name }),
+          el("td", {}, roleSelect(u.role, { "aria-label": `Role for ${u.email}`, disabled: pending, onchange: (ev) => patch(u, { role: ev.target.value }) })),
+          el("td", {}, el("label", { class: "switch" }, el("input", { type: "checkbox", checked: u.disabled, disabled: pending, "aria-label": `Disable ${u.email}`, onchange: (ev) => patch(u, { disabled: ev.target.checked }) }), el("span", {}))),
+          el("td", { text: relTime(u.last_login_at) }),
+          el("td", { class: "right" }, u.id === me ? null : pending
+            ? el("button", { type: "button", class: "btn sm", text: "Restore", onclick: () => restore(u) })
+            : el("button", { type: "button", class: "btn sm danger-ghost", text: "Delete", "aria-label": `Delete ${u.email}`, onclick: () => del(u) })));
+      }));
     }
     load().catch((e) => toast(errorText(e), "error"));
     const invite = el("label", { class: "check-row", hidden: true }, el("input", { name: "invite", type: "checkbox", checked: true }), el("span", { text: "Email an invitation" }));
@@ -151,7 +186,88 @@ route(/^#\/admin$/, async (_, q) => {
         await load();
       }, field("Email", el("input", { name: "email", type: "email", required: true })), field("Name", el("input", { name: "uname" })),
       field("Role", roleSelect("viewer", { name: "role" })), invite, el("button", { type: "submit", class: "btn primary", text: "Add user" }))),
-      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Email", "Name", "Role", "Disabled", "Last sign-in"].map((h) => el("th", { text: h })))), rows)));
+      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Email", "Name", "Role", "Disabled", "Last sign-in", ""].map((h) => el("th", { text: h })))), rows)));
+  };
+
+  // Teams: groups of users that chats, sessions, chat projects and skills
+  // can be shared with. A team linked to an SSO group gets its members
+  // from sign-ins, so its members can't be edited here.
+  const teamsTab = () => {
+    const rows = el("tbody");
+    const manage = (t) => modal(`Team: ${t.name}`, (close) => {
+      const members = el("ul", { class: "share-list" });
+      const addBox = el("div", {});
+      const err = (e) => toast(errorText(e), "error");
+      async function loadMembers() {
+        let d;
+        try { d = await api("GET", `/v1/admin/teams/${seg(t.id)}`); } catch (e) { members.replaceChildren(el("li", { class: "error", text: errorText(e) })); return; }
+        t = d.team;
+        const linked = !!t.sso_group;
+        addBox.replaceChildren(linked
+          ? el("p", { class: "muted sm", text: `Members come from the SSO group “${t.sso_group}” when they sign in. Unlink the group to add people by hand.` })
+          : form({ class: "share-form" }, async (f) => {
+            await api("POST", `/v1/admin/teams/${seg(t.id)}/members`, { email: f.elements.email.value });
+            f.reset();
+            await loadMembers();
+            await load();
+          }, el("input", { name: "email", type: "email", required: true, maxlength: 320, placeholder: "Email address of a user", "aria-label": "Email address" }),
+          el("button", { type: "submit", class: "btn primary" }, icon("plus"), el("span", { text: "Add" }))));
+        if (!d.members.length) { members.replaceChildren(el("li", { class: "muted sm", text: linked ? "Nobody from this group has signed in yet." : "No members yet." })); return; }
+        members.replaceChildren(...d.members.map((m) => el("li", { class: "share-row" },
+          el("span", { class: "avatar sm", text: (m.name || m.email || "?").slice(0, 1).toUpperCase() }),
+          el("span", { class: "share-who" }, el("span", { text: m.name || m.email }), m.name ? el("span", { class: "muted sm", text: m.email }) : null),
+          m.disabled ? badge("disabled") : null,
+          el("span", { class: "muted sm", text: m.source === "manual" ? `added ${relTime(m.created_at)}` : `from ${m.source.toUpperCase()}` }),
+          linked ? null : el("button", { type: "button", class: "btn sm danger-ghost", text: "Remove", "aria-label": `Remove ${m.email}`, onclick: async () => {
+            try { await api("DELETE", `/v1/admin/teams/${seg(t.id)}/members/${seg(m.user_id)}`); } catch (e) { err(e); }
+            await loadMembers();
+            await load();
+          } }))));
+      }
+      loadMembers();
+      return el("div", {},
+        form({}, async (f) => {
+          const group = f.elements.group.value.trim();
+          if (group !== (t.sso_group || "") && !await confirmDialog(group ? "Link to the SSO group?" : "Unlink the SSO group?",
+            "Every current member is removed. From then on, " + (group ? "people join the team when they sign in with that group." : "you add members by hand."), group ? "Link" : "Unlink")) return;
+          await api("PATCH", `/v1/admin/teams/${seg(t.id)}`, { name: f.elements.tname.value, description: f.elements.desc.value, sso_group: group });
+          toast("Team saved");
+          await loadMembers();
+          await load();
+        }, field("Name", el("input", { name: "tname", required: true, maxlength: 100, value: t.name })),
+        field("Description", el("input", { name: "desc", maxlength: 1000, value: t.description || "" })),
+        field("SSO group", el("input", { name: "group", maxlength: 256, value: t.sso_group || "", placeholder: "Optional: the group name or id your identity provider sends" }),
+          "With a group, members come from sign-ins and can't be edited here."),
+        el("div", { class: "actions" }, el("button", { type: "submit", class: "btn", text: "Save" }))),
+        el("div", { class: "label sm", text: "Members" }), addBox, members);
+    }, { wide: true });
+    async function load() {
+      const ts = await api("GET", "/v1/admin/teams");
+      if (!ts.length) { rows.replaceChildren(el("tr", {}, el("td", { colspan: 4, class: "muted", text: "No teams yet." }))); return; }
+      rows.replaceChildren(...ts.map((t) => el("tr", {},
+        el("td", {}, el("span", { text: t.name }), t.description ? el("div", { class: "muted sm", text: t.description }) : null),
+        el("td", {}, t.sso_group ? el("code", { text: t.sso_group }) : el("span", { class: "muted", text: "Added by hand" })),
+        el("td", { class: "num", text: fmtNum(t.members) }),
+        el("td", { class: "right" },
+          el("button", { type: "button", class: "btn sm", text: "Manage", "aria-label": `Manage ${t.name}`, onclick: () => manage(t) }),
+          el("button", { type: "button", class: "btn sm danger-ghost", text: "Delete", "aria-label": `Delete ${t.name}`, onclick: async () => {
+            if (!await confirmDialog(`Delete ${t.name}?`, "Its members lose access to everything shared with the team. Nothing they own is deleted.", "Delete team", true)) return;
+            try { await api("DELETE", `/v1/admin/teams/${seg(t.id)}`); toast("Team deleted"); } catch (e) { toast(errorText(e), "error"); }
+            await load();
+          } })))));
+    }
+    load().catch((e) => toast(errorText(e), "error"));
+    return el("div", {},
+      el("p", { class: "muted" }, el("span", { text: "People share chats, sessions and chat projects read-only with teams they are in; administrators give skills to teams. " }), helpLink("teams", true)),
+      el("div", { class: "card" }, el("h2", { text: "Add a team" }), form({ class: "inline-form" }, async (f) => {
+        await api("POST", "/v1/admin/teams", { name: f.elements.tname.value, sso_group: f.elements.group.value });
+        f.reset();
+        toast("Team added");
+        await load();
+      }, field("Name", el("input", { name: "tname", required: true, maxlength: 100 })),
+      field("SSO group (optional)", el("input", { name: "group", maxlength: 256 })),
+      el("button", { type: "submit", class: "btn primary", text: "Add team" }))),
+      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, el("th", { text: "Team" }), el("th", { text: "Members from" }), el("th", { class: "num", text: "Members" }), el("th", {}))), rows)));
   };
 
   const auditTab = () => {
@@ -212,6 +328,60 @@ route(/^#\/admin$/, async (_, q) => {
     return el("div", {}, el("p", { class: "muted", text: "Outgoing email for invitations and notifications. Settings come from the server configuration." }), box);
   };
 
+  // Usage tab: tokens (and estimated cost, when models have a price) by
+  // user, model, day or Chat/Code over a range of days.
+  const usageTab = () => {
+    const day = (d) => d.toISOString().slice(0, 10);
+    const now = new Date();
+    const from = el("input", { type: "date", value: day(new Date(now.getTime() - 29 * 864e5)), max: day(now) });
+    const to = el("input", { type: "date", value: day(now), max: day(now) });
+    const opts = (xs) => xs.map(([v, t]) => el("option", { value: v, text: t }));
+    const by = el("select", {}, opts([["user", "User"], ["model", "Model"], ["day", "Day"], ["source", "Chat or Code"]]));
+    const source = el("select", {}, opts([["", "Chat and Code"], ["chat", "Chat only"], ["code", "Code only"]]));
+    const csv = el("a", { class: "btn", download: "" }, icon("download"), el("span", { text: "Download CSV" }));
+    const summary = el("div", { class: "usage-summary" });
+    const box = el("div", {});
+    const params = () => {
+      const p = new URLSearchParams({ from: from.value, to: to.value, by: by.value });
+      if (source.value) p.set("source", source.value);
+      return p;
+    };
+    const money = (n, cur) => `${new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 }).format(n)} ${cur}`;
+    const stat = (label, value) => el("div", { class: "usage-stat" }, el("div", { class: "muted sm", text: label }), el("div", { class: "usage-num", text: value }));
+    const heads = { user: "User", model: "Model", day: "Day", source: "Where" };
+    const labelOf = (b, x) => b === "source" ? ({ chat: "Chat", code: "Code" }[x.key] || x.key) : x.label;
+    async function load() {
+      const p = params();
+      csv.href = `/v1/admin/usage?${p}&format=csv`;
+      box.replaceChildren(el("p", { class: "muted", text: "Loading…" }));
+      try {
+        const r = await api("GET", `/v1/admin/usage?${p}`);
+        const t = r.total;
+        summary.replaceChildren(stat("Requests", fmtNum(t.requests)), stat("Input tokens", fmtNum(t.input_tokens)), stat("Output tokens", fmtNum(t.output_tokens)),
+          r.priced ? stat(t.cost_partial ? "Estimated cost (partial)" : "Estimated cost", money(t.cost || 0, r.currency)) : null);
+        if (!r.rows.length) { box.replaceChildren(el("p", { class: "muted", text: "No usage in this range." })); return; }
+        const most = Math.max(...r.rows.map((x) => x.input_tokens + x.output_tokens), 1);
+        const cols = [heads[r.by], "Requests", "Input", "Output", "Cached input", r.priced ? "Estimated cost" : null, "Share"].filter(Boolean);
+        const rows = r.rows.map((x) => el("tr", {},
+          el("td", {}, r.by === "model" || r.by === "day" ? el("code", { text: x.label }) : el("span", { text: labelOf(r.by, x) })),
+          el("td", { class: "num", text: fmtNum(x.requests) }), el("td", { class: "num", text: fmtNum(x.input_tokens) }), el("td", { class: "num", text: fmtNum(x.output_tokens) }),
+          el("td", { class: "num", text: fmtNum(x.cache_read_tokens) }),
+          r.priced ? el("td", { class: "num", text: x.cost == null ? "—" : money(x.cost, r.currency) + (x.cost_partial ? " *" : "") }) : null,
+          el("td", {}, el("progress", { max: most, value: x.input_tokens + x.output_tokens, "aria-label": "Share of tokens" }))));
+        const notes = [];
+        if (r.priced && r.unpriced_models.length) notes.push(el("p", { class: "muted sm", text: `* Has no price, so not in the cost: ${r.unpriced_models.join(", ")}. Set price on these models in the configuration.` }));
+        if (!r.priced) notes.push(el("p", { class: "muted sm" }, el("span", { text: "Set price on models in the configuration to see estimated costs. " }), helpLink("usage", true)));
+        box.replaceChildren(el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, cols.map((h, i) => el("th", { text: h, class: i > 0 && h !== "Share" ? "num" : "" })))), el("tbody", {}, rows))), ...notes);
+      } catch (e) { box.replaceChildren(el("p", { class: "error", text: errorText(e) })); }
+    }
+    for (const c of [from, to, by, source]) c.addEventListener("change", load);
+    load();
+    return el("div", {},
+      el("p", { class: "muted" }, el("span", { text: "Tokens used in Chat and Code, counted per day (UTC). Costs are estimates from the prices in the configuration. " }), helpLink("usage", true)),
+      el("div", { class: "toolbar" }, field("From", from), field("To", to), field("Group by", by), field("Where", source), csv),
+      summary, box);
+  };
+
   // Models tab: configured providers, and what each one says it serves.
   // Model ids come from the provider, so they are only ever shown as text
   // and quoted as JSON strings (valid YAML) in the snippet.
@@ -260,7 +430,7 @@ route(/^#\/admin$/, async (_, q) => {
   };
 
   setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Administration" }), helpLink("overview", true)), null,
-    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "models", label: "Models", render: modelsTab }, { id: "email", label: "Email", render: emailTab }], q.get("tab") || "users")));
+    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "teams", label: "Teams", render: teamsTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "usage", label: "Usage", render: usageTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "models", label: "Models", render: modelsTab }, { id: "email", label: "Email", render: emailTab }], q.get("tab") || "users")));
 });
 
 export { renderSidebar };

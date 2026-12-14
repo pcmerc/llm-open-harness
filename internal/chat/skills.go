@@ -122,7 +122,7 @@ func (r *Runner) pickSkill(ctx context.Context, req Request, path []*store.ChatM
 		Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.BlockText, Text: b.String()}}}},
 	})
 	if resp != nil {
-		_ = r.Store.AddUsage(context.WithoutCancel(ctx), req.User.ID, resp.Usage.InputTokens+resp.Usage.OutputTokens)
+		_ = r.Store.RecordUsage(context.WithoutCancel(ctx), store.Used(req.User.ID, req.Model.Alias, store.UsageChat, resp.Usage))
 		st.mu.Lock()
 		st.msg.InputTokens += int64(resp.Usage.InputTokens)
 		st.msg.OutputTokens += int64(resp.Usage.OutputTokens)

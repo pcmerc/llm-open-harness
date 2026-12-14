@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -32,6 +33,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/mail"
 	"github.com/pcmerc/llm-open-harness/internal/mcp"
+	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
@@ -209,11 +211,16 @@ func run(cfgPath string, args []string) error {
 		}
 	}
 	srv.StartScheduler(ctx)
+	srv.StartJanitor(ctx)
 	var egressSrv *http.Server
 	if cfg.Sandbox.Network == "proxy" {
 		if egressSrv, err = startEgressProxy(cfg, st, runner, exec, pepper); err != nil {
 			return err
 		}
+	}
+	metricsSrv, err := startMetrics(cfg)
+	if err != nil {
+		return err
 	}
 	hs := &http.Server{
 		Addr:              cfg.Server.Addr,
@@ -252,8 +259,53 @@ func run(cfgPath string, args []string) error {
 	if egressSrv != nil {
 		_ = egressSrv.Shutdown(sctx)
 	}
+	if metricsSrv != nil {
+		_ = metricsSrv.Shutdown(sctx)
+	}
 	srv.Shutdown(sctx)
 	return nil
+}
+
+// startMetrics serves Prometheus metrics on their own address when
+// metrics.enabled is set. It uses the server's TLS certificate when one is
+// configured, so a scrape token is not sent in clear text.
+func startMetrics(cfg *config.Config) (*http.Server, error) {
+	m := cfg.Metrics
+	if !m.Enabled {
+		return nil, nil
+	}
+	v := version.Get()
+	metrics.BuildInfo.Set(1, v.Version, runtime.Version())
+	ln, err := net.Listen("tcp", m.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("metrics: listen on %s: %w", m.Addr, err)
+	}
+	ms := &http.Server{
+		Handler:           metrics.Handler(config.Secret(m.TokenEnv)),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
+	}
+	tlsOn := cfg.Server.TLSCertFile != ""
+	go func() {
+		var err error
+		if tlsOn {
+			err = ms.ServeTLS(ln, cfg.Server.TLSCertFile, cfg.Server.TLSKeyFile)
+		} else {
+			err = ms.Serve(ln)
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("metrics server stopped", "err", err)
+		}
+	}()
+	slog.Info("metrics listening", "addr", m.Addr, "tls", tlsOn, "token", m.TokenEnv != "")
+	if !tlsOn && m.TokenEnv != "" && !isLoopback(m.Addr) {
+		slog.Warn("metrics are served over plain HTTP; the scrape token is not encrypted in transit unless TLS is terminated in front")
+	}
+	return ms, nil
 }
 
 // startEgressProxy serves the sandbox egress proxy (sandbox.network: proxy)

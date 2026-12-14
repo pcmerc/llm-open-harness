@@ -33,7 +33,7 @@ auth:
       client_id: 0oaEXAMPLE
       client_secret_env: OKTA_CLIENT_SECRET
       scopes: [openid, email, profile, groups]
-      groups_claim: groups
+      groups_claim: groups        # also fills teams linked to an SSO group (Admin -> Teams)
       role_mapping: {harness-admins: admin, engineering: operator}
       default_role: ""            # "" = deny users without a mapped group
     - name: entra
@@ -48,6 +48,17 @@ auth:
       client_secret_env: GOOGLE_CLIENT_SECRET
       allowed_domains: [example.com] # Google ID tokens carry no groups
       default_role: viewer
+
+# SCIM 2.0 provisioning at https://<public_url>/scim/v2 (Entra ID, Okta...).
+# The identity provider creates, updates, disables and deletes accounts and
+# keeps teams linked to its groups current. Off by default.
+scim:
+  enabled: false
+  token_env: HARNESS_SCIM_TOKEN   # bearer token, >= 32 chars: openssl rand -hex 32
+  default_role: viewer            # role of accounts SCIM creates
+  # When set, SCIM group changes set the role to the highest mapped role
+  # (group display name or external id -> role).
+  role_mapping: {}
 
 providers:
   - {name: anthropic, type: anthropic, api_key_env: ANTHROPIC_API_KEY}
@@ -77,8 +88,10 @@ models:
   # efforts: levels users may pick in the Effort chip (empty = no chip, no effort sent).
   # default_effort: sent when a session hasn't picked one (empty = the provider's default).
   # List only levels the model accepts; allowed values per provider type are in the admin help.
+  # price: per million tokens, for estimated costs in Admin -> Usage (unset = tokens only).
+  # cache_read and cache_write default to input.
   - {alias: claude, provider: anthropic, model: claude-sonnet-5-5, max_tokens: 8192, context_window: 200000,
-     efforts: [low, medium, high, xhigh, max]}
+     efforts: [low, medium, high, xhigh, max], price: {input: 3, output: 15, cache_read: 0.3, cache_write: 3.75}}
   - {alias: claude-opus, provider: anthropic, model: claude-opus-5-5, max_tokens: 8192, context_window: 200000, allowed_roles: [admin],
      efforts: [low, medium, high, xhigh, max], default_effort: high}
   - {alias: gpt, provider: openai, model: gpt-5, max_tokens: 8192, context_window: 200000,
@@ -293,3 +306,23 @@ skills:
   scripts:                    # let models run skill scripts (.py, .sh, .js)
     enabled: false            # needs sandbox.mode docker|kubernetes|firecracker and network none|proxy
     timeout: 60s
+
+# Prometheus metrics on their own address, never the UI port. No user names,
+# ids, prompts or paths in them. Any address other than loopback needs a token.
+metrics:
+  enabled: false
+  addr: 127.0.0.1:9090
+  # token_env: HARNESS_METRICS_TOKEN   # scrapers send Authorization: Bearer <token> (16+ characters)
+
+usage:
+  currency: USD               # label for estimated costs (models[].price)
+
+# Deleted users are disabled at once and erased after the grace period.
+# The other limits are off (0) by default: nothing is deleted automatically.
+retention:
+  deletion_grace_days: 30
+  chat_days: 0                # delete chats nobody changed for N days
+  session_days: 0             # delete idle coding sessions and their workspaces
+  audit_days: 0               # 0 keeps the audit log; otherwise at least 30
+  usage_days: 0               # delete usage records older than N days
+  interval: 1h                # how often the clean-up runs

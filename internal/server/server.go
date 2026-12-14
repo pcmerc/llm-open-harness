@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/docs"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/mail"
+	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
@@ -42,6 +44,10 @@ type Server struct {
 	Mailer mail.Sender
 	// Chat writes Chat answers; built from Cfg when nil.
 	Chat *chat.Runner
+	// exports limits how often each user exports their data.
+	exports exportGate
+	// clock, when set, replaces time.Now in the janitor (tests).
+	clock func() time.Time
 	// office converts Office 97-2003 uploads with LibreOffice
 	// (chat.attachments.libreoffice); nil when off or not installed.
 	office *docs.Office
@@ -133,6 +139,7 @@ func (s *Server) routes() []route {
 		a("POST", "/auth/logout", "", s.logout),
 		a("GET", "/v1/me", "", s.me),
 		a("GET", "/v1/me/prefs", "", s.getPrefs),
+		a("GET", "/v1/me/export", "", s.exportMe),
 		a("PUT", "/v1/me/prefs", "", s.putPrefs),
 		a("GET", "/v1/me/notifications", "", s.getNotifications),
 		a("PUT", "/v1/me/notifications", "", s.putNotifications),
@@ -198,12 +205,15 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/users", auth.PermUsersManage, s.adminListUsers),
 		a("POST", "/v1/admin/users", auth.PermUsersManage, s.adminCreateUser),
 		a("PATCH", "/v1/admin/users/{id}", auth.PermUsersManage, s.adminUpdateUser),
+		a("DELETE", "/v1/admin/users/{id}", auth.PermUsersManage, s.adminDeleteUser),
+		a("POST", "/v1/admin/users/{id}/restore", auth.PermUsersManage, s.adminRestoreUser),
 		a("GET", "/v1/admin/audit", auth.PermAuditRead, s.adminAudit),
+		a("GET", "/v1/admin/usage", auth.PermUsersManage, s.adminUsage),
 		a("GET", "/v1/admin/providers", auth.PermUsersManage, s.adminProviders),
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
-	}, append(s.chatRoutes(a), s.skillRoutes(a)...)...)
+	}, append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), s.scimRoutes()...)...)
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.
@@ -274,6 +284,16 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		w.Header().Set("X-Request-Id", rid)
 		sw := &statusWriter{ResponseWriter: w, status: 200}
 		next.ServeHTTP(sw, r)
+		// The route pattern, not the path: ids in paths would make a
+		// series per object.
+		route := "unmatched"
+		if _, p, ok := strings.Cut(r.Pattern, " "); ok {
+			route = p
+		} else if r.Pattern != "" {
+			route = r.Pattern
+		}
+		metrics.HTTPRequests.Inc(route, r.Method, strconv.Itoa(sw.status))
+		metrics.HTTPDuration.Since(start, route)
 		// Path only: never log query strings (OIDC codes) or headers (tokens).
 		slog.Info("http", "rid", rid, "method", r.Method, "path", r.URL.Path, "status", sw.status,
 			"dur_ms", time.Since(start).Milliseconds(), "ip", s.clientIP(r))
@@ -311,11 +331,13 @@ func (s *Server) limit(w http.ResponseWriter, r *http.Request, key, retryAfter s
 		if !closed {
 			return true
 		}
+		metrics.RateLimited.Inc("unavailable")
 		w.Header().Set("Retry-After", "30")
 		writeErr(w, 503, "rate limiter unavailable")
 		return false
 	}
 	if !ok {
+		metrics.RateLimited.Inc("limit")
 		if retryAfter != "" {
 			w.Header().Set("Retry-After", retryAfter)
 		}
@@ -408,6 +430,8 @@ func (s *Server) audit(r *http.Request, action, target string, detail any) {
 	actor := ""
 	if p := principal(r); p != nil {
 		actor = p.User.ID
+	} else if strings.HasPrefix(r.URL.Path, "/scim/") {
+		actor = "scim" // the identity provider, authenticated by scim.token_env
 	}
 	if err := s.Store.Audit(context.WithoutCancel(r.Context()), actor, action, target, s.clientIP(r), detail); err != nil {
 		slog.Error("audit write failed", "action", action, "err", err)

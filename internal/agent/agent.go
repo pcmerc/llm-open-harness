@@ -22,6 +22,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/egress"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
+	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
@@ -279,17 +280,21 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		started["web_search"] = true
 	}
 	r.emit(ctx, sessionID, EvRunStarted, started)
+	metrics.RunsActive.Add(1, "code")
 
 	finalStatus := StatusIdle
 	defer func() {
+		outcome := "ok"
 		if err != nil {
-			finalStatus = StatusFailed
+			finalStatus, outcome = StatusFailed, "error"
 			msg := err.Error()
 			if errors.Is(err, context.Canceled) {
-				msg, finalStatus = "run cancelled", StatusIdle
+				msg, finalStatus, outcome = "run cancelled", StatusIdle, "cancelled"
 			}
 			r.emit(ctx, sessionID, EvError, map[string]any{"error": msg})
 		}
+		metrics.RunsActive.Add(-1, "code")
+		metrics.Runs.Inc("code", outcome)
 		_ = r.Store.SetSessionStatus(context.WithoutCancel(ctx), sessionID, finalStatus)
 		r.emit(ctx, sessionID, EvRunFinished, map[string]any{"status": finalStatus})
 	}()
@@ -393,7 +398,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		if err != nil {
 			return fmt.Errorf("model call failed: %w", err)
 		}
-		r.recordUsage(ctx, sessionID, user.ID, resp.Usage)
+		r.recordUsage(ctx, sessionID, user.ID, model.Alias, resp.Usage)
 		if !llm.HasAnswer(resp.Message.Content) {
 			// Keep the turn non-empty even when its reasoning is later dropped.
 			resp.Message.Content = append(resp.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: "(no content)"})
@@ -579,10 +584,10 @@ func (r *Runner) checkBudget(ctx context.Context, userID string) error {
 	return nil
 }
 
-func (r *Runner) recordUsage(ctx context.Context, sessionID, userID string, u llm.Usage) {
+func (r *Runner) recordUsage(ctx context.Context, sessionID, userID, model string, u llm.Usage) {
 	c := context.WithoutCancel(ctx)
 	_ = r.Store.AddSessionUsage(c, sessionID, u.InputTokens, u.OutputTokens)
-	_ = r.Store.AddUsage(c, userID, u.InputTokens+u.OutputTokens)
+	_ = r.Store.RecordUsage(c, store.Used(userID, model, store.UsageCode, u))
 }
 
 func (r *Runner) compact(ctx context.Context, sessionID, userID string, model registry.Model, prevSummary string, conv *loaded) error {
@@ -591,7 +596,7 @@ func (r *Runner) compact(ctx context.Context, sessionID, userID string, model re
 		return errors.New("no safe compaction boundary")
 	}
 	summary, usage, err := summarize(ctx, model.Provider, model.Model, prevSummary, conv.msgs[:cut])
-	r.recordUsage(ctx, sessionID, userID, usage)
+	r.recordUsage(ctx, sessionID, userID, model.Alias, usage)
 	if err != nil {
 		return err
 	}
@@ -641,6 +646,16 @@ func (r *Runner) verify(ctx context.Context, sessionID string, env *tools.Env, c
 
 // executeTool runs one tool call through policy, approvals and the tool itself.
 func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *store.User, env *tools.Env, u llm.ContentBlock, disabled map[string]bool, opts RunOptions) llm.ContentBlock {
+	res := r.execTool(ctx, sess, user, env, u, disabled, opts)
+	_, known := opts.extra[u.ToolName]
+	if !known {
+		_, known = r.Tools.Get(u.ToolName, user.Role)
+	}
+	metrics.ToolCalls.Inc("code", metrics.ToolLabel(u.ToolName, known && !disabled[u.ToolName]), metrics.Outcome(res.IsError))
+	return res
+}
+
+func (r *Runner) execTool(ctx context.Context, sess *store.Session, user *store.User, env *tools.Env, u llm.ContentBlock, disabled map[string]bool, opts RunOptions) llm.ContentBlock {
 	result := llm.ContentBlock{Type: llm.BlockToolResult, ToolUseID: u.ToolUseID}
 	fail := func(msg string) llm.ContentBlock {
 		result.ToolOutput, result.IsError = msg, true

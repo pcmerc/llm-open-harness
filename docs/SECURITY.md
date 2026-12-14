@@ -506,6 +506,54 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * The plan is model output. `update_plan` input is validated (50 steps of up
   to 300 bytes, three statuses), rendered as text, and never executed.
 
+### Teams
+* A team share (`team_shares`) is checked on every request together with
+  shares by name, and gives exactly the same read-only access. Leaving a
+  team, unsharing or deleting the team takes effect on the next request;
+  deleting an item deletes its team shares, and purging a user removes their
+  memberships.
+* People share only with teams they are in; administrators with any. Any
+  other team id answers 404, so team ids and names can't be probed. Only
+  administrators manage teams and give skills to teams, because skills
+  steer every member's models. A chat project shared with a team exposes
+  its instructions and files, never the owner's chats, and members can't
+  start chats in it.
+* A team linked to an SSO group takes its members from the verified ID
+  token's groups claim at each sign-in; hand edits are refused. If Entra ID
+  leaves the claim out because the user has too many groups (`_claim_names`),
+  memberships are left unchanged and a warning is logged, rather than
+  treating the user as in no groups. Group changes apply at the next
+  sign-in; disable the user to cut access at once. Changing a team's group
+  removes every member, so hand-added people never linger in a linked team.
+* Team names and SSO groups are administrative labels and are not
+  encrypted at rest. Membership changes, team shares and SSO syncs are
+  audited (`team.*`).
+
+### SCIM provisioning
+* Off by default; while off, `/scim/v2` answers 404. It is authenticated
+  only by its own bearer token from `scim.token_env` (at least 32
+  characters, checked at start-up), compared in constant time. API keys and
+  session cookies don't work there, and the SCIM token works nowhere else.
+  Failed attempts share a per-IP rate limit, then get 429.
+* The token can create, change, disable and delete accounts, and with
+  `scim.role_mapping` it decides roles, admin included: treat it like an
+  admin credential, serve SCIM over TLS only, and map a group to admin only
+  if that group is as tightly controlled in the identity provider.
+  `auth.bootstrap_admin_emails` always stay admins.
+* `active: false` disables the account and revokes its tokens at once;
+  every role change through SCIM revokes them too. DELETE only schedules
+  deletion (`retention.deletion_grace_days`), so a mistaken deprovisioning
+  can be restored; accounts waiting for deletion are invisible to SCIM.
+* SCIM sees and changes only emails, names, external ids, the active flag
+  and group membership, never chats, sessions or other content. Email
+  changes keep emails unique (409 otherwise); an account already bound to an
+  SSO identity stays bound to it, so changing its email can't hand it to a
+  different identity. Unknown attributes are ignored, filters are limited to
+  `eq`, pages to 200 results, groups to 50,000 members, and group requests
+  to 8 MiB.
+* Every change is audited with the actor `scim` (`scim.*`, `team.sync`,
+  `user.delete` with `via: scim`).
+
 ### Model reasoning
 * Claude's reasoning blocks are stored with the session's messages so they
   can be replayed, but are stripped from `GET /v1/sessions/{id}/messages` and
@@ -595,13 +643,55 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * Anyone who can share a session can make the harness email another user
   (rate-limited as above). The email names neither the sender nor the session.
 
+### Usage and metrics
+* The usage report (`GET /v1/admin/usage`, **Admin → Usage**, `harness usage`)
+  shows per-user token totals and needs `users:manage`. It holds counts only:
+  no prompts, answers or file names. CSV cells that a spreadsheet would run as
+  a formula (starting with `=`, `+`, `-`, `@`, tab or carriage return) are
+  prefixed with `'`.
+* Prometheus metrics are off by default. When on, they listen on
+  `metrics.addr`, apart from the UI and API, and serve only `GET /metrics`.
+  The server refuses to start if that address is reachable from other hosts
+  and `metrics.token_env` is unset; the token must be at least 16 characters
+  and is compared in constant time. With `server.tls_cert_file` set, metrics
+  use TLS too; otherwise terminate TLS in front if the token crosses a network.
+* Metric labels are route patterns (never paths with ids), configured
+  provider names and model ids, tool names and fixed outcome words. Tool names
+  a model made up are counted as `unknown`, and each metric keeps at most
+  2,000 label sets, so neither a model nor a client can grow memory without
+  bound. Metrics never carry user names, emails, ids, prompts or paths.
+
+### Deleting users, export and retention
+* Deleting a user (`DELETE /v1/admin/users/{id}`, `users:manage`) disables the
+  account and revokes its tokens and sign-in sessions in the same request,
+  then stops its running sessions and chats. Admins can't delete themselves.
+  While a deletion is pending the account can't be re-enabled or given a new
+  role; it must be restored first.
+* After the grace period every replica's janitor erases the user's rows and
+  their workspaces and library files on disk. Each step is idempotent, so a
+  purge cut off half way is finished on the next pass. The audit log is kept
+  as the record of what happened; it names the user by id.
+* Removing a coding session now removes its workspace directory too (through
+  `os.Root`, so a crafted id can't reach outside the workspace root).
+* The export (`GET /v1/me/export`) contains only rows the caller owns, read
+  with their own user id; nothing shared with them and no workspace files.
+  Every name in the zip is cleaned (no `..`, slashes, drive letters or control
+  characters), library files are decrypted for the owner only, and
+  formula-like cells in `usage.csv` are prefixed with `'`. One export runs at
+  a time per user and at most one every 5 minutes, which bounds the cost of a
+  stolen session. Each export is audited with counts.
+* Retention limits are off by default. Running sessions, sessions waiting for
+  approval or cancelling, sessions held by a live lease and sessions a
+  schedule runs in are never removed; chats still answering are skipped.
+  `audit_days` can't be under 30, so a mistake can't wipe the recent log.
+
 ### Audit
 Logins (including failures), API key create and revoke, session
 create/update/run/queue/cancel/delete/share/unshare, changes marked reviewed, workspace uploads
 and downloads, approval decisions, policy denials, project, library and
 schedule changes, scheduled runs, sandbox network access, MCP servers that
-connect late, re-encryption runs, notification settings, test emails and
-user changes all go to `audit_log` with
+connect late, re-encryption runs, notification settings, test emails,
+user changes, SCIM provisioning, deletions, purges, data exports and retention clean-ups all go to `audit_log` with
 actor, target, IP and timestamp. The full list is in the admin help.
 
 ## Known limitations / roadmap

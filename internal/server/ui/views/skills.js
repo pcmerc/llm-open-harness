@@ -5,6 +5,7 @@
 
 import { el, icon, api, seg, relTime, fmtSize, form, field, toast, errorText, modal, confirmDialog, emptyState, badge, csrfToken, APIError } from "../lib.js";
 import { state, route, setMain, page, go, canCreate, isAdmin, helpLink } from "../shell.js";
+import { shareDialog } from "./session.js";
 
 const base = () => (location.hash.startsWith("#/chat/") ? "#/chat/skills" : "#/skills");
 
@@ -115,7 +116,7 @@ function skillCard(sk, reload) {
         } }), el("span", {}))),
     el("p", { class: "muted", text: sk.description }),
     el("div", { class: "card-foot" },
-      sk.shared ? badge("shared", "info") : badge("private"),
+      sk.shared ? badge("shared", "info") : sk.team ? badge("your team", "info") : badge("private"),
       sk.source === "github" ? badge("GitHub") : null,
       sk.owner && !mine ? el("span", { class: "muted sm", text: sk.owner }) : null,
       el("span", { class: "muted sm grow", text: `${sk.file_count} file${sk.file_count === 1 ? "" : "s"} · updated ${relTime(sk.updated_at)}` }),
@@ -148,13 +149,13 @@ route(/^#\/(?:chat\/)?skills$/, async (_, q) => {
         mine.length ? el("div", { class: "card-grid" }, mine.map((s) => skillCard(s, reload))) : el("p", { class: "muted", text: "You haven't made any skills." }));
     }
     if (others.length) {
-      body.push(el("h2", { class: "list-heading", text: all ? "Other users'" : "Shared with everyone" }),
+      body.push(el("h2", { class: "list-heading", text: all ? "Other users'" : "Shared with you" }),
         el("div", { class: "card-grid" }, others.map((s) => skillCard(s, reload))));
     }
   }
   const scripts = state.me.skill_scripts ? "Skill scripts run in the sandbox without network." : "Skill scripts don't run on this server; models follow the instructions without them.";
   setMain(page("Skills", actions, picker,
-    el("p", { class: "lead", text: `Instructions your models load when a task calls for them, in Chat and in coding sessions. Start a message with /name to use one directly. Your skills are private until an administrator shares them. ${scripts}` }),
+    el("p", { class: "lead", text: `Instructions your models load when a task calls for them, in Chat and in coding sessions. Start a message with /name to use one directly. Your skills are private until an administrator shares them with everyone or with a team. ${scripts}` }),
     ...body));
 });
 
@@ -172,6 +173,9 @@ route(/^#\/(?:chat\/)?skills\/([0-9a-f]{32})$/, async ([id]) => {
   };
   const actions = [helpLink("skills"),
     el("a", { class: "btn", href: `/v1/skills/${seg(id)}/export`, download: `${sk.name}.zip` }, icon("download"), el("span", { text: "Export" })),
+    isAdmin() ? el("button", { type: "button", class: "btn", title: "Give this skill to teams", onclick: () => shareDialog(`/v1/skills/${seg(id)}`, { people: false, allTeams: true, title: "Share skill with teams",
+      text: "Members of the teams you add can use this skill in Chat and coding sessions, and read its files. They can turn it off for themselves but not change it." }) },
+    icon("users"), el("span", { text: "Teams" })) : null,
     canEdit ? el("button", { type: "button", class: "btn", onclick: async () => { if (await skillDialog(sk, d.instructions)) go(`${base()}/${seg(id)}`); } }, icon("edit"), el("span", { text: "Edit" })) : null,
     canEdit ? el("button", { type: "button", class: "btn danger", onclick: async () => {
       if (!await confirmDialog("Delete skill", `Delete ${sk.name}?${sk.shared ? " It is shared, so it goes away for everyone." : ""}`, "Delete", true)) return;
@@ -179,7 +183,7 @@ route(/^#\/(?:chat\/)?skills\/([0-9a-f]{32})$/, async ([id]) => {
     } }, icon("trash"), el("span", { text: "Delete" })) : null];
   setMain(page(el("div", { class: "title-back" }, el("a", { class: "icon-btn", href: base(), title: "All skills", "aria-label": "All skills" }, icon("left")), el("h1", {}, el("code", { text: sk.name }))), actions,
     el("p", { class: "lead", text: sk.description }),
-    el("div", { class: "card-foot" }, sk.shared ? badge("shared with everyone", "info") : badge("private"), sk.enabled ? null : badge("off", "warn"),
+    el("div", { class: "card-foot" }, sk.shared ? badge("shared with everyone", "info") : sk.team ? badge("shared with your team", "info") : badge("private"), sk.enabled ? null : badge("off", "warn"),
       sk.off ? badge("off for you", "warn") : null, sk.scripts ? badge(`${sk.scripts} script${sk.scripts === 1 ? "" : "s"}`, state.me.skill_scripts ? "info" : "") : null,
       el("span", { class: "muted sm", text: `${sourceText(sk)} · ${fmtSize(sk.size)} · updated ${relTime(sk.updated_at)}${sk.owner ? ` · owner ${sk.owner}` : ""}` })),
     el("div", { class: "card" }, el("h2", { text: "Instructions" }), el("pre", { class: "prompt-preview", text: d.instructions })),

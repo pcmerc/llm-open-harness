@@ -146,7 +146,7 @@ func (r *Runner) describe(ctx context.Context, req Request, path []*store.ChatMe
 func (r *Runner) readFile(ctx context.Context, req Request, a *store.ChatAttachment, st *turnState) (string, int, error) {
 	d := r.Vision
 	count := func(u llm.Usage) {
-		_ = r.Store.AddUsage(context.WithoutCancel(ctx), req.User.ID, u.InputTokens+u.OutputTokens)
+		_ = r.Store.RecordUsage(context.WithoutCancel(ctx), store.Used(req.User.ID, d.Model.Alias, store.UsageChat, u))
 		st.mu.Lock()
 		st.msg.InputTokens += int64(u.InputTokens)
 		st.msg.OutputTokens += int64(u.OutputTokens)

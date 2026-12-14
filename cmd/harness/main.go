@@ -59,7 +59,12 @@ Workspace files:
 Keys & admin:
   harness keys [create NAME [-ttl-days N] | revoke ID]
   harness users | harness user-add EMAIL ROLE | harness user-set ID [-role R] [-disabled true|false]
+  harness user-delete ID | harness user-restore ID   disable now, delete after the grace period / undo
   harness audit
+  harness usage [-from DAY] [-to DAY] [-by user|model|day|source] [-source chat|code] [-user ID] [-model ALIAS] [-csv]
+
+Your data:
+  harness export [FILE.zip]                      download everything you own (never overwrites)
 
 Other:
   harness version                                print the CLI version
@@ -312,6 +317,14 @@ func dispatch(cl *client, cmd string, args []string) error {
 			return err
 		}
 		printJSON(v)
+	case "usage":
+		return usageCmd(cl, args)
+	case "export":
+		return exportCmd(cl, args)
+	case "user-delete":
+		return userDeleteCmd(cl, args)
+	case "user-restore":
+		return userRestoreCmd(cl, args)
 	case "audit":
 		var v any
 		if err := cl.do("GET", "/v1/admin/audit", nil, &v); err != nil {

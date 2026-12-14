@@ -28,6 +28,7 @@ type skillResp struct {
 	Off     bool   `json:"off"`
 	Owner   string `json:"owner"`
 	Scripts int    `json:"scripts"`
+	Team    bool   `json:"team"`
 }
 
 func skillZip(t *testing.T, files map[string]string) []byte {

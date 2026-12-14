@@ -51,6 +51,79 @@ type Config struct {
 	// Skills are reusable instructions that models load when a task
 	// calls for them, in Chat and in coding sessions.
 	Skills Skills `yaml:"skills"`
+	// Metrics serves Prometheus metrics on a separate address. Off by default.
+	Metrics Metrics `yaml:"metrics"`
+	// Usage sets how token usage is reported to administrators.
+	Usage Usage `yaml:"usage"`
+	// Retention deletes old data automatically and sets how long a
+	// deleted account can be restored. Every rule is off by default.
+	Retention Retention `yaml:"retention"`
+	// SCIM lets an identity provider create, update and deactivate users
+	// and fill teams through SCIM 2.0 at /scim/v2. Off by default.
+	SCIM SCIM `yaml:"scim"`
+}
+
+// SCIM configures SCIM 2.0 provisioning.
+type SCIM struct {
+	Enabled bool `yaml:"enabled"`
+	// TokenEnv names the environment variable holding the bearer token the
+	// identity provider sends (at least 32 characters). Required.
+	TokenEnv string `yaml:"token_env"`
+	// DefaultRole is the role of users SCIM creates. Default viewer.
+	DefaultRole string `yaml:"default_role"`
+	// RoleMapping maps SCIM group display names (or external ids) to
+	// roles; the highest wins, else DefaultRole. When set, a user's role
+	// follows their SCIM groups.
+	RoleMapping map[string]string `yaml:"role_mapping"`
+}
+
+// Retention configures automatic deletion. A day count of 0 keeps data
+// forever.
+type Retention struct {
+	// DeletionGraceDays is how long an account an administrator deleted
+	// stays disabled, and can be restored, before its data is purged.
+	// Default 30.
+	DeletionGraceDays int `yaml:"deletion_grace_days"`
+	// ChatDays deletes chats not used for this many days.
+	ChatDays int `yaml:"chat_days"`
+	// SessionDays deletes idle coding sessions, with their workspaces, not
+	// used for this many days. Sessions a schedule continues are kept.
+	SessionDays int `yaml:"session_days"`
+	// AuditDays deletes audit entries older than this. At least 30.
+	AuditDays int `yaml:"audit_days"`
+	// UsageDays deletes usage records older than this.
+	UsageDays int `yaml:"usage_days"`
+	// Interval is how often the cleanup runs. Default 1h.
+	Interval time.Duration `yaml:"interval"`
+}
+
+// Metrics serves Prometheus metrics. They never name users: labels are
+// route patterns, provider, model and tool names and outcomes.
+type Metrics struct {
+	Enabled bool `yaml:"enabled"`
+	// Addr is where /metrics listens, apart from the UI and API. Default
+	// 127.0.0.1:9090. Any address other than loopback needs token_env.
+	Addr string `yaml:"addr"`
+	// TokenEnv names an environment variable holding a bearer token that
+	// scrapers must send. When set, the variable must not be empty.
+	TokenEnv string `yaml:"token_env"`
+}
+
+// Usage configures the admin usage report.
+type Usage struct {
+	// Currency labels the estimated costs worked out from models' price.
+	// Default USD.
+	Currency string `yaml:"currency"`
+}
+
+// Price is what a model costs per million tokens, for cost estimates in the
+// usage report. Input is charged for uncached input tokens; cache_read and
+// cache_write default to input when unset.
+type Price struct {
+	Input      float64  `yaml:"input"`
+	Output     float64  `yaml:"output"`
+	CacheRead  *float64 `yaml:"cache_read"`
+	CacheWrite *float64 `yaml:"cache_write"`
 }
 
 // Chat configures the chat harness.
@@ -372,6 +445,9 @@ type ModelConfig struct {
 	// ("image", "pdf"). Unset uses the provider type's default
 	// (DefaultAttachments); an empty list turns attachments off.
 	Attachments *[]string `yaml:"attachments"`
+	// Price per million tokens, for estimated costs in the usage report.
+	// Unset shows tokens only.
+	Price *Price `yaml:"price"`
 }
 
 // attachmentKinds lists, per provider type, the file kinds its adapter can
@@ -637,6 +713,21 @@ func (c *Config) applyDefaults() {
 	if c.Database.Driver == "" {
 		c.Database.Driver = "sqlite"
 	}
+	if c.Metrics.Addr == "" {
+		c.Metrics.Addr = "127.0.0.1:9090"
+	}
+	if c.Usage.Currency == "" {
+		c.Usage.Currency = "USD"
+	}
+	if c.Retention.DeletionGraceDays == 0 {
+		c.Retention.DeletionGraceDays = 30
+	}
+	if c.SCIM.DefaultRole == "" {
+		c.SCIM.DefaultRole = "viewer"
+	}
+	if c.Retention.Interval == 0 {
+		c.Retention.Interval = time.Hour
+	}
 	if c.Database.DSN == "" && c.Database.Driver == "sqlite" {
 		c.Database.DSN = "file:harness.db"
 	}
@@ -825,6 +916,9 @@ func (c *Config) Validate() error {
 	if err := c.validateSkills(); err != nil {
 		return err
 	}
+	if err := c.validateMetrics(); err != nil {
+		return err
+	}
 	if h := c.Agent.ToolOutputHistory; h.KeepTurns < 1 || h.MinBytes < 0 {
 		return fmt.Errorf("config: agent.tool_output_history needs keep_turns >= 1 and min_bytes >= 0")
 	}
@@ -936,6 +1030,22 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
+	if sc := c.SCIM; sc.Enabled {
+		if sc.TokenEnv == "" {
+			return fmt.Errorf("config: scim.enabled needs scim.token_env")
+		}
+		if len(Secret(sc.TokenEnv)) < 32 {
+			return fmt.Errorf("config: scim.token_env names %s, which must hold a token of at least 32 characters", sc.TokenEnv)
+		}
+	}
+	if !validRoles[c.SCIM.DefaultRole] {
+		return fmt.Errorf("config: scim.default_role %q is not a role", c.SCIM.DefaultRole)
+	}
+	for g, r := range c.SCIM.RoleMapping {
+		if !validRoles[r] {
+			return fmt.Errorf("config: scim.role_mapping: group %q maps to unknown role %q", g, r)
+		}
+	}
 	if len(c.Auth.OIDC) > 0 && c.Server.PublicURL == "" {
 		return fmt.Errorf("config: server.public_url is required for OIDC redirects")
 	}
@@ -981,6 +1091,9 @@ func (c *Config) validateEnvNames() error {
 	if err := check("rate_limit.redis_url_env", c.RateLimit.RedisURLEnv); err != nil {
 		return err
 	}
+	if err := check("scim.token_env", c.SCIM.TokenEnv); err != nil {
+		return err
+	}
 	if err := check("sandbox.kubernetes.token_env", c.Sandbox.Kubernetes.TokenEnv); err != nil {
 		return err
 	}
@@ -1000,6 +1113,9 @@ func (c *Config) validateEnvNames() error {
 	if err := check("encryption.key_env", c.Encryption.KeyEnv); err != nil {
 		return err
 	}
+	if err := check("metrics.token_env", c.Metrics.TokenEnv); err != nil {
+		return err
+	}
 	e := c.Encryption
 	if len(e.PreviousKeyEnvs) > 0 && e.KeyEnv == "" {
 		return fmt.Errorf("config: encryption.previous_key_envs requires encryption.key_env")
@@ -1016,6 +1132,66 @@ func (c *Config) validateEnvNames() error {
 		}
 		if n == e.KeyEnv || slices.Contains(e.PreviousKeyEnvs[:i], n) {
 			return fmt.Errorf("config: encryption.previous_key_envs[%d] repeats %s", i, n)
+		}
+	}
+	return nil
+}
+
+// validateMetrics checks the metrics listener and model prices. A metrics
+// address reachable from other hosts must be protected by a token.
+func (c *Config) validateMetrics() error {
+	m := c.Metrics
+	if m.Enabled {
+		host, _, err := net.SplitHostPort(m.Addr)
+		if err != nil {
+			return fmt.Errorf("config: metrics.addr must be host:port: %w", err)
+		}
+		if m.Addr == c.Server.Addr {
+			return fmt.Errorf("config: metrics.addr must differ from server.addr")
+		}
+		ip := net.ParseIP(host)
+		loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+		if !loopback && m.TokenEnv == "" {
+			return fmt.Errorf("config: metrics.addr %q is reachable from other hosts; set metrics.token_env or listen on 127.0.0.1", m.Addr)
+		}
+		if m.TokenEnv != "" && len(Secret(m.TokenEnv)) < 16 {
+			return fmt.Errorf("config: metrics.token_env names %s, which must hold a token of at least 16 characters", m.TokenEnv)
+		}
+	}
+	r := c.Retention
+	if r.DeletionGraceDays < 1 || r.DeletionGraceDays > 365 {
+		return fmt.Errorf("config: retention.deletion_grace_days must be between 1 and 365")
+	}
+	for name, d := range map[string]int{"chat_days": r.ChatDays, "session_days": r.SessionDays, "usage_days": r.UsageDays, "audit_days": r.AuditDays} {
+		if d < 0 || d > 36500 {
+			return fmt.Errorf("config: retention.%s must be between 0 (keep) and 36500", name)
+		}
+	}
+	if r.AuditDays > 0 && r.AuditDays < 30 {
+		return fmt.Errorf("config: retention.audit_days must be 0 (keep) or at least 30")
+	}
+	if r.Interval < time.Minute || r.Interval > 24*time.Hour {
+		return fmt.Errorf("config: retention.interval must be between 1m and 24h")
+	}
+	if len(c.Usage.Currency) > 8 || strings.ContainsFunc(c.Usage.Currency, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return fmt.Errorf("config: usage.currency must be a short label such as USD")
+	}
+	for _, mc := range c.Models {
+		p := mc.Price
+		if p == nil {
+			continue
+		}
+		vals := []float64{p.Input, p.Output}
+		if p.CacheRead != nil {
+			vals = append(vals, *p.CacheRead)
+		}
+		if p.CacheWrite != nil {
+			vals = append(vals, *p.CacheWrite)
+		}
+		for _, v := range vals {
+			if v < 0 || v > 1e6 || v != v {
+				return fmt.Errorf("config: models %q: price values must be between 0 and 1000000 per million tokens", mc.Alias)
+			}
 		}
 	}
 	return nil

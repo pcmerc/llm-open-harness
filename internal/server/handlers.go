@@ -19,6 +19,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
+	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -80,6 +81,10 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.Audit(r.Context(), res.User.ID, "auth.sso_login", res.User.ID, s.clientIP(r), nil)
+	if len(res.TeamsAdded)+len(res.TeamsRemoved) > 0 {
+		_ = s.Store.Audit(r.Context(), res.User.ID, "team.sync", res.User.ID, s.clientIP(r),
+			map[string]any{"source": store.TeamSourceSSO, "added": res.TeamsAdded, "removed": res.TeamsRemoved})
+	}
 	if res.CLIPort == auth.WebLogin {
 		s.finishWebOIDC(w, r, q.Get("state"), res)
 		return
@@ -133,7 +138,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	used, _ := s.Store.UsageToday(r.Context(), p.User.ID)
 	writeJSON(w, 200, map[string]any{"user": p.User, "auth": p.TokenKind, "tokens_used_today": used,
 		"tokens_per_day": s.Cfg.RateLimit.TokensPerDay, "chat": !s.Cfg.Chat.Disabled, "skills": !s.Cfg.Skills.Disabled,
-		"skill_scripts": s.skillScripts != nil, "skills_github": !s.Cfg.Skills.Disabled && !s.Cfg.Skills.GitHub.Disabled})
+		"skill_scripts": s.skillScripts != nil, "skills_github": !s.Cfg.Skills.Disabled && !s.Cfg.Skills.GitHub.Disabled,
+		// Users see how long their chats and sessions are kept (0 = kept).
+		"retention": map[string]int{"chat_days": s.Cfg.Retention.ChatDays, "session_days": s.Cfg.Retention.SessionDays}})
 }
 
 // ---------- models ----------
@@ -351,9 +358,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	if s.Runner.Changes != nil {
-		_ = s.Runner.Changes.Remove(sess.ID)
-	}
+	s.removeWorkspace(sess.ID)
 	s.audit(r, "session.delete", sess.ID, nil)
 	w.WriteHeader(204)
 }
@@ -438,11 +443,13 @@ func (s *Server) launchRun(sess *store.Session, owner *store.User, text string, 
 	if err != nil {
 		slog.Warn("concurrency limiter unavailable", "err", err)
 		if s.Cfg.RateLimit.FailsClosed() {
+			metrics.RateLimited.Inc("unavailable")
 			return errLimiterDown
 		}
 		release, ok = func() {}, true
 	}
 	if !ok {
+		metrics.RateLimited.Inc("concurrent_runs")
 		return errTooManyRuns
 	}
 	lease, err := s.Runner.Start(ctx, sess.ID)
@@ -713,6 +720,10 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	if u.ID == p.User.ID {
 		writeErr(w, 400, "admins cannot change their own role or status")
+		return
+	}
+	if u.DeleteAfter != nil {
+		writeErr(w, 409, "this account is scheduled for deletion; restore it first")
 		return
 	}
 	revoke := false

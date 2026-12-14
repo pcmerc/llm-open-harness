@@ -62,8 +62,17 @@ func (s *Store) ListChatShares(ctx context.Context, chatID string) ([]Share, err
 	return out, rows.Err()
 }
 
-// IsChatSharedWith reports whether chatID is shared with userID.
+// IsChatSharedWith reports whether chatID is shared with userID, by name
+// or through a team they are in.
 func (s *Store) IsChatSharedWith(ctx context.Context, chatID, userID string) (bool, error) {
+	if ok, err := s.IsChatSharedWithUser(ctx, chatID, userID); ok || err != nil {
+		return ok, err
+	}
+	return s.IsTeamShared(ctx, ShareChat, chatID, userID)
+}
+
+// IsChatSharedWithUser reports whether chatID is shared with userID by name.
+func (s *Store) IsChatSharedWithUser(ctx context.Context, chatID, userID string) (bool, error) {
 	var one int
 	err := s.queryRow(ctx, `SELECT 1 FROM chat_shares WHERE chat_id=? AND user_id=?`, chatID, userID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -72,15 +81,16 @@ func (s *Store) IsChatSharedWith(ctx context.Context, chatID, userID string) (bo
 	return err == nil, err
 }
 
-// ListChatsSharedWith lists chats other users have shared with userID,
-// most recently updated first.
+// ListChatsSharedWith lists chats other users have shared with userID, by
+// name or with one of their teams, most recently updated first.
 func (s *Store) ListChatsSharedWith(ctx context.Context, userID string, limit int) ([]*Chat, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	rows, err := s.query(ctx, `SELECT `+prefixed("c.", chatCols)+` FROM chats c
-		JOIN chat_shares sh ON sh.chat_id = c.id
-		WHERE sh.user_id=? ORDER BY c.updated_at DESC LIMIT ?`, userID, limit)
+		WHERE c.user_id<>? AND (EXISTS (SELECT 1 FROM chat_shares sh WHERE sh.chat_id = c.id AND sh.user_id=?)
+			OR `+teamShared(ShareChat, "c.id")+`)
+		ORDER BY c.updated_at DESC LIMIT ?`, userID, userID, userID, limit)
 	if err != nil {
 		return nil, err
 	}

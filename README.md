@@ -22,6 +22,10 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, and model access by role. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
 | **Attachments and web search in Code** | Files attached with the paper clip are saved in the workspace and given to the agent with the message: a document's text (PDF, Office, OpenDocument, RTF, EPUB, email, text), pictures for models that see them, or a vision model's description for those that don't. With `agent.web_search: true` the agent gets a `web_search` tool for messages sent with **Search** on (off by default, since queries leave the server even when the sandbox has no network). |
+| **Usage and metrics** | Tokens are counted per user, day, model and Chat/Code. **Admin → Usage** (and `harness usage`) shows them by user, model, day or source, with CSV export and estimated costs from per-model prices. Optional Prometheus metrics (requests, latency, model tokens, tool calls, runs, rate limiting, email) on a separate address, with no user data in them. |
+| **Teams** | Administrators group users into teams, by hand or linked to an SSO group so members follow sign-ins (or SCIM). People share chats, sessions and chat projects read-only with their teams; administrators give skills to teams. |
+| **SCIM provisioning** | Optional SCIM 2.0 at `/scim/v2`: Entra ID, Okta and other identity providers create, update, disable and delete accounts and keep teams in step with their groups; group-to-role mapping optional. |
+| **Your data and retention** | Users download everything they own as one zip (**Your data** in the account menu, `harness export`). Deleting a user disables them at once and erases their data after a grace period, with **Restore** until then. Optional retention limits delete idle chats and coding sessions, old audit entries and old usage records. |
 | **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Skills, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
 | **Chat** | A second harness on the same server and models: a conversation UI (switch with the Chat / Code icons at the top of the sidebar) with Markdown answers, web search on request (SearXNG, Brave or Tavily, for every model), attachments (documents such as PDF, Word, Excel and PowerPoint, old and new, OpenDocument, RTF, EPUB, Outlook .msg and text are read for every model and cut to the best-matching passages when long; images for models that see them, or read by a configured vision model such as gemma3 for text-only models, which also reads scanned PDFs), edit and regenerate with kept versions (‹ 2/3 ›), reading the web pages you link with any model, local or cloud (SSRF-safe; models with tool calling can also read pages on request, with your approval for links you didn't give), chat projects with instructions and knowledge files, and memory that every model uses (you save memories, or a model with tool calling proposes them). Chats are private to their owner, who can share one read-only with named users; Search covers your chats' titles and message text. |
 | **Skills** | Reusable instructions (a `SKILL.md` with optional references, templates and scripts, the format Claude Code uses) that models load when a task calls for them, in Chat and in coding sessions, with every model: models with tool calling load them themselves, others get the one you start with `/name` or that one short extra call picks. Write or import (zip) your own, private until an administrator shares them; administrators install them from GitHub at a pinned commit. Bundled scripts run only when turned on, in the sandbox without network. |
@@ -306,6 +310,66 @@ waits for their approval, a scheduled task fails, or someone shares a session
 or a chat with them. Emails say only what happened and link back to the server. See
 [docs/SECURITY.md](docs/SECURITY.md#email-notifications).
 
+## Usage and metrics
+
+Every model request in Chat and Code is counted per user, day (UTC), model and
+where it was spent. **Admin → Usage** shows the totals by user, model, day or
+Chat/Code over a range of days, and downloads them as CSV; `harness usage`
+prints the same. Give models a `price` per million tokens to see estimated
+costs:
+
+```yaml
+models:
+  - alias: claude
+    provider: anthropic
+    model: claude-sonnet-5-5
+    price: {input: 3, output: 15, cache_read: 0.3, cache_write: 3.75}
+usage:
+  currency: USD
+```
+
+Prometheus metrics are off by default. When on, `/metrics` is served on its
+own address, never on the UI port. Any address other than loopback needs a
+scrape token:
+
+```yaml
+metrics:
+  enabled: true
+  addr: 0.0.0.0:9090
+  token_env: HARNESS_METRICS_TOKEN   # scrapers send Authorization: Bearer <token>
+```
+
+Metrics cover API requests by route, model requests, latency and tokens by
+provider and model, tool calls, runs, rate-limit refusals and emails. They
+never name users or include ids, prompts or paths. The full list is in the
+admin help (**Usage and metrics**).
+
+## Data export, deleting users and retention
+
+Every user can download what they own (account and settings, chats with their
+files, chat projects, memories, coding-session transcripts, projects,
+schedules, library, own skills and token usage) as a zip from **Your data** in
+the account menu, with `harness export`, or from `GET /v1/me/export`.
+Workspace files and content shared with them aren't included.
+
+**Admin → Users → Delete** (`harness user-delete ID`) disables the account and
+revokes its keys at once, stops its running work, and erases its data from the
+database and disk after `retention.deletion_grace_days` (default 30).
+**Restore** (`harness user-restore ID`) cancels it until then. Skills the user
+shared with everyone pass to the deleting admin. The audit log is kept.
+
+Nothing else is deleted automatically unless you set a limit:
+
+```yaml
+retention:
+  deletion_grace_days: 30
+  chat_days: 365        # chats nobody changed for a year
+  session_days: 90      # idle coding sessions, with their workspaces
+  audit_days: 730       # 0 keeps them; otherwise at least 30
+  usage_days: 400
+  interval: 1h
+```
+
 ## Streaming and prompt caching
 
 Model output streams to the CLI and web UI as `assistant_delta` events while
@@ -417,6 +481,28 @@ Configure `auth.oidc` and `server.public_url`, and register
 ```bash
 harness login -server https://harness.example.com -provider okta
 ```
+
+### Teams
+
+**Admin → Teams** groups users. Add members by email, or give the team an SSO
+group: its members are then the people whose sign-in carries that group in
+`groups_claim`, updated at each sign-in. People share chats, coding sessions
+and chat projects read-only with teams they are in, from the same Share
+dialog; administrators give skills to teams from the skill's **Teams** button.
+Leaving a team, unsharing or deleting the team ends access at once.
+
+### SCIM provisioning
+
+Set `scim.enabled: true` and `scim.token_env` (a variable holding a random
+token of at least 32 characters), then point the identity provider's SCIM app
+at `https://<server.public_url>/scim/v2` with that token as the bearer token.
+The provider then creates accounts (with `scim.default_role`, default
+viewer), updates their email and name, disables them (`active: false` signs
+them out at once) and deletes them (scheduled with the usual grace period,
+restorable until the purge). Its groups fill teams whose SSO group equals the
+group's display name or external id; with SCIM on, sign-ins no longer change
+teams. With `scim.role_mapping`, group changes also set the user's role to the
+highest mapped role. Admin → Users marks SCIM-managed accounts with a badge.
 
 ## API sketch
 

@@ -682,11 +682,38 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
 
 // ---------- share dialog ----------
 
-// shareDialog manages read-only shares of a session or a chat (base is its
-// API path). opts.title and opts.text describe what people get.
+// shareDialog manages read-only shares of a session, chat, chat project
+// or skill (base is its API path): with people by email and with teams.
+// opts.title and opts.text describe what people get; opts.people false
+// leaves out sharing by email; opts.allTeams lists every team (for
+// administrators) instead of the caller's own.
 export async function shareDialog(base, opts = {}) {
+  const people = opts.people !== false;
   const list = el("ul", { class: "share-list" });
+  const teamList = el("ul", { class: "share-list" });
+  const teamPick = el("select", { name: "team", required: true, "aria-label": "Team" });
+  const teamBox = el("div", { hidden: true });
+  async function loadTeams() {
+    let mine, sh;
+    try {
+      [mine, sh] = await Promise.all([api("GET", opts.allTeams ? "/v1/admin/teams" : "/v1/me/teams"), api("GET", `${base}/team-shares`)]);
+    } catch (e) { teamBox.hidden = false; teamList.replaceChildren(el("li", { class: "error", text: errorText(e) })); return; }
+    teamBox.hidden = !mine.length && !sh.length;
+    const shared = new Set(sh.map((x) => x.team_id));
+    const left = mine.filter((t) => !shared.has(t.id));
+    teamPick.replaceChildren(...left.map((t) => el("option", { value: t.id, text: `${t.name} (${t.members} ${t.members === 1 ? "person" : "people"})` })));
+    teamPick.closest("form").hidden = !left.length;
+    if (!sh.length) { teamList.replaceChildren(el("li", { class: "muted sm", text: "Not shared with a team yet." })); return; }
+    teamList.replaceChildren(...sh.map((x) => el("li", { class: "share-row" },
+      el("span", { class: "avatar sm" }, icon("users")),
+      el("span", { class: "share-who" }, el("span", { text: x.team_name }), el("span", { class: "muted sm", text: `${x.members} ${x.members === 1 ? "person" : "people"}` })),
+      el("span", { class: "muted sm", text: `added ${relTime(x.created_at)}` }),
+      el("button", { type: "button", class: "btn sm danger-ghost", text: "Remove", "aria-label": `Stop sharing with ${x.team_name}`, onclick: async () => {
+        try { await api("DELETE", `${base}/team-shares/${seg(x.team_id)}`); loadTeams(); } catch (e) { toast(errorText(e), "error"); }
+      } }))));
+  }
   async function load() {
+    if (!people) return;
     let sh;
     try { sh = await api("GET", `${base}/shares`); } catch (e) { list.replaceChildren(el("li", { class: "error", text: errorText(e) })); return; }
     if (!sh.length) { list.replaceChildren(el("li", { class: "muted sm", text: "Not shared with anyone yet." })); return; }
@@ -698,15 +725,24 @@ export async function shareDialog(base, opts = {}) {
         try { await api("DELETE", `${base}/shares/${seg(x.user_id)}`); load(); } catch (e) { toast(errorText(e), "error"); }
       } }))));
   }
+  teamBox.append(
+    el("div", { class: "label sm", text: "Teams" }),
+    form({ class: "share-form" }, async () => {
+      try { await api("POST", `${base}/team-shares`, { team_id: teamPick.value }); loadTeams(); toast("Shared with the team"); }
+      catch (e) { toast(errorText(e), "error"); }
+    }, teamPick, el("button", { type: "submit", class: "btn primary" }, icon("users"), el("span", { text: "Share with team" }))),
+    teamList);
   load();
+  loadTeams();
   await modal(opts.title || "Share session", () => el("div", {},
-    el("p", { class: "muted", text: opts.text || "People you add can read this session: the transcript, plan, changes and outputs. They can't send messages, approve tool calls, change settings, see your private instructions or download workspace files." }),
-    form({ class: "share-form" }, async (f) => {
+    el("p", { class: "muted", text: opts.text || "People and teams you add can read this session: the transcript, plan, changes and outputs. They can't send messages, approve tool calls, change settings, see your private instructions or download workspace files." }),
+    people ? form({ class: "share-form" }, async (f) => {
       try { await api("POST", `${base}/shares`, { email: f.elements.email.value }); f.reset(); load(); toast("Shared"); }
       catch (e) { toast(errorText(e), "error"); }
     }, el("input", { name: "email", type: "email", required: true, maxlength: 320, placeholder: "Email address of a user on this server", "aria-label": "Email address", autofocus: true }),
-    el("button", { type: "submit", class: "btn primary" }, icon("share"), el("span", { text: "Share" }))),
-    el("div", { class: "label sm", text: "Shared with" }), list));
+    el("button", { type: "submit", class: "btn primary" }, icon("share"), el("span", { text: "Share" }))) : null,
+    people ? el("div", { class: "label sm", text: "Shared with" }) : null, people ? list : null,
+    teamBox));
 }
 
 function safeParse(s) { try { return JSON.parse(s); } catch (_) { return s; } }

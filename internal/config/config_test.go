@@ -430,3 +430,70 @@ func TestSkillsConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsAndUsageConfig(t *testing.T) {
+	c, err := Parse([]byte("{}"))
+	if err != nil || c.Metrics.Enabled || c.Metrics.Addr != "127.0.0.1:9090" || c.Usage.Currency != "USD" {
+		t.Fatalf("defaults: %+v %+v %v", c.Metrics, c.Usage, err)
+	}
+	t.Setenv("METRICS_TOKEN", "0123456789abcdef0123")
+	t.Setenv("SHORT_TOKEN", "short")
+	for _, y := range []string{
+		"metrics: {enabled: true}",
+		"metrics: {enabled: true, addr: 'localhost:9100'}",
+		"metrics: {enabled: true, addr: '[::1]:9100'}",
+		"metrics: {enabled: true, addr: ':9090', token_env: METRICS_TOKEN}",
+		"metrics: {addr: ':9090'}", // off: not checked
+		"usage: {currency: EUR}",
+		"models: [{alias: a, provider: p, model: m, price: {input: 3, output: 15, cache_read: 0.3, cache_write: 0}}]",
+	} {
+		if _, err := Parse([]byte(y)); err != nil && !strings.Contains(err.Error(), "provider") {
+			t.Errorf("%s: %v", y, err)
+		}
+	}
+	for name, y := range map[string]string{
+		"open address, no token": "metrics: {enabled: true, addr: '0.0.0.0:9090'}",
+		"all interfaces":         "metrics: {enabled: true, addr: ':9090'}",
+		"token missing":          "metrics: {enabled: true, addr: ':9090', token_env: NOT_SET_ANYWHERE_X}",
+		"token too short":        "metrics: {enabled: true, token_env: SHORT_TOKEN}",
+		"secret pasted":          "metrics: {enabled: true, token_env: 'abc-123!'}",
+		"same as server":         "server: {addr: '127.0.0.1:9090'}\nmetrics: {enabled: true}",
+		"no port":                "metrics: {enabled: true, addr: '127.0.0.1'}",
+		"bad currency":           "usage: {currency: \"US\\nD\"}",
+		"negative price":         "models: [{alias: a, provider: p, model: m, price: {input: -1, output: 1}}]",
+	} {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestSCIMConfig(t *testing.T) {
+	c, err := Parse([]byte("{}"))
+	if err != nil || c.SCIM.Enabled || c.SCIM.DefaultRole != "viewer" {
+		t.Fatalf("defaults: %+v %v", c.SCIM, err)
+	}
+	t.Setenv("SCIM_TOKEN_OK", "0123456789abcdef0123456789abcdef")
+	t.Setenv("SCIM_TOKEN_SHORT", "0123456789abcdef")
+	for _, y := range []string{
+		"scim: {enabled: true, token_env: SCIM_TOKEN_OK}",
+		"scim: {enabled: true, token_env: SCIM_TOKEN_OK, default_role: operator, role_mapping: {Admins: admin, 'aad-1': operator}}",
+		"scim: {token_env: SCIM_TOKEN_SHORT}", // off: not checked
+	} {
+		if _, err := Parse([]byte(y)); err != nil {
+			t.Errorf("%s: %v", y, err)
+		}
+	}
+	for name, y := range map[string]string{
+		"no token env":  "scim: {enabled: true}",
+		"token missing": "scim: {enabled: true, token_env: NOT_SET_ANYWHERE_X}",
+		"token short":   "scim: {enabled: true, token_env: SCIM_TOKEN_SHORT}",
+		"secret pasted": "scim: {enabled: true, token_env: 'abc-123!'}",
+		"bad default":   "scim: {enabled: true, token_env: SCIM_TOKEN_OK, default_role: root}",
+		"bad mapping":   "scim: {enabled: true, token_env: SCIM_TOKEN_OK, role_mapping: {g: superuser}}",
+	} {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

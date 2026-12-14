@@ -127,6 +127,10 @@ func (s *Server) removeChatShare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch err := s.Store.RemoveChatShare(r.Context(), c.ID, target); {
+	case errors.Is(err, store.ErrNotFound) && target == principal(r).User.ID:
+		// They can read it, so it reached them through a team.
+		writeErr(w, 409, teamOnlyShare)
+		return
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "share not found")
 		return

@@ -110,6 +110,34 @@ func (s *Server) loadChatProject(w http.ResponseWriter, r *http.Request) (*store
 		func(p *store.ChatProject) string { return p.UserID })
 }
 
+// loadReadableChatProject loads a chat project the caller owns or that is
+// shared with a team they are in. Anything else is a 404.
+func (s *Server) loadReadableChatProject(w http.ResponseWriter, r *http.Request) (*store.ChatProject, string, bool) {
+	p, err := s.Store.GetChatProject(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, 404, "project not found")
+		} else {
+			s.internal(w, r, err)
+		}
+		return nil, "", false
+	}
+	uid := principal(r).User.ID
+	if p.UserID == uid {
+		return p, accessOwner, true
+	}
+	shared, err := s.Store.IsChatProjectSharedWith(r.Context(), p.ID, uid)
+	if err != nil {
+		s.internal(w, r, err)
+		return nil, "", false
+	}
+	if !shared {
+		writeErr(w, 404, "project not found")
+		return nil, "", false
+	}
+	return p, accessShared, true
+}
+
 // chatModel picks the model for an answer: the one asked for, else the
 // chat's, else the first the user may use.
 func (s *Server) chatModel(role, alias string) (registry.Model, string) {
@@ -808,7 +836,11 @@ func applyChatProject(p *store.ChatProject, in chatProjectInput) string {
 }
 
 func (s *Server) listChatProjects(w http.ResponseWriter, r *http.Request) {
-	ps, err := s.Store.ListChatProjects(r.Context(), principal(r).User.ID)
+	list := s.Store.ListChatProjects
+	if r.URL.Query().Get("scope") == "shared" {
+		list = s.Store.ListChatProjectsSharedWith
+	}
+	ps, err := list(r.Context(), principal(r).User.ID)
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -847,7 +879,7 @@ func (s *Server) createChatProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getChatProject(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.loadChatProject(w, r)
+	p, access, ok := s.loadReadableChatProject(w, r)
 	if !ok {
 		return
 	}
@@ -856,12 +888,16 @@ func (s *Server) getChatProject(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	chats, err := s.Store.ListChats(r.Context(), p.UserID, p.ID, maxChatsListed)
-	if err != nil {
-		s.internal(w, r, err)
-		return
+	// A team sees the project's instructions and files, never the owner's
+	// chats in it.
+	chats := []*store.Chat{}
+	if access == accessOwner {
+		if chats, err = s.Store.ListChats(r.Context(), p.UserID, p.ID, maxChatsListed); err != nil {
+			s.internal(w, r, err)
+			return
+		}
 	}
-	writeJSON(w, 200, map[string]any{"project": p, "files": files, "chats": chats})
+	writeJSON(w, 200, map[string]any{"project": p, "files": files, "chats": chats, "access": access})
 }
 
 func (s *Server) updateChatProject(w http.ResponseWriter, r *http.Request) {
@@ -946,7 +982,7 @@ func (s *Server) uploadChatProjectFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getChatProjectFile(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.loadChatProject(w, r)
+	p, _, ok := s.loadReadableChatProject(w, r)
 	if !ok {
 		return
 	}

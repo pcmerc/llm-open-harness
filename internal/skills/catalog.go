@@ -59,7 +59,9 @@ func (c *StoreCatalog) usable(ctx context.Context) ([]*store.Skill, error) {
 			if (sk.UserID == c.UserID) != own || !sk.Enabled || seen[sk.Name] {
 				continue
 			}
-			if !own && (!sk.Shared || off[sk.ID]) {
+			// ListSkills returns only others' skills shared with everyone
+			// or with one of the user's teams; the user may turn those off.
+			if !own && off[sk.ID] {
 				continue
 			}
 			seen[sk.Name] = true
@@ -77,7 +79,7 @@ func (c *StoreCatalog) List(ctx context.Context) ([]Summary, error) {
 	}
 	out := make([]Summary, 0, len(list))
 	for _, sk := range list {
-		out = append(out, Summary{ID: sk.ID, Name: sk.Name, Description: sk.Description, Shared: sk.Shared})
+		out = append(out, Summary{ID: sk.ID, Name: sk.Name, Description: sk.Description, Shared: sk.UserID != c.UserID})
 	}
 	return out, nil
 }

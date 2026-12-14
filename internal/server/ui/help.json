@@ -130,7 +130,7 @@
      "h": "Account menu"
     },
     {
-     "p": "Your name and role are shown at the bottom of the sidebar. Click them for API keys, Notifications, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
+     "p": "Your name and role are shown at the bottom of the sidebar. Click them for API keys, Notifications, Your data, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
     }
    ]
   },
@@ -242,10 +242,13 @@
      "p": "Click **Share** at the top right of a session (or **Share** in the ⋯ menu), enter the email address of another user on this server and click **Share**. They can then open the session from **Shared with you** in their sidebar or on the Sessions page."
     },
     {
+     "p": "You can also share with a **team** you're in: pick it under **Teams** in the same dialog. Everyone in the team gets the same read-only access, and people who join the team later get it too; people who leave lose it at once. Your administrator makes the teams."
+    },
+    {
      "p": "Sharing is read-only. People you share with see the transcript, the plan, changes and diffs, outputs and context usage, live as the agent works. They can't send or queue messages, approve tool calls, change settings or the model, see your instructions, project memory or tool settings, or download workspace files or archives."
     },
     {
-     "p": "The Share dialog lists everyone with access; click **Remove** to revoke it immediately. Someone you shared with can remove the session from their list with **Leave shared session**. A session can be shared with up to 50 people. Sharing and revoking are recorded in the audit log, and deleting a session removes all its shares."
+     "p": "The Share dialog lists everyone with access; click **Remove** to revoke it immediately. Someone you shared with by email can remove the session from their list with **Leave shared session**; a session shared with their team stays while they are in it. A session can be shared with up to 50 people. Sharing and revoking are recorded in the audit log, and deleting a session removes all its shares. A session can be shared with up to 20 teams."
     }
    ]
   },
@@ -451,7 +454,7 @@
    "title": "Chat projects",
    "blocks": [
     {
-     "p": "A chat project gives a group of chats shared instructions and knowledge files. Chat projects are separate from coding projects and visible only to you."
+     "p": "A chat project gives a group of chats shared instructions and knowledge files. Chat projects are separate from coding projects and visible only to you, unless you share one with a team."
     },
     {
      "table": {
@@ -478,6 +481,12 @@
        ]
       ]
      }
+    },
+    {
+     "h": "Sharing a project with a team"
+    },
+    {
+     "p": "Click **Share** on your project and pick a team you're in. Its members see the project under **Shared with your teams** on the Chat projects page and can read its name, description, instructions and knowledge files. They can't change it, add files, start chats in it or see your chats. Remove the team in the same dialog to stop sharing."
     }
    ]
   },
@@ -616,7 +625,7 @@
      "h": "Private and shared skills"
     },
     {
-     "p": "Your skills are private: other users can't see or use them. An administrator can **share** a skill with everyone, and installs shared skills from GitHub. When the owner of a shared skill changes it, it stops being shared until an administrator shares it again, so nobody changes what everyone's models follow without a review. Each card's switch turns a skill on or off; on a shared skill that isn't yours it turns it off for you only. When two skills have the same name, yours is used."
+     "p": "Your skills are private: other users can't see or use them. An administrator can **share** a skill with everyone or give it to **teams** (cards then say **your team**), and installs shared skills from GitHub. When the owner of a shared skill changes it, it stops being shared until an administrator shares it again, so nobody changes what everyone's models follow without a review. Each card's switch turns a skill on or off; on a shared or team skill that isn't yours it turns it off for you only. When two skills have the same name, yours is used."
     },
     {
      "h": "Scripts"
@@ -710,6 +719,21 @@
     },
     {
      "p": "Emails only say what happened and link back to the harness. They never contain prompts, messages, file contents, session, chat or schedule names, or error details. Nothing is sent if the approval was already decided, the share was removed or your account is disabled by the time the email is due. You may also get one invitation email when an administrator adds you."
+    }
+   ]
+  },
+  {
+   "id": "your-data",
+   "title": "Your data",
+   "blocks": [
+    {
+     "p": "Open **Your data** from the account menu to download everything you own in one zip file: your account and settings, chats with their files (as JSON and Markdown), chat projects, memories, coding-session transcripts, projects, schedules, library, your own skills and your token usage. `harness export` does the same."
+    },
+    {
+     "p": "Workspace files aren't included: download them from each session's Files panel. Chats, sessions and skills that other people shared with you aren't included either. You can download once every few minutes."
+    },
+    {
+     "p": "The page also says how long the server keeps chats and coding sessions you no longer use, if your administrator has set a limit. If an administrator deletes your account, you are signed out at once and your data is erased after a grace period, unless they restore it."
     }
    ]
   },
@@ -853,8 +877,24 @@
         "Change a user's role or disable them (admin)."
        ],
        [
+        "harness user-delete ID",
+        "Admin: delete a user after the grace period (disables them now)."
+       ],
+       [
+        "harness user-restore ID",
+        "Admin: cancel a scheduled deletion."
+       ],
+       [
         "harness audit",
         "Show the audit log (admin)."
+       ],
+       [
+        "harness usage [-from DAY] [-to DAY] [-by user|model|day|source] [-source chat|code] [-user ID] [-model ALIAS] [-csv]",
+        "Administrators: token usage and estimated cost over a range of days (default the last 30), as a table or CSV."
+       ],
+       [
+        "harness export [FILE.zip]",
+        "Download everything you own as a zip. Never overwrites an existing file."
        ],
        [
         "harness version",
@@ -976,11 +1016,19 @@
       "rows": [
        [
         "Users",
-        "Create users, change roles (viewer, operator, admin) and disable accounts. Disabling a user or changing their role revokes their tokens."
+        "Create users, change roles (viewer, operator, admin), disable accounts and delete them. Disabling a user or changing their role revokes their tokens. **Delete** disables the account and signs it out at once, stops its running work, and deletes its data after the grace period (`retention.deletion_grace_days`, default 30); **Restore** undoes it until then. Accounts your identity provider manages through SCIM carry a **SCIM** badge."
+       ],
+       [
+        "Teams",
+        "Create teams, add or remove members, or link a team to an SSO group so its members come from sign-ins (or from SCIM). People share chats, sessions and chat projects read-only with their teams; you give skills to teams."
        ],
        [
         "Audit log",
         "Security-relevant actions with actor, target, IP and details. Filter by action."
+       ],
+       [
+        "Usage",
+        "Tokens used in Chat and Code by user, model, day or Chat/Code over a range of days, with **Download CSV**. Shows estimated costs when models have a `price`. See Usage and metrics."
        ],
        [
         "All schedules",
@@ -1254,7 +1302,7 @@
        ],
        [
         "auth.oidc[].groups_claim",
-        "Token claim that lists groups."
+        "Token claim that lists groups (default `groups`). Used for `role_mapping` and for teams linked to an SSO group. With `scim.enabled`, teams follow SCIM groups instead and this claim only maps roles."
        ],
        [
         "auth.oidc[].role_mapping",
@@ -1275,6 +1323,22 @@
        [
         "auth.token_pepper_env",
         "Environment variable with the HMAC secret for stored tokens. Default `HARNESS_TOKEN_PEPPER`; the server refuses to start without it."
+       ],
+       [
+        "scim.enabled",
+        "Turn on SCIM 2.0 provisioning at `/scim/v2`. Default off (the endpoints answer 404). See Provisioning with SCIM."
+       ],
+       [
+        "scim.token_env",
+        "Environment variable holding the bearer token the identity provider sends; at least 32 characters. Required when SCIM is on."
+       ],
+       [
+        "scim.default_role",
+        "Role of accounts SCIM creates, and of SCIM users no mapped group matches. Default `viewer`."
+       ],
+       [
+        "scim.role_mapping",
+        "Map of SCIM group (display name or external id) → role. When set, SCIM group changes set the user's role to the highest mapped role."
        ],
        [
         "providers",
@@ -1379,6 +1443,10 @@
        [
         "models[].default_effort",
         "Level sent when a session hasn't picked one; must be in efforts. Empty leaves the provider's own default."
+       ],
+       [
+        "models[].price",
+        "Price per million tokens for estimated costs in the usage report: `input`, `output`, and optional `cache_read` and `cache_write` (which default to `input`). Input is charged on uncached input tokens. Unset shows tokens only. Prices are for reports, not limits."
        ],
        [
         "agent.max_iterations",
@@ -1951,6 +2019,46 @@
        [
         "templates[].verify_commands",
         "Verify commands to prefill."
+       ],
+       [
+        "metrics.enabled",
+        "Serve Prometheus metrics at `/metrics` on `metrics.addr`, apart from the UI and API. Default false. See Usage and metrics."
+       ],
+       [
+        "metrics.addr",
+        "Metrics listen address. Default `127.0.0.1:9090`; must differ from `server.addr`. Any address other than loopback needs `metrics.token_env`. Uses the server's TLS certificate when `server.tls_cert_file` is set."
+       ],
+       [
+        "metrics.token_env",
+        "Environment variable holding a bearer token (at least 16 characters) that scrapers must send as `Authorization: Bearer …`. Compared in constant time."
+       ],
+       [
+        "usage.currency",
+        "Currency label for estimated costs in the usage report. Default `USD`."
+       ],
+       [
+        "retention.deletion_grace_days",
+        "Days between deleting a user and erasing their data; the account stays disabled meanwhile and can be restored. 1 to 365, default 30."
+       ],
+       [
+        "retention.chat_days",
+        "Delete chats nobody has changed for this many days (with their attachments and shares). 0, the default, keeps them."
+       ],
+       [
+        "retention.session_days",
+        "Delete coding sessions not used for this many days, with their workspaces. Running sessions, sessions waiting for approval and sessions that a schedule runs in are kept. 0 keeps them."
+       ],
+       [
+        "retention.audit_days",
+        "Delete audit log entries older than this. 0 (default) keeps them; otherwise at least 30."
+       ],
+       [
+        "retention.usage_days",
+        "Delete usage records (Admin → Usage and the daily budget counts) older than this many days. 0 keeps them."
+       ],
+       [
+        "retention.interval",
+        "How often the clean-up runs. Default `1h`; `1m` to `24h`."
        ]
       ]
      }
@@ -1995,6 +2103,108 @@
    ]
   },
   {
+   "id": "teams",
+   "title": "Teams",
+   "blocks": [
+    {
+     "p": "A team is a named group of users. People share chats, coding sessions and chat projects **read-only** with a team they are in, from the same Share dialog they use for people; administrators can share with any team and give **skills** to teams from a skill's **Teams** button. A team share gives each member exactly what a share by email gives, and nothing more."
+    },
+    {
+     "h": "Members by hand or from SSO"
+    },
+    {
+     "p": "In **Admin → Teams**, add a team and then **Manage** it to add members by email. Or give the team an **SSO group**: from then on, its members are the people whose sign-in carries that group in the groups claim (`auth.oidc[].groups_claim`, default `groups`), and you can't add or remove them by hand. Each sign-in adds people to linked teams and removes them from linked teams whose group they no longer have. Linking, relinking or unlinking a group removes every current member; the new source fills the team."
+    },
+    {
+     "p": "Use whatever the identity provider sends: group names for Keycloak, Okta and Google, object ids for Entra ID. When a user is in too many groups for Entra ID to put them in the token, their team memberships are left unchanged and a warning is logged. Membership from SSO changes only at sign-in, so someone taken out of a group keeps team access until they next sign in; disabling or deleting the user ends it at once. With SCIM on (see Provisioning with SCIM), SCIM groups fill linked teams instead, at once, and sign-ins leave teams alone."
+    },
+    {
+     "h": "What changes access"
+    },
+    {
+     "ul": [
+      "Removing someone from a team, deleting the team, or unsharing ends their access at once.",
+      "Deleting a chat, session, chat project or skill removes its team shares.",
+      "An item can be shared with up to 20 teams; a server can have up to 1,000 teams.",
+      "Team names and SSO groups are stored in plain text (they are administrative labels), unlike chat and session content."
+     ]
+    },
+    {
+     "p": "Teams are recorded in the audit log: `team.create`, `team.update`, `team.delete`, `team.member_add`, `team.member_remove`, `team.sync` (an SSO sign-in or SCIM changed someone's teams), `team.share` and `team.unshare`."
+    }
+   ]
+  },
+  {
+   "id": "scim",
+   "title": "Provisioning with SCIM",
+   "blocks": [
+    {
+     "p": "With SCIM 2.0, your identity provider (Entra ID, Okta, OneLogin, JumpCloud and others) creates, updates, disables and deletes accounts here and keeps teams in step with its groups, so you don't manage people twice. Sign-in still goes through SSO (`auth.oidc`); SCIM only provisions."
+    },
+    {
+     "h": "Turning it on"
+    },
+    {
+     "ul": [
+      "Create a random token of at least 32 characters (for example `openssl rand -hex 32`) and put it in an environment variable of the server.",
+      "Set `scim.enabled: true` and `scim.token_env` to that variable's name, and restart.",
+      "In the identity provider, add a SCIM app with the base URL `https://<server.public_url>/scim/v2` and the token as a bearer token (Entra ID calls it the **Secret Token**, Okta **HTTP Header** authentication).",
+      "Assign users and groups to the app and start provisioning."
+     ]
+    },
+    {
+     "h": "What the provider can do"
+    },
+    {
+     "table": {
+      "head": [
+       "Provider action",
+       "Here"
+      ],
+      "rows": [
+       [
+        "Create a user",
+        "A new account with `userName` as its email and `scim.default_role` (default viewer; admin for `auth.bootstrap_admin_emails`). An account that already exists with that email is found by the provider and linked rather than duplicated."
+       ],
+       [
+        "Update a user",
+        "Changes the email, name and external id. Other attributes (title, manager, addresses…) are ignored."
+       ],
+       [
+        "Deactivate (`active: false`)",
+        "Disables the account and signs it out at once (its keys and sessions are revoked). Reactivating enables it again; the user signs in afresh."
+       ],
+       [
+        "Delete a user",
+        "Schedules deletion with the same grace period as **Delete** in Admin → Users (`retention.deletion_grace_days`). The account disappears from SCIM at once; an admin can **Restore** it until the purge, and provisioning the same email again restores it too. Skills it shared are deleted with it."
+       ],
+       [
+        "Push a group",
+        "Fills the teams whose **SSO group** equals the group's display name or its external id (Entra ID's object id). Groups with no linked team are kept but change nothing."
+       ]
+      ]
+     }
+    },
+    {
+     "h": "Roles from groups"
+    },
+    {
+     "p": "With `scim.role_mapping` (group display name or external id → role), each change to someone's SCIM groups sets their role to the highest role their groups map to, or `scim.default_role` if none do; `auth.bootstrap_admin_emails` stay admins. As with SSO role mapping, a role you change by hand is replaced at their next group change, and every change signs the user out. Without `scim.role_mapping`, roles are yours to set: SCIM never changes them."
+    },
+    {
+     "h": "Good to know"
+    },
+    {
+     "ul": [
+      "With SCIM on, teams linked to a group follow SCIM, not sign-ins. Linking a team to a group that SCIM already pushed fills it at once.",
+      "Filters support `eq` on `userName`, `emails.value`, `externalId` and `id` for users, and `displayName`, `externalId` and `id` for groups, which is what providers use. Lists page with `startIndex` and `count` (at most 200). Bulk operations, sorting and ETags aren't supported.",
+      "Changes made through SCIM are in the audit log with the actor `scim`.",
+      "Turning SCIM off makes `/scim/v2` answer 404; accounts and teams stay as they are."
+     ]
+    }
+   ]
+  },
+  {
    "id": "policy",
    "title": "Tool policy and approvals",
    "blocks": [
@@ -2012,6 +2222,133 @@
    "blocks": [
     {
      "p": "Each replica checks for due schedules every `scheduler.poll_interval` and claims a schedule with a compare-and-swap, so it runs once. Missed runs (server down) fire once, not once per missed slot. Runs are unattended: by default tool calls that need approval are denied and audited. Before every run the owner is re-checked; if they are disabled, lost permission, or the target session is gone, the schedule is disabled with an error. Set `scheduler.disabled: true` on replicas that shouldn't run schedules."
+    }
+   ]
+  },
+  {
+   "id": "usage",
+   "title": "Usage and metrics",
+   "blocks": [
+    {
+     "h": "Usage report"
+    },
+    {
+     "p": "Every model request in Chat and Code is counted per user, day (UTC), model and where it was spent: answers, searches, skill picks, files read by the vision model, and coding-session steps and compaction. Open **Admin → Usage** to see the totals by user, model, day or Chat/Code over a range of days, or download them as CSV. `harness usage` prints the same report."
+    },
+    {
+     "p": "Give models a `price` (per million tokens) to see estimated costs. Cached input is charged at `cache_read` and `cache_write` when they are set. Rows that include models with no price are marked and listed, so a partial total isn't mistaken for the whole. Costs are estimates from your configuration, not your provider's bill."
+    },
+    {
+     "code": "models:\n  - alias: claude-sonnet\n    provider: claude\n    model: claude-sonnet-5-5\n    price: {input: 3, output: 15, cache_read: 0.3, cache_write: 3.75}\nusage:\n  currency: USD"
+    },
+    {
+     "p": "The daily token budget (`agent.daily_token_budget`) counts the same tokens."
+    },
+    {
+     "h": "Prometheus metrics"
+    },
+    {
+     "p": "With `metrics.enabled`, each server serves `/metrics` on `metrics.addr` (default `127.0.0.1:9090`), never on the UI port. Only `GET` and `HEAD` are served. Bind it to loopback, or set `metrics.token_env` so scrapers must send a bearer token; the server refuses to start with a reachable address and no token. With `server.tls_cert_file` set, metrics use the same certificate."
+    },
+    {
+     "code": "metrics:\n  enabled: true\n  addr: 0.0.0.0:9090\n  token_env: HARNESS_METRICS_TOKEN"
+    },
+    {
+     "p": "Metrics never name users and never include prompts, paths or ids. Labels are route patterns, provider names, model ids from the configuration, tool names (MCP tools as `mcp:<server>`; names a model made up count as `unknown`) and outcomes. Each metric keeps at most 2,000 label sets."
+    },
+    {
+     "table": {
+      "head": [
+       "Metric",
+       "What it counts"
+      ],
+      "rows": [
+       [
+        "`harness_build_info`",
+        "1, labelled with the version and Go version."
+       ],
+       [
+        "`harness_http_requests_total`",
+        "API requests by route pattern, method and status code."
+       ],
+       [
+        "`harness_http_request_duration_seconds`",
+        "API request time by route pattern (streams count until they close)."
+       ],
+       [
+        "`harness_llm_requests_total`",
+        "Model requests by provider, model and outcome (ok, error)."
+       ],
+       [
+        "`harness_llm_request_duration_seconds`",
+        "Model request time, retries included."
+       ],
+       [
+        "`harness_llm_tokens_total`",
+        "Tokens by provider, model and kind (input, output, cache_read, cache_write)."
+       ],
+       [
+        "`harness_tool_calls_total`",
+        "Tool calls by source (code, chat), tool and outcome (ok, error)."
+       ],
+       [
+        "`harness_runs_active`",
+        "Runs in progress on this replica, by kind (code, chat)."
+       ],
+       [
+        "`harness_runs_total`",
+        "Finished runs by kind and outcome (ok, error, cancelled)."
+       ],
+       [
+        "`harness_rate_limited_total`",
+        "Requests refused by the rate limiter: limit, concurrent_runs or unavailable."
+       ],
+       [
+        "`harness_mail_total`",
+        "Emails by outcome (sent, failed, skipped)."
+       ],
+       [
+        "`go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes`, `go_gc_cycles_total`, `process_start_time_seconds`",
+        "Go runtime figures."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Counters are per replica: sum them across replicas in your queries."
+    }
+   ]
+  },
+  {
+   "id": "data-admin",
+   "title": "Deleting users and keeping data",
+   "blocks": [
+    {
+     "h": "Deleting a user"
+    },
+    {
+     "p": "**Admin → Users → Delete** (or `harness user-delete ID`) disables the account, revokes its API keys and sign-in sessions, and stops its running sessions and chats at once. After the grace period (`retention.deletion_grace_days`, default 30) the server erases the user's chats, attachments, chat projects, memories, coding sessions with their workspaces, projects, schedules, library, skills, preferences, queued email and usage records, then the account itself. Until then **Restore** (or `harness user-restore ID`) cancels it and enables the account again; its keys stay revoked, so the user signs in again."
+    },
+    {
+     "p": "Skills the user shared with everyone are kept and pass to the admin who deleted them (if that admin's account still exists; otherwise they are deleted too). Shares other people had of the user's chats and sessions go with them. The audit log keeps its entries, which name the user by id."
+    },
+    {
+     "h": "Retention"
+    },
+    {
+     "p": "Nothing is deleted automatically unless you set it. The clean-up runs on every replica every `retention.interval`, in batches, and records what it removed as `retention.purge`."
+    },
+    {
+     "code": "retention:\n  deletion_grace_days: 30\n  chat_days: 365      # chats nobody changed for a year\n  session_days: 90    # idle coding sessions and their workspaces\n  audit_days: 730\n  usage_days: 400"
+    },
+    {
+     "p": "Sessions that are running, waiting for approval or used by a schedule are never removed. Users see the chat and session limits on their **Your data** page."
+    },
+    {
+     "h": "Data export"
+    },
+    {
+     "p": "Every user can download what they own from **Your data** in the account menu, with `harness export` or `GET /v1/me/export`. Workspace files and content others shared with them aren't included. Each export is recorded as `user.export` with counts, never contents."
     }
    ]
   },
@@ -2038,7 +2375,11 @@
       "With `encryption.key_env` set, user data in the database, library files and change baselines are encrypted at rest and bound to their row, owner or path; startup fails rather than writing plaintext when the key is missing, and unreadable data is never shown. Workspace files are not encrypted.",
       "Model providers must use https unless they are on a loopback address; plain http to another host needs `allow_insecure_http` and logs a warning at startup. Model listing (Admin → Models) contacts only a configured provider's own address, is admin-only and audited, and never passes the provider's error text back. Reasoning returned by a model is stored for display only and is never sent back to any model.",
       "Notification emails contain fixed wording and a link only, never user or model content, and go to the user's own address. The SMTP connection must use TLS with a verified certificate (plain SMTP only to a loopback relay), STARTTLS can't be stripped, and the password is sent only over TLS. Recipients that aren't a bare address are refused, so headers and SMTP commands can't be injected. Each user gets at most `mail.max_per_user_hour` emails an hour, and the admin test email goes only to the admin's own address.",
-      "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value."
+      "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value.",
+      "Prometheus metrics are off by default and served on their own address, which must be loopback unless a scrape token is set. They carry no user names, ids, prompts or paths; the usage report with per-user totals is for administrators only.",
+      "Deleting a user signs them out and disables them at once; their data is erased after the grace period, from the database and from disk (workspaces and library files). The data export holds only what the caller owns, file names in it are cleaned so they can't escape the folder they are unpacked into, and spreadsheet-formula cells in `usage.csv` are made inert.",
+      "Team shares are read-only and give no more than a share by email. People can share only with teams they are in; other team ids are a 404, so teams can't be probed. Only administrators give skills to teams. Teams linked to an SSO group follow the groups in each sign-in, and a groups claim that Entra ID left out for size leaves memberships unchanged rather than guessing.",
+      "SCIM (off by default) is authenticated with a separate bearer token of at least 32 characters from `scim.token_env`, compared in constant time; failed attempts are rate limited per IP. The token can create, change, disable and delete accounts, and with `scim.role_mapping` it decides roles, admin included: keep it as secret as an admin key, serve SCIM only over TLS, and map groups to admin only when the identity provider's group is as tightly held. Deactivation and every role change revoke the user's tokens at once."
      ]
     }
    ]
@@ -2061,7 +2402,9 @@
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
       "`skill.create`, `skill.update`, `skill.delete`, `skill.import` (a skill made, changed, deleted or imported from a zip: its name, never its text), `skill.share` (shared or unshared, also when an owner's edit unshared it), `skill.install` (installed from GitHub: the name and origin repository@commit:folder, file and script counts), `skill.script` (a skill script ran: the skill, script, number of arguments and whether it worked; `where` is chat, while Code sessions record tool calls as usual)",
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
-      "`user.create` (with `invited` when an invitation was queued), `user.update`",
+      "`user.create` (with `invited` when an invitation was queued), `user.update`, `user.delete` (scheduled, with `delete_after`; `via: scim` when the identity provider deleted the account), `user.restore`, `user.purged` (the server erased a deleted user's data; counts), `user.export` (a user downloaded their data; counts)",
+      "`retention.purge` (the retention clean-up removed old data: numbers of chats, sessions, audit entries and usage rows)",
+      "`team.create`, `team.update` (with `members_cleared` when the SSO group changed), `team.delete`, `team.member_add`, `team.member_remove`, `team.sync` (an SSO sign-in or SCIM added or removed someone's teams), `team.share` and `team.unshare` (an item shared with or taken from a team: its kind and the team)",
       "`notifications.update` (a user changed which emails they get), `mail.test` (an admin sent a test email; ok, or the failing stage and code)",
       "`provider.list_models` (an admin listed a provider's models; ok, and the count)",
       "`data.reencrypted` (the `reencrypt` command finished; key id and counts)",
@@ -2075,7 +2418,8 @@
       "`chat.web_search` (Chat searched the web: the provider, whether it worked, the number of results and `by`: `model` for the web_search tool or `auto` when the app searched for a model without tools; never the query or results)",
       "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
       "`chat.memory.save`, `chat.memory.update`, `chat.memory.delete`, `chat.memory.clear` (`by`: user or model), `chat.memory.settings` (a user turned their memory on or off)",
-      "`chat_project.create`, `chat_project.update`, `chat_project.delete`"
+      "`chat_project.create`, `chat_project.update`, `chat_project.delete`",
+      "`scim.user_create`, `scim.user_update` (email, name, `active` or a role from `scim.role_mapping`; `tokens_revoked` when the user was signed out), `scim.group_create`, `scim.group_update`, `scim.group_delete`: changes by the identity provider, with the actor `scim`"
      ]
     }
    ]
@@ -2128,7 +2472,7 @@
        ],
        [
         "GET /v1/me",
-        "Current user, auth method, token usage today, and which features are on (chat, skills, skill_scripts, skills_github)."
+        "Current user, auth method, token usage today, which features are on (chat, skills, skill_scripts, skills_github) and `retention` (`chat_days`, `session_days`)."
        ],
        [
         "GET /v1/me/prefs",
@@ -2141,6 +2485,14 @@
        [
         "GET /v1/me/notifications",
         "Whether email is set up, and which notification emails the caller gets: `{available, events: [{kind, label, enabled}]}`."
+       ],
+       [
+        "GET /v1/me/export",
+        "Download everything the caller owns as a zip: account and settings, chats (JSON and Markdown, with their files), chat projects, memories, coding sessions (full history), projects, schedules, library, own skills and token usage. No workspace files and nothing shared with the caller. One export at a time per user and one per 5 minutes, otherwise 429 with `Retry-After`."
+       ],
+       [
+        "GET /v1/me/teams",
+        "The teams you're in (id, name, description, members), for sharing."
        ],
        [
         "PUT /v1/me/notifications",
@@ -2236,7 +2588,19 @@
        ],
        [
         "DELETE /v1/sessions/{id}/shares/{user_id}",
-        "Revoke a share. The owner or an admin can revoke anyone's; a shared user can remove their own."
+        "Revoke a share. The owner or an admin can revoke anyone's; a shared user can remove their own. 409 when a shared user can read the session only through a team."
+       ],
+       [
+        "GET /v1/sessions/{id}/team-shares",
+        "Teams the session is shared with: `[{team_id, team_name, members, created_by, created_at}]`. Owner or admin."
+       ],
+       [
+        "POST /v1/sessions/{id}/team-shares",
+        "Share the session read-only with a team: `{team_id}`. People share with teams they are in; admins with any team (others are 404). At most 20 teams. Audited as `team.share`."
+       ],
+       [
+        "DELETE /v1/sessions/{id}/team-shares/{team_id}",
+        "Stop sharing the session with a team. Owner or admin. Audited as `team.unshare`."
        ],
        [
         "GET /v1/sessions/{id}/events",
@@ -2360,7 +2724,19 @@
        ],
        [
         "DELETE /v1/chats/{id}/shares/{user_id}",
-        "Revoke a share. The owner can remove anyone; a shared user can remove themselves (Leave shared chat). Audited as `chat.unshare`."
+        "Revoke a share. The owner can remove anyone; a shared user can remove themselves (Leave shared chat). Audited as `chat.unshare`. 409 when you can read the chat only through a team."
+       ],
+       [
+        "GET /v1/chats/{id}/team-shares",
+        "Teams your chat is shared with (owner only)."
+       ],
+       [
+        "POST /v1/chats/{id}/team-shares",
+        "Share your chat read-only with a team you're in: `{team_id}`. At most 20 teams. Audited as `team.share`."
+       ],
+       [
+        "DELETE /v1/chats/{id}/team-shares/{team_id}",
+        "Stop sharing your chat with a team. Audited as `team.unshare`."
        ],
        [
         "POST /v1/chat/attachments",
@@ -2376,7 +2752,7 @@
        ],
        [
         "GET /v1/chat/projects",
-        "Your Chat projects (separate from coding projects)."
+        "Your Chat projects (separate from coding projects). `?scope=shared` lists other people's projects shared with your teams."
        ],
        [
         "POST /v1/chat/projects",
@@ -2384,7 +2760,7 @@
        ],
        [
         "GET /v1/chat/projects/{id}",
-        "A Chat project with its knowledge files (without content) and chats."
+        "A Chat project with its knowledge files (without content) and chats. Also open to members of teams it is shared with, read-only, with `access: shared` and no chats."
        ],
        [
         "PATCH /v1/chat/projects/{id}",
@@ -2405,6 +2781,18 @@
        [
         "DELETE /v1/chat/projects/{id}/files/{fid}",
         "Remove a knowledge file."
+       ],
+       [
+        "GET /v1/chat/projects/{id}/team-shares",
+        "Teams your chat project is shared with (owner only)."
+       ],
+       [
+        "POST /v1/chat/projects/{id}/team-shares",
+        "Share your chat project read-only with a team you're in: `{team_id}`. Members read its instructions and files; they can't change it or start chats in it."
+       ],
+       [
+        "DELETE /v1/chat/projects/{id}/team-shares/{team_id}",
+        "Stop sharing your chat project with a team."
        ],
        [
         "GET /v1/chat/settings",
@@ -2468,7 +2856,7 @@
        ],
        [
         "GET /v1/skills",
-        "List your skills and shared ones (mine, off, shared, source, origin); administrators add ?all=1 for every user's, with owners."
+        "List your skills and shared ones (mine, off, shared, source, origin); administrators add ?all=1 for every user's, with owners. Skills given to your teams have `team: true`."
        ],
        [
         "POST /v1/skills",
@@ -2497,6 +2885,18 @@
        [
         "DELETE /v1/skills/{id}",
         "Delete a skill (owner or administrator)."
+       ],
+       [
+        "GET /v1/skills/{id}/team-shares",
+        "Teams a skill is given to. Needs users:manage."
+       ],
+       [
+        "POST /v1/skills/{id}/team-shares",
+        "Give a skill to a team: `{team_id}`. Its members can use and read it and turn it off for themselves. Needs users:manage."
+       ],
+       [
+        "DELETE /v1/skills/{id}/team-shares/{team_id}",
+        "Take a skill away from a team. Needs users:manage."
        ],
        [
         "POST /v1/admin/skills/github/preview",
@@ -2536,11 +2936,51 @@
        ],
        [
         "PATCH /v1/admin/users/{id}",
-        "Change a user's role or disable them (revokes their tokens)."
+        "Change a user's role or disable them (revokes their tokens). 409 while the user is scheduled for deletion."
+       ],
+       [
+        "DELETE /v1/admin/users/{id}",
+        "Delete a user: disables them and revokes their tokens now, stops their running sessions and chats, and erases their data after `retention.deletion_grace_days`. Returns the user with `delete_after`. You can't delete yourself; 409 if already scheduled. Needs users:manage."
+       ],
+       [
+        "POST /v1/admin/users/{id}/restore",
+        "Cancel a scheduled deletion and enable the account again (its old tokens stay revoked). 404 if no deletion is scheduled. Needs users:manage."
+       ],
+       [
+        "GET /v1/admin/teams",
+        "Every team with its member count and SSO group. Needs users:manage."
+       ],
+       [
+        "POST /v1/admin/teams",
+        "Create a team: `{name, description, sso_group}` (name 1–100 characters, unique ignoring case; sso_group optional, at most 256, one team per group). Needs users:manage."
+       ],
+       [
+        "GET /v1/admin/teams/{id}",
+        "A team and its members (`user_id, email, name, disabled, source: manual|sso|scim`). Needs users:manage."
+       ],
+       [
+        "PATCH /v1/admin/teams/{id}",
+        "Change a team's name, description or SSO group. Changing the group removes every member. Needs users:manage."
+       ],
+       [
+        "DELETE /v1/admin/teams/{id}",
+        "Delete a team, its memberships and its shares. Needs users:manage."
+       ],
+       [
+        "POST /v1/admin/teams/{id}/members",
+        "Add an active user by email: `{email}`. 409 for a team linked to an SSO group. Needs users:manage."
+       ],
+       [
+        "DELETE /v1/admin/teams/{id}/members/{user_id}",
+        "Remove a member. 409 for a team linked to an SSO group. Needs users:manage."
        ],
        [
         "GET /v1/admin/audit",
         "Audit log, newest first (?limit=)."
+       ],
+       [
+        "GET /v1/admin/usage",
+        "Token usage report: `?from=&to=` (days, YYYY-MM-DD, UTC; default the last 30 days; at most 366), `by=user|model|day|source`, optional `user`, `model` and `source=chat|code`, `format=csv`. Returns `{from, to, by, currency, priced, unpriced_models, rows, total}`; each row has requests, input, output and cache tokens and `cost` (estimated, null without a price; `cost_partial` when some models have none). CSV cells that would run as a spreadsheet formula start with `'`. Needs users:manage."
        ],
        [
         "GET /v1/admin/mail",
@@ -2557,6 +2997,66 @@
        [
         "POST /v1/admin/mail/test",
         "Send a test email to the calling admin's own address, synchronously. No body; one test per 30 seconds. Audited as `mail.test`. Needs users:manage."
+       ],
+       [
+        "GET /scim/v2/ServiceProviderConfig",
+        "SCIM: what this server supports. SCIM routes are authenticated with the `scim.token_env` bearer token, not API keys, and answer 404 while `scim.enabled` is off."
+       ],
+       [
+        "GET /scim/v2/ResourceTypes",
+        "SCIM: the User and Group resource types."
+       ],
+       [
+        "GET /scim/v2/Schemas",
+        "SCIM: the attributes of users and groups this server keeps."
+       ],
+       [
+        "GET /scim/v2/Users",
+        "SCIM: list users, optionally `filter=userName eq \"...\"` (or `emails.value`, `externalId`, `id`), paged by `startIndex` and `count`. Accounts waiting for deletion are left out."
+       ],
+       [
+        "POST /scim/v2/Users",
+        "SCIM: create a user (or restore one waiting for deletion with that email). 409 if the email exists."
+       ],
+       [
+        "GET /scim/v2/Users/{id}",
+        "SCIM: one user."
+       ],
+       [
+        "PUT /scim/v2/Users/{id}",
+        "SCIM: replace a user's email, name, external id and `active`."
+       ],
+       [
+        "PATCH /scim/v2/Users/{id}",
+        "SCIM: change attributes; `active: false` disables the account and revokes its tokens."
+       ],
+       [
+        "DELETE /scim/v2/Users/{id}",
+        "SCIM: schedule the account's deletion after `retention.deletion_grace_days`, like Admin → Delete."
+       ],
+       [
+        "GET /scim/v2/Groups",
+        "SCIM: list groups, optionally `filter=displayName eq \"...\"` (or `externalId`, `id`); `excludedAttributes=members` leaves members out."
+       ],
+       [
+        "POST /scim/v2/Groups",
+        "SCIM: create a group; it fills the teams linked to its name or external id."
+       ],
+       [
+        "GET /scim/v2/Groups/{id}",
+        "SCIM: one group with its members."
+       ],
+       [
+        "PUT /scim/v2/Groups/{id}",
+        "SCIM: replace a group's name, external id and members."
+       ],
+       [
+        "PATCH /scim/v2/Groups/{id}",
+        "SCIM: add or remove members (including `members[value eq \"id\"]`) or rename the group."
+       ],
+       [
+        "DELETE /scim/v2/Groups/{id}",
+        "SCIM: delete a group; its members leave the teams linked to it."
        ]
       ]
      }

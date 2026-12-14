@@ -366,6 +366,76 @@ var migrations = []string{
 	// 14: a queued coding-session message remembers whether it was sent
 	// with web search on.
 	`ALTER TABLE queued_messages ADD COLUMN web_search {{BIG}} NOT NULL DEFAULT 0`,
+	// 15: token usage per user, day, model and where it was spent, for the
+	// admin usage report. usage_daily still holds the budget totals.
+	`CREATE TABLE usage_models (
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		day {{ID}} NOT NULL,
+		model {{STR}} NOT NULL,
+		source {{ID}} NOT NULL,
+		requests {{BIG}} NOT NULL DEFAULT 0,
+		input_tokens {{BIG}} NOT NULL DEFAULT 0,
+		output_tokens {{BIG}} NOT NULL DEFAULT 0,
+		cache_read_tokens {{BIG}} NOT NULL DEFAULT 0,
+		cache_write_tokens {{BIG}} NOT NULL DEFAULT 0,
+		PRIMARY KEY (user_id, day, model, source)
+	);
+	CREATE INDEX usage_models_day ON usage_models(day)`,
+	// 16: offboarding. A user being deleted is disabled at once and purged
+	// after delete_after unless an administrator restores them.
+	`ALTER TABLE users ADD COLUMN delete_after {{BIG}} NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN delete_requested_by {{ID}} NOT NULL DEFAULT ''`,
+	// 17: teams. Administrators make teams by hand or link one to an SSO
+	// group, whose members then come from sign-ins (and SCIM). Owners
+	// share chats, sessions, chat projects and (administrators) skills
+	// read-only with a team: team_shares.kind says which.
+	`CREATE TABLE teams (
+		id {{ID}} PRIMARY KEY,
+		name {{STR}} NOT NULL,
+		description {{TEXT}} NOT NULL,
+		sso_group {{STR}} NOT NULL DEFAULT '',
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE UNIQUE INDEX teams_name ON teams(name);
+	CREATE INDEX teams_group ON teams(sso_group);
+	CREATE TABLE team_members (
+		team_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		source {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (team_id, user_id)
+	);
+	CREATE INDEX team_members_user ON team_members(user_id);
+	CREATE TABLE team_shares (
+		kind {{ID}} NOT NULL,
+		item_id {{ID}} NOT NULL,
+		team_id {{ID}} NOT NULL,
+		created_by {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (kind, item_id, team_id)
+	);
+	CREATE INDEX team_shares_team ON team_shares(team_id, kind)`,
+	// 18: SCIM provisioning. users.scim marks accounts the identity
+	// provider manages, external_id is its id for them. SCIM groups fill
+	// the teams linked to them (teams.sso_group = display name or
+	// external id).
+	`ALTER TABLE users ADD COLUMN scim {{BIG}} NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN external_id {{STR}} NOT NULL DEFAULT '';
+	CREATE TABLE scim_groups (
+		id {{ID}} PRIMARY KEY,
+		display_name {{STR}} NOT NULL,
+		external_id {{STR}} NOT NULL DEFAULT '',
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX scim_groups_name ON scim_groups(display_name);
+	CREATE TABLE scim_group_members (
+		group_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		PRIMARY KEY (group_id, user_id)
+	);
+	CREATE INDEX scim_group_members_user ON scim_group_members(user_id)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

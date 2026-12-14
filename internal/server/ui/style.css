@@ -222,6 +222,13 @@ legend { font-weight: 600; padding: 0 4px; }
 .page-body { min-width: 0; }
 .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .toolbar input[type=search] { max-width: 360px; }
+.toolbar .field { margin: 0; }
+.toolbar > .btn { align-self: flex-end; }
+.usage-summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.usage-stat { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+.usage-num { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.table th.num, .table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table progress { width: 120px; accent-color: var(--accent); }
 .row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .wrap { flex-wrap: wrap; }
 
@@ -567,6 +574,7 @@ a.card:hover { border-color: var(--accent); text-decoration: none; }
 .share-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .avatar.sm { width: 24px; height: 24px; font-size: 12px; }
 .badge.info { background: var(--info-soft); color: var(--info); border-color: transparent; }
+.badge.user-badge { margin-left: 6px; }
 .list-heading { font-size: 15px; margin: 24px 0 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 

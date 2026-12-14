@@ -42,7 +42,7 @@ export const chatOn = () => !!(state.me && state.me.chat !== false);
 export const skillsOn = () => !!(state.me && state.me.skills !== false);
 const CHAT_ROUTE = /^#\/chat(\/|\?|$)/;
 // Pages that belong to neither mode keep the sidebar in the current one.
-const NEUTRAL_ROUTE = /^#\/(help|keys|notifications|admin|login)(\/|\?|$)/;
+const NEUTRAL_ROUTE = /^#\/(help|keys|notifications|data|admin|login)(\/|\?|$)/;
 // The last page seen in each mode, so switching returns there. Kept in
 // memory only: a reload starts each mode at its home page.
 const lastRoute = { chat: "#/chat", code: "#/new" };
@@ -317,6 +317,7 @@ export function renderSidebar() {
     const items = [
       { label: "API keys", icon: "key", onclick: () => go("#/keys") },
       { label: "Notifications", icon: "bell", onclick: () => go("#/notifications") },
+      { label: "Your data", icon: "download", onclick: () => go("#/data") },
       { label: "Help", icon: "help", onclick: () => go("#/help") },
     ];
     if (isAdmin()) items.push({ label: "Admin", icon: "shield", onclick: () => go("#/admin") }, { label: "Admin help", icon: "help", onclick: () => go("#/help/admin") });
