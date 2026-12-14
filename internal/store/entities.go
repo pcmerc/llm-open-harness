@@ -400,6 +400,12 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID, typ string, data any
 	return e, err
 }
 
+// DeleteEventsAfter removes events of one type with seq > afterSeq.
+func (s *Store) DeleteEventsAfter(ctx context.Context, sessionID, typ string, afterSeq int64) error {
+	_, err := s.exec(ctx, `DELETE FROM events WHERE session_id=? AND type=? AND seq>?`, sessionID, typ, afterSeq)
+	return err
+}
+
 // LastEventSeq returns the newest event sequence number (0 if none).
 func (s *Store) LastEventSeq(ctx context.Context, sessionID string) (int64, error) {
 	var seq int64

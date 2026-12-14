@@ -95,6 +95,9 @@ type Request struct {
 	Tools       []ToolSpec
 	MaxTokens   int
 	Temperature *float64
+	// PromptCache asks providers with explicit caching (Anthropic, Bedrock)
+	// to mark cache breakpoints. Providers with automatic caching ignore it.
+	PromptCache bool
 }
 
 // StopReason explains why generation ended.
@@ -109,8 +112,13 @@ const (
 
 // Usage reports token consumption.
 type Usage struct {
+	// InputTokens is the whole prompt, cached or not, normalized across
+	// providers so budgets count the same thing everywhere.
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
+	// Prompt-cache breakdown of InputTokens, when the provider reports it.
+	CacheReadTokens  int `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
 }
 
 // Response is a provider-neutral completion response.

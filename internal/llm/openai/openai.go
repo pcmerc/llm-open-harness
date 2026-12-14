@@ -75,12 +75,31 @@ type tool struct {
 	Function function `json:"function"`
 }
 
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
 type request struct {
-	Model       string    `json:"model"`
-	Messages    []message `json:"messages"`
-	Tools       []tool    `json:"tools,omitempty"`
-	MaxTokens   int       `json:"max_tokens,omitempty"`
-	Temperature *float64  `json:"temperature,omitempty"`
+	Model         string         `json:"model"`
+	Messages      []message      `json:"messages"`
+	Tools         []tool         `json:"tools,omitempty"`
+	MaxTokens     int            `json:"max_tokens,omitempty"`
+	Temperature   *float64       `json:"temperature,omitempty"`
+	Stream        bool           `json:"stream,omitempty"`
+	StreamOptions *streamOptions `json:"stream_options,omitempty"`
+}
+
+type usage struct {
+	PromptTokens        int `json:"prompt_tokens"`
+	CompletionTokens    int `json:"completion_tokens"`
+	PromptTokensDetails struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+func (u usage) neutral() llm.Usage {
+	// OpenAI caches automatically; prompt_tokens already includes cached ones.
+	return llm.Usage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens, CacheReadTokens: u.PromptTokensDetails.CachedTokens}
 }
 
 type response struct {
@@ -88,10 +107,7 @@ type response struct {
 		Message      message `json:"message"`
 		FinishReason string  `json:"finish_reason"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-	} `json:"usage"`
+	Usage usage `json:"usage"`
 }
 
 func strp(s string) *string { return &s }
@@ -145,7 +161,7 @@ func buildRequest(req llm.Request) request {
 	return r
 }
 
-func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
+func (p *Provider) authHeaders(ctx context.Context) (map[string]string, error) {
 	tok, err := p.token(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%s: auth: %w", p.name, err)
@@ -157,6 +173,14 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 	if tok != "" {
 		headers["Authorization"] = "Bearer " + tok
 	}
+	return headers, nil
+}
+
+func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
+	headers, err := p.authHeaders(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var resp response
 	if err := llm.DoJSON(ctx, p.client, p.name, p.baseURL+"/chat/completions", headers, buildRequest(req), &resp); err != nil {
 		return nil, err
@@ -165,36 +189,133 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 		return nil, &llm.APIError{Provider: p.name, StatusCode: 200, Message: "no choices in response", Retryable: true}
 	}
 	ch := resp.Choices[0]
-	out := &llm.Response{Message: llm.Message{Role: llm.RoleAssistant}}
-	if ch.Message.Content != nil && *ch.Message.Content != "" {
-		out.Message.Content = append(out.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: *ch.Message.Content})
+	text := ""
+	if ch.Message.Content != nil {
+		text = *ch.Message.Content
 	}
-	for i, tc := range ch.Message.ToolCalls {
+	return finish(text, ch.Message.ToolCalls, ch.FinishReason, resp.Usage), nil
+}
+
+// maxToolCalls bounds how many tool calls one streamed response may create.
+const maxToolCalls = 128
+
+// Stream implements llm.Streamer.
+func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc) (*llm.Response, error) {
+	headers, err := p.authHeaders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body := buildRequest(req)
+	body.Stream, body.StreamOptions = true, &streamOptions{IncludeUsage: true}
+
+	var text strings.Builder
+	var calls []toolCall
+	var finishReason string
+	var u usage
+	done := false
+	err = llm.DoStream(ctx, p.client, p.name, p.baseURL+"/chat/completions", headers, body, llm.SSE, func(_ string, data []byte) error {
+		if string(data) == "[DONE]" {
+			done = true
+			return nil
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content   *string `json:"content"`
+					ToolCalls []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+				FinishReason *string `json:"finish_reason"`
+			} `json:"choices"`
+			Usage *usage `json:"usage"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(data, &chunk); err != nil {
+			return fmt.Errorf("%s: bad stream chunk: %w", p.name, err)
+		}
+		if chunk.Error != nil {
+			return &llm.APIError{Provider: p.name, StatusCode: 200, Message: chunk.Error.Message, Retryable: true}
+		}
+		if chunk.Usage != nil {
+			u = *chunk.Usage
+		}
+		if len(chunk.Choices) == 0 {
+			return nil
+		}
+		ch := chunk.Choices[0]
+		if ch.Delta.Content != nil && *ch.Delta.Content != "" {
+			text.WriteString(*ch.Delta.Content)
+			fn(llm.Delta{Text: *ch.Delta.Content})
+		}
+		for _, tc := range ch.Delta.ToolCalls {
+			if tc.Index < 0 || tc.Index >= maxToolCalls || tc.Index > len(calls) {
+				return fmt.Errorf("%s: bad tool call index %d in stream", p.name, tc.Index)
+			}
+			if tc.Index == len(calls) {
+				calls = append(calls, toolCall{Type: "function"})
+			}
+			c := &calls[tc.Index]
+			if tc.ID != "" {
+				c.ID = tc.ID
+			}
+			c.Function.Name += tc.Function.Name
+			c.Function.Arguments += tc.Function.Arguments
+		}
+		if ch.FinishReason != nil && *ch.FinishReason != "" {
+			finishReason = *ch.FinishReason
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !done && finishReason == "" {
+		return nil, &llm.APIError{Provider: p.name, StatusCode: 200, Message: llm.ErrStreamIncomplete.Error(), Retryable: true}
+	}
+	return finish(text.String(), calls, finishReason, u), nil
+}
+
+func finish(text string, calls []toolCall, finishReason string, u usage) *llm.Response {
+	out := &llm.Response{Message: llm.Message{Role: llm.RoleAssistant}}
+	if text != "" {
+		out.Message.Content = append(out.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: text})
+	}
+	for i, tc := range calls {
 		id := tc.ID
 		if id == "" {
 			id = fmt.Sprintf("call_%d", i)
 		}
 		args := json.RawMessage(tc.Function.Arguments)
-		if !json.Valid(args) {
+		if len(args) == 0 {
+			args = json.RawMessage(`{}`)
+		} else if !json.Valid(args) {
 			// Keep malformed args as a JSON string so the tool layer reports a clean error.
 			b, _ := json.Marshal(tc.Function.Arguments)
 			args = b
 		}
 		out.Message.Content = append(out.Message.Content, llm.ContentBlock{Type: llm.BlockToolUse, ToolUseID: id, ToolName: tc.Function.Name, ToolInput: args})
 	}
-	switch ch.FinishReason {
+	switch finishReason {
 	case "tool_calls", "function_call":
 		out.StopReason = llm.StopToolUse
 	case "length":
 		out.StopReason = llm.StopMaxTokens
 	case "stop", "":
 		out.StopReason = llm.StopEndTurn
-		if len(ch.Message.ToolCalls) > 0 {
+		if len(calls) > 0 {
 			out.StopReason = llm.StopToolUse
 		}
 	default:
 		out.StopReason = llm.StopOther
 	}
-	out.Usage = llm.Usage{InputTokens: resp.Usage.PromptTokens, OutputTokens: resp.Usage.CompletionTokens}
-	return out, nil
+	out.Usage = u.neutral()
+	return out
 }

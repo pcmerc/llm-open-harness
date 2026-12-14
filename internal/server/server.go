@@ -85,13 +85,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{id}/messages", a(auth.PermSessionReadOwn, s.listMessages))
 	mux.HandleFunc("GET /v1/sessions/{id}/events", a(auth.PermSessionReadOwn, s.events))
 	mux.HandleFunc("GET /v1/sessions/{id}/approvals", a(auth.PermSessionReadOwn, s.listApprovals))
+	mux.HandleFunc("GET /v1/sessions/{id}/files", a(auth.PermSessionReadOwn, s.listFiles))
+	mux.HandleFunc("GET /v1/sessions/{id}/files/content", a(auth.PermSessionReadOwn, s.downloadFile))
+	mux.HandleFunc("PUT /v1/sessions/{id}/files/content", a(auth.PermSessionRunOwn, s.uploadFile))
+	mux.HandleFunc("GET /v1/sessions/{id}/archive", a(auth.PermSessionReadOwn, s.downloadArchive))
+	mux.HandleFunc("POST /v1/sessions/{id}/archive", a(auth.PermSessionRunOwn, s.uploadArchive))
 	mux.HandleFunc("POST /v1/approvals/{id}", a(auth.PermApprovalOwn, s.decideApproval))
 	mux.HandleFunc("GET /v1/admin/users", a(auth.PermUsersManage, s.adminListUsers))
 	mux.HandleFunc("POST /v1/admin/users", a(auth.PermUsersManage, s.adminCreateUser))
 	mux.HandleFunc("PATCH /v1/admin/users/{id}", a(auth.PermUsersManage, s.adminUpdateUser))
 	mux.HandleFunc("GET /v1/admin/audit", a(auth.PermAuditRead, s.adminAudit))
 
-	return s.recoverer(s.securityHeaders(s.logRequests(http.MaxBytesHandler(mux, s.Cfg.Server.MaxBodyBytes))))
+	return s.recoverer(s.securityHeaders(s.logRequests(s.bodyLimit(mux))))
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.

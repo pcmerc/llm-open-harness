@@ -46,6 +46,7 @@ pre { background: var(--code); padding: .6rem; border-radius: 6px; overflow-x: a
 .msg { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .6rem .8rem; }
 .msg .who { font-size: .78rem; color: var(--muted); margin-bottom: .2rem; text-transform: uppercase; letter-spacing: .03em; }
 .msg.user { border-left: 3px solid var(--accent); }
+.msg.streaming { border-style: dashed; }
 .msg.tool .who { color: var(--warn); }
 .msg.tool.err pre { border-left: 3px solid var(--danger); }
 .text { white-space: pre-wrap; word-break: break-word; }
@@ -54,3 +55,8 @@ pre { background: var(--code); padding: .6rem; border-radius: 6px; overflow-x: a
 .composer { position: sticky; bottom: 0; background: var(--bg); padding: .8rem 0; }
 .secret { padding: .6rem; background: var(--code); border-radius: 6px; word-break: break-all; user-select: all; }
 .login { max-width: 26rem; margin: 3rem auto; }
+a.button { display: inline-block; padding: .4rem .9rem; border-radius: 6px; border: 1px solid var(--accent); text-decoration: none; }
+.files summary { cursor: pointer; font-weight: 600; }
+.files .crumbs { margin: .6rem 0; font-size: .9rem; }
+.files table { margin-bottom: .6rem; }
+.files input[type=file] { padding: .3rem; }

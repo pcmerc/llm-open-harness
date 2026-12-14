@@ -14,13 +14,14 @@ Strands, and runs as a scalable server with RBAC and SSO.
 
 | Area | What you get |
 |---|---|
-| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server (vLLM, llama.cpp, LM Studio, OpenRouter, Groq…), Ollama, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. |
+| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server (vLLM, llama.cpp, LM Studio, OpenRouter, Groq…), Ollama, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** is on by default for Claude on Anthropic and Vertex, opt-in for Bedrock. |
 | **Tools** | `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, and `http_fetch` (host allowlist + SSRF-safe). Inputs are decoded strictly against JSON Schema. |
 | **MCP** | Admin-configured Model Context Protocol servers over streamable HTTP or stdio (run in a hardened container). Tools are role-scoped, need approval by default, and their output is treated as untrusted. |
 | **Sandbox** | Each command runs in a fresh, isolated environment: a **Docker** container, a **Kubernetes** pod, or a **Firecracker** microVM. No network, read-only rootfs, all capabilities dropped, non-root, resource-limited. gVisor is optional. |
 | **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, and per-tool output caps. |
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database), a concurrent-run cap, daily token budgets, and model access by role. |
-| **Web UI** | Built into the server at `/ui/` (no build step): sessions, live streaming, approve/deny, cancel, API keys, users and audit log. Cookie sessions with CSRF protection and a strict CSP. |
+| **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
+| **Web UI** | Built into the server at `/ui/` (no build step): sessions, live token streaming, approve/deny, cancel, workspace files, API keys, users and audit log. Cookie sessions with CSRF protection and a strict CSP. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
 | **Users** | OIDC SSO (Okta, Entra ID, Google, any OIDC IdP) with group→role mapping, API keys, admin/operator/viewer roles, and an audit log. |
 | **Scale** | Stateless replicas with SQLite, Postgres or MySQL. Session leases give one runner per session across the cluster, and events stream over SSE from any replica. |
@@ -75,6 +76,24 @@ export HARNESS_SERVER=http://127.0.0.1:8080 HARNESS_TOKEN=olh_k_...
 The CLI streams the agent's progress and prompts `approve? [y/N]` whenever a
 tool call needs approval.
 
+Move files in and out of a session's workspace:
+
+```bash
+./bin/harness upload SESSION_ID ./src code        # a directory goes up as tar.gz
+```
+
+```bash
+./bin/harness files SESSION_ID code
+```
+
+```bash
+./bin/harness download SESSION_ID code/main.go     # never overwrites a local file
+```
+
+```bash
+./bin/harness download-all SESSION_ID ./result     # extracts into a new directory
+```
+
 Or open <http://127.0.0.1:8080/> in a browser and sign in with the API key (or
 SSO, if configured). The key is exchanged for a browser session and isn't
 stored in the browser.
@@ -89,6 +108,20 @@ stored in the browser.
 | `kubernetes` | Pod per command | Apply `deploy/kubernetes/sandbox.yaml` (restricted PSA, default-deny NetworkPolicy, scoped Role, RWX workspace PVC). `runtime` sets a RuntimeClass. |
 | `firecracker` | microVM per command | Needs `/dev/kvm`, a kernel and a rootfs with `cmd/fc-agent` as init. See `deploy/firecracker/README.md`. |
 | `local` | None | Development only. |
+
+## Streaming and prompt caching
+
+Model output streams to the CLI and web UI as `assistant_delta` events while
+it is generated. Bedrock and the LangChain bridge fall back to one response
+per call. Set `agent.disable_streaming: true` to turn streaming off.
+
+Prompt caching marks the stable prefix of each request (tools, system prompt
+and conversation so far) as cacheable, so each agent step only pays full price
+for what's new. It's on by default for `anthropic` and `vertex-claude`
+providers; set `prompt_cache: true` on a Bedrock model to enable it there, or
+`prompt_cache: false` on any model to turn it off. OpenAI and Gemini cache
+automatically; the harness reports cached token counts for every provider
+that returns them.
 
 ## MCP servers
 
@@ -116,6 +149,11 @@ GET  /v1/sessions/{id}/events         Accept: text/event-stream for live SSE
 GET  /v1/sessions/{id}/approvals?status=pending
 POST /v1/approvals/{id}               {decision: approve|deny, reason}
 POST /v1/sessions/{id}/cancel
+GET  /v1/sessions/{id}/files?path=DIR              list a workspace directory
+GET  /v1/sessions/{id}/files/content?path=FILE     download one file (attachment)
+PUT  /v1/sessions/{id}/files/content?path=FILE     upload one file (raw body)
+GET  /v1/sessions/{id}/archive?path=DIR            download a directory as tar.gz
+POST /v1/sessions/{id}/archive?path=DIR            upload and extract a tar.gz
 GET  /v1/models · /v1/me · /v1/apikeys · /v1/admin/{users,audit}
 ```
 

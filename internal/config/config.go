@@ -73,6 +73,10 @@ type Server struct {
 	TLSCertFile  string `yaml:"tls_cert_file"`
 	TLSKeyFile   string `yaml:"tls_key_file"`
 	MaxBodyBytes int64  `yaml:"max_body_bytes"`
+	// MaxUploadBytes bounds one workspace upload request (file or archive).
+	MaxUploadBytes int64 `yaml:"max_upload_bytes"`
+	// MaxWorkspaceBytes bounds archive downloads and extracted uploads.
+	MaxWorkspaceBytes int64 `yaml:"max_workspace_bytes"`
 	// TrustProxyHeaders enables X-Forwarded-For for client IPs. Only enable
 	// behind a reverse proxy that overwrites the header.
 	TrustProxyHeaders bool `yaml:"trust_proxy_headers"`
@@ -126,6 +130,11 @@ type ModelConfig struct {
 	MaxTokens     int      `yaml:"max_tokens"`
 	ContextWindow int      `yaml:"context_window"`
 	AllowedRoles  []string `yaml:"allowed_roles"` // empty = all roles
+	// PromptCache marks prompt-cache breakpoints. Default: on for anthropic
+	// and vertex-claude, off for bedrock (enable only for models that
+	// support it, e.g. Claude or Nova). OpenAI-compatible servers and Gemini
+	// cache automatically and ignore it.
+	PromptCache *bool `yaml:"prompt_cache"`
 }
 
 type Agent struct {
@@ -137,6 +146,8 @@ type Agent struct {
 	ApprovalTimeout    time.Duration `yaml:"approval_timeout"`
 	RunTimeout         time.Duration `yaml:"run_timeout"`
 	SystemPrompt       string        `yaml:"system_prompt"`
+	// DisableStreaming turns off token streaming to clients.
+	DisableStreaming bool `yaml:"disable_streaming"`
 }
 
 type Sandbox struct {
@@ -256,6 +267,12 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Server.MaxBodyBytes == 0 {
 		c.Server.MaxBodyBytes = 4 << 20
+	}
+	if c.Server.MaxUploadBytes == 0 {
+		c.Server.MaxUploadBytes = 100 << 20
+	}
+	if c.Server.MaxWorkspaceBytes == 0 {
+		c.Server.MaxWorkspaceBytes = 1 << 30
 	}
 	if c.Database.Driver == "" {
 		c.Database.Driver = "sqlite"
