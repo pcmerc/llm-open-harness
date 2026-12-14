@@ -21,7 +21,11 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, and per-tool output caps. |
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database), a concurrent-run cap, daily token budgets, and model access by role. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
-| **Web UI** | Built into the server at `/ui/` (no build step): sessions, live token streaming, approve/deny, cancel, workspace files, API keys, users and audit log. Cookie sessions with CSRF protection and a strict CSP. |
+| **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Plugins, Scheduled, Explore), a **session rail** on the right (Environment, Context, Changes with diffs, Outputs), live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
+| **Projects** | Group sessions with shared instructions, user-edited memory, a default model, verify commands, auto-approved and disabled tools. |
+| **Library and search** | Private saved prompts and files you can reuse in any session; full-text search over sessions, messages, projects and the library. |
+| **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
+| **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
 | **Users** | OIDC SSO (Okta, Entra ID, Google, any OIDC IdP) with group→role mapping, API keys, admin/operator/viewer roles, and an audit log. |
 | **Scale** | Stateless replicas with SQLite, Postgres or MySQL. Session leases give one runner per session across the cluster, and events stream over SSE from any replica. |
@@ -98,6 +102,24 @@ Or open <http://127.0.0.1:8080/> in a browser and sign in with the API key (or
 SSO, if configured). The key is exchanged for a browser session and isn't
 stored in the browser.
 
+## Web UI
+
+The UI lives at `/ui/`. The **left sidebar** holds New, Search, Projects, Your
+library, Plugins, Scheduled and Explore; **Edit menu** hides or reorders them.
+In a session, the **session rail** on the right shows:
+
+- **Environment**: where commands run (sandbox type, isolation, limits), the
+  `/workspace` folder with a file browser, the model, editable instructions and
+  project memory, and per-session tool switches.
+- **Context**: how full the context window is, with a per-category breakdown.
+- **Changes**: files the agent changed, with +/− line counts and a diff view.
+- **Outputs**: tool calls of the current or last run, with status and output.
+
+Hide either sidebar with the buttons in the title bars, the session's ⋯ menu
+(**View options**), Ctrl+B (left) or Ctrl+. (rail). Preferences are stored on
+the server per user. Full user and admin documentation is built in under
+**Help** and **Admin help** in the account menu.
+
 ## Sandboxes
 
 `sandbox.mode` picks where `bash` and verify commands run:
@@ -154,8 +176,16 @@ GET  /v1/sessions/{id}/files/content?path=FILE     download one file (attachment
 PUT  /v1/sessions/{id}/files/content?path=FILE     upload one file (raw body)
 GET  /v1/sessions/{id}/archive?path=DIR            download a directory as tar.gz
 POST /v1/sessions/{id}/archive?path=DIR            upload and extract a tar.gz
+GET  /v1/sessions/{id}/environment · /context · /changes · /changes/diff?path=
+POST /v1/sessions/{id}/changes/reset               mark changes reviewed
+GET|POST /v1/projects · GET|PATCH|DELETE /v1/projects/{id}
+GET  /v1/library · POST /v1/library/prompts · PUT /v1/library/files?name=
+GET|POST /v1/schedules · PATCH|DELETE /v1/schedules/{id} · POST /v1/schedules/{id}/run
+GET  /v1/search?q= · /v1/plugins · /v1/explore · GET|PUT /v1/me/prefs
 GET  /v1/models · /v1/me · /v1/apikeys · /v1/admin/{users,audit}
 ```
+
+Every route is described in the in-app admin help (**Admin help → HTTP API**).
 
 ## LangChain bridge
 

@@ -1,0 +1,292 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/store"
+)
+
+const maxProjectsPerUser = 200
+
+// owned loads a record by the {id} path value and checks that the caller
+// owns it or holds allPerm. Missing and forbidden both give 404.
+func owned[T any](s *Server, w http.ResponseWriter, r *http.Request, what string, allPerm auth.Permission,
+	get func(id string) (*T, error), owner func(*T) string) (*T, bool) {
+	x, err := get(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, 404, what+" not found")
+		} else {
+			s.internal(w, r, err)
+		}
+		return nil, false
+	}
+	p := principal(r)
+	if owner(x) != p.User.ID && !p.Can(allPerm) {
+		writeErr(w, 404, what+" not found")
+		return nil, false
+	}
+	return x, true
+}
+
+func (s *Server) loadProject(w http.ResponseWriter, r *http.Request, allPerm auth.Permission) (*store.Project, bool) {
+	return owned(s, w, r, "project", allPerm, func(id string) (*store.Project, error) { return s.Store.GetProject(r.Context(), id) },
+		func(p *store.Project) string { return p.UserID })
+}
+
+// textOK checks a user-supplied string's length and encoding.
+func textOK(v string, maxBytes int) bool {
+	return len(v) <= maxBytes && utf8.ValidString(v) && !strings.ContainsRune(v, 0)
+}
+
+// validateRunConfig checks verify commands and tool names for role.
+func (s *Server) validateRunConfig(role string, verify, autoApprove, disabled []string) string {
+	if len(verify) > 10 {
+		return "at most 10 verify commands"
+	}
+	for _, c := range verify {
+		if len(c) > 4096 || strings.TrimSpace(c) == "" || !utf8.ValidString(c) {
+			return "invalid verify command"
+		}
+	}
+	for _, list := range [][]string{autoApprove, disabled} {
+		if len(list) > 200 {
+			return "too many tools listed"
+		}
+		for _, t := range list {
+			if _, ok := s.Runner.Tools.Get(t, role); !ok {
+				return "unknown tool " + t
+			}
+		}
+	}
+	return ""
+}
+
+type projectInput struct {
+	Name         *string              `json:"name"`
+	Description  *string              `json:"description"`
+	Instructions *string              `json:"instructions"`
+	Memory       *string              `json:"memory"`
+	DefaultModel *string              `json:"default_model"`
+	Config       *store.ProjectConfig `json:"config"`
+}
+
+// apply validates in and copies set fields into p.
+func (s *Server) applyProject(r *http.Request, p *store.Project, in projectInput) string {
+	role := principal(r).User.Role
+	if in.Name != nil {
+		n := strings.TrimSpace(*in.Name)
+		if n == "" || !textOK(n, 120) {
+			return "name is required (max 120 bytes)"
+		}
+		p.Name = n
+	}
+	for _, f := range []struct {
+		v   *string
+		dst *string
+		max int
+		nm  string
+	}{{in.Description, &p.Description, 2000, "description"}, {in.Instructions, &p.Instructions, 20000, "instructions"}, {in.Memory, &p.Memory, 20000, "memory"}} {
+		if f.v != nil {
+			if !textOK(*f.v, f.max) {
+				return f.nm + " is too long or not valid text"
+			}
+			*f.dst = *f.v
+		}
+	}
+	if in.DefaultModel != nil {
+		if *in.DefaultModel != "" {
+			if m, ok := s.Models.Model(*in.DefaultModel); !ok || !m.AllowedFor(role) {
+				return "unknown or unauthorized model"
+			}
+		}
+		p.DefaultModel = *in.DefaultModel
+	}
+	if in.Config != nil {
+		if msg := s.validateRunConfig(role, in.Config.VerifyCommands, in.Config.AutoApprove, in.Config.DisabledTools); msg != "" {
+			return msg
+		}
+		p.Config = *in.Config
+	}
+	return ""
+}
+
+func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	uid := p.User.ID
+	if r.URL.Query().Get("all") == "true" && p.Can(auth.PermSessionReadAll) {
+		uid = ""
+	}
+	ps, err := s.Store.ListProjects(r.Context(), uid)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, 200, ps)
+}
+
+func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
+	var in projectInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Name == nil {
+		writeErr(w, 400, "name is required")
+		return
+	}
+	uid := principal(r).User.ID
+	if n, err := s.Store.CountProjects(r.Context(), uid); err != nil {
+		s.internal(w, r, err)
+		return
+	} else if n >= maxProjectsPerUser {
+		writeErr(w, 400, "project limit reached")
+		return
+	}
+	p := &store.Project{UserID: uid}
+	if msg := s.applyProject(r, p, in); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	if err := s.Store.CreateProject(r.Context(), p); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "project.create", p.ID, map[string]any{"name": p.Name})
+	writeJSON(w, 201, p)
+}
+
+func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r, auth.PermSessionReadAll)
+	if !ok {
+		return
+	}
+	sessions, err := s.Store.ListSessionsIn(r.Context(), p.UserID, p.ID, 200)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"project": p, "sessions": sessions})
+}
+
+func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r, auth.PermSessionAdminAll)
+	if !ok {
+		return
+	}
+	var in projectInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if msg := s.applyProject(r, p, in); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	if err := s.Store.UpdateProject(r.Context(), p); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "project.update", p.ID, map[string]any{"instructions_changed": in.Instructions != nil, "memory_changed": in.Memory != nil,
+		"config_changed": in.Config != nil})
+	writeJSON(w, 200, p)
+}
+
+func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r, auth.PermSessionAdminAll)
+	if !ok {
+		return
+	}
+	if err := s.Store.DeleteProject(r.Context(), p.ID); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "project.delete", p.ID, map[string]any{"name": p.Name})
+	w.WriteHeader(204)
+}
+
+// ownedProjectFor returns the project if id is empty or owned by userID.
+func (s *Server) ownedProjectFor(ctx context.Context, id, userID string) (*store.Project, bool) {
+	if id == "" {
+		return nil, true
+	}
+	p, err := s.Store.GetProject(ctx, id)
+	if err != nil || p.UserID != userID {
+		return nil, false
+	}
+	return p, true
+}
+
+// updateSession edits a session's title, project and settings.
+func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionAdminAll)
+	if !ok {
+		return
+	}
+	var in struct {
+		Title     *string `json:"title"`
+		ProjectID *string `json:"project_id"`
+		Config    *struct {
+			SystemPrompt   *string   `json:"system_prompt"`
+			VerifyCommands *[]string `json:"verify_commands"`
+			AutoApprove    *[]string `json:"auto_approve"`
+			DisabledTools  *[]string `json:"disabled_tools"`
+		} `json:"config"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	owner, err := s.Store.GetUser(r.Context(), sess.UserID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if in.Title != nil {
+		if !textOK(*in.Title, 200) {
+			writeErr(w, 400, "title too long")
+			return
+		}
+		sess.Title = strings.TrimSpace(*in.Title)
+	}
+	if in.ProjectID != nil {
+		if _, ok := s.ownedProjectFor(r.Context(), *in.ProjectID, sess.UserID); !ok {
+			writeErr(w, 400, "unknown project")
+			return
+		}
+		sess.ProjectID = *in.ProjectID
+	}
+	if c := in.Config; c != nil {
+		cfg := sess.Config
+		if c.SystemPrompt != nil {
+			if !textOK(*c.SystemPrompt, 20000) {
+				writeErr(w, 400, "instructions too long")
+				return
+			}
+			cfg.SystemPrompt = *c.SystemPrompt
+		}
+		if c.VerifyCommands != nil {
+			cfg.VerifyCommands = *c.VerifyCommands
+		}
+		if c.AutoApprove != nil {
+			cfg.AutoApprove = *c.AutoApprove
+		}
+		if c.DisabledTools != nil {
+			cfg.DisabledTools = *c.DisabledTools
+		}
+		if msg := s.validateRunConfig(owner.Role, cfg.VerifyCommands, cfg.AutoApprove, cfg.DisabledTools); msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
+		sess.Config = cfg
+	}
+	if err := s.Store.UpdateSession(r.Context(), sess); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "session.update", sess.ID, map[string]any{"title": in.Title != nil, "project": in.ProjectID, "config": in.Config != nil,
+		"auto_approve": sess.Config.AutoApprove, "disabled_tools": sess.Config.DisabledTools})
+	writeJSON(w, 200, sess)
+}

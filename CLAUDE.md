@@ -10,3 +10,22 @@ Guidance for Claude Code when working in this repository.
   git config user.email 7016277+pcmerc@users.noreply.github.com
   ```
 - Do not add `Co-Authored-By: Claude` or `Claude-Session:` trailers to commit messages.
+
+## In-app help must stay current
+
+- `internal/server/ui/help.json` holds the user help (`#/help`) and admin help
+  (`#/help/admin`). Whenever you add, change or remove a feature, update it in
+  the same change: UI options, sidebar items, session rail cards, CLI commands,
+  config keys, API routes, roles, audit events and security behaviour.
+- `internal/server/help_test.go` fails when an API route, a config key, a CLI
+  command, a sidebar item or a `helpLink(...)` target is missing from the help,
+  or when the help describes one that no longer exists. Don't weaken these
+  tests; fix the help.
+- Also update README.md, docs and `harness.example.yaml` when behaviour or
+  configuration changes.
+
+## Web UI rules
+
+- The UI (`internal/server/ui/`) is plain ES modules with no build step and a
+  strict CSP. Build DOM with `el()` from `lib.js`; never use innerHTML-style
+  sinks, inline scripts, inline styles or browser storage (a test enforces it).

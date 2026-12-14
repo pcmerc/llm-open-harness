@@ -58,45 +58,107 @@ func (s *Server) Handler() http.Handler {
 	// Web UI (static, no credentials needed to load it).
 	mux.Handle("GET /ui/", s.uiHandler())
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/ui/", http.StatusFound) })
-	mux.HandleFunc("POST /auth/web/login", s.ipLimited(s.webLogin))
-
-	// Unauthenticated.
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
-	mux.HandleFunc("GET /readyz", s.ready)
-	mux.HandleFunc("GET /auth/providers", s.authProviders)
-	mux.HandleFunc("GET /auth/oidc/{provider}/login", s.ipLimited(s.oidcLogin))
-	mux.HandleFunc("GET /auth/oidc/callback", s.ipLimited(s.oidcCallback))
-	mux.HandleFunc("POST /auth/exchange", s.ipLimited(s.exchange))
-
-	// Authenticated.
-	a := func(perm auth.Permission, h http.HandlerFunc) http.HandlerFunc { return s.authed(perm, h) }
-	mux.HandleFunc("POST /auth/logout", a("", s.logout))
-	mux.HandleFunc("GET /v1/me", a("", s.me))
-	mux.HandleFunc("GET /v1/models", a(auth.PermModelsList, s.listModels))
-	mux.HandleFunc("GET /v1/apikeys", a(auth.PermAPIKeysOwn, s.listAPIKeys))
-	mux.HandleFunc("POST /v1/apikeys", a(auth.PermAPIKeysOwn, s.createAPIKey))
-	mux.HandleFunc("DELETE /v1/apikeys/{id}", a(auth.PermAPIKeysOwn, s.deleteAPIKey))
-	mux.HandleFunc("GET /v1/sessions", a(auth.PermSessionReadOwn, s.listSessions))
-	mux.HandleFunc("POST /v1/sessions", a(auth.PermSessionCreate, s.createSession))
-	mux.HandleFunc("GET /v1/sessions/{id}", a(auth.PermSessionReadOwn, s.getSession))
-	mux.HandleFunc("DELETE /v1/sessions/{id}", a(auth.PermSessionDelete, s.deleteSession))
-	mux.HandleFunc("POST /v1/sessions/{id}/messages", a(auth.PermSessionRunOwn, s.postMessage))
-	mux.HandleFunc("POST /v1/sessions/{id}/cancel", a(auth.PermSessionRunOwn, s.cancelRun))
-	mux.HandleFunc("GET /v1/sessions/{id}/messages", a(auth.PermSessionReadOwn, s.listMessages))
-	mux.HandleFunc("GET /v1/sessions/{id}/events", a(auth.PermSessionReadOwn, s.events))
-	mux.HandleFunc("GET /v1/sessions/{id}/approvals", a(auth.PermSessionReadOwn, s.listApprovals))
-	mux.HandleFunc("GET /v1/sessions/{id}/files", a(auth.PermSessionReadOwn, s.listFiles))
-	mux.HandleFunc("GET /v1/sessions/{id}/files/content", a(auth.PermSessionReadOwn, s.downloadFile))
-	mux.HandleFunc("PUT /v1/sessions/{id}/files/content", a(auth.PermSessionRunOwn, s.uploadFile))
-	mux.HandleFunc("GET /v1/sessions/{id}/archive", a(auth.PermSessionReadOwn, s.downloadArchive))
-	mux.HandleFunc("POST /v1/sessions/{id}/archive", a(auth.PermSessionRunOwn, s.uploadArchive))
-	mux.HandleFunc("POST /v1/approvals/{id}", a(auth.PermApprovalOwn, s.decideApproval))
-	mux.HandleFunc("GET /v1/admin/users", a(auth.PermUsersManage, s.adminListUsers))
-	mux.HandleFunc("POST /v1/admin/users", a(auth.PermUsersManage, s.adminCreateUser))
-	mux.HandleFunc("PATCH /v1/admin/users/{id}", a(auth.PermUsersManage, s.adminUpdateUser))
-	mux.HandleFunc("GET /v1/admin/audit", a(auth.PermAuditRead, s.adminAudit))
+	for _, rt := range s.routes() {
+		h := rt.h
+		switch {
+		case rt.ipLimited:
+			h = s.ipLimited(h)
+		case !rt.public:
+			h = s.authed(rt.perm, h)
+		}
+		mux.HandleFunc(rt.method+" "+rt.pattern, h)
+	}
 
 	return s.recoverer(s.securityHeaders(s.logRequests(s.bodyLimit(mux))))
+}
+
+// route is one API endpoint. Every route must be described in the admin
+// help (internal/server/ui/help.json); a test enforces it.
+type route struct {
+	method, pattern string
+	perm            auth.Permission // "" = any signed-in user
+	public          bool            // no authentication
+	ipLimited       bool            // public, rate limited per IP
+	h               http.HandlerFunc
+}
+
+func (s *Server) routes() []route {
+	pub := func(m, p string, h http.HandlerFunc) route { return route{method: m, pattern: p, public: true, h: h} }
+	ipl := func(m, p string, h http.HandlerFunc) route {
+		return route{method: m, pattern: p, public: true, ipLimited: true, h: h}
+	}
+	a := func(m, p string, perm auth.Permission, h http.HandlerFunc) route {
+		return route{method: m, pattern: p, perm: perm, h: h}
+	}
+	return []route{
+		ipl("POST", "/auth/web/login", s.webLogin),
+		pub("GET", "/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) }),
+		pub("GET", "/readyz", s.ready),
+		pub("GET", "/auth/providers", s.authProviders),
+		ipl("GET", "/auth/oidc/{provider}/login", s.oidcLogin),
+		ipl("GET", "/auth/oidc/callback", s.oidcCallback),
+		ipl("POST", "/auth/exchange", s.exchange),
+
+		a("POST", "/auth/logout", "", s.logout),
+		a("GET", "/v1/me", "", s.me),
+		a("GET", "/v1/me/prefs", "", s.getPrefs),
+		a("PUT", "/v1/me/prefs", "", s.putPrefs),
+		a("GET", "/v1/models", auth.PermModelsList, s.listModels),
+		a("GET", "/v1/apikeys", auth.PermAPIKeysOwn, s.listAPIKeys),
+		a("POST", "/v1/apikeys", auth.PermAPIKeysOwn, s.createAPIKey),
+		a("DELETE", "/v1/apikeys/{id}", auth.PermAPIKeysOwn, s.deleteAPIKey),
+		a("GET", "/v1/search", auth.PermSessionReadOwn, s.search),
+		a("GET", "/v1/plugins", auth.PermModelsList, s.plugins),
+		a("GET", "/v1/explore", auth.PermModelsList, s.explore),
+
+		a("GET", "/v1/sessions", auth.PermSessionReadOwn, s.listSessions),
+		a("POST", "/v1/sessions", auth.PermSessionCreate, s.createSession),
+		a("GET", "/v1/sessions/{id}", auth.PermSessionReadOwn, s.getSession),
+		a("PATCH", "/v1/sessions/{id}", auth.PermSessionRunOwn, s.updateSession),
+		a("DELETE", "/v1/sessions/{id}", auth.PermSessionDelete, s.deleteSession),
+		a("POST", "/v1/sessions/{id}/messages", auth.PermSessionRunOwn, s.postMessage),
+		a("POST", "/v1/sessions/{id}/cancel", auth.PermSessionRunOwn, s.cancelRun),
+		a("GET", "/v1/sessions/{id}/messages", auth.PermSessionReadOwn, s.listMessages),
+		a("GET", "/v1/sessions/{id}/events", auth.PermSessionReadOwn, s.events),
+		a("GET", "/v1/sessions/{id}/approvals", auth.PermSessionReadOwn, s.listApprovals),
+		a("GET", "/v1/sessions/{id}/environment", auth.PermSessionReadOwn, s.environment),
+		a("GET", "/v1/sessions/{id}/context", auth.PermSessionReadOwn, s.contextUsage),
+		a("GET", "/v1/sessions/{id}/changes", auth.PermSessionReadOwn, s.listChanges),
+		a("GET", "/v1/sessions/{id}/changes/diff", auth.PermSessionReadOwn, s.changeDiff),
+		a("POST", "/v1/sessions/{id}/changes/reset", auth.PermSessionRunOwn, s.resetChanges),
+		a("GET", "/v1/sessions/{id}/files", auth.PermSessionReadOwn, s.listFiles),
+		a("GET", "/v1/sessions/{id}/files/content", auth.PermSessionReadOwn, s.downloadFile),
+		a("PUT", "/v1/sessions/{id}/files/content", auth.PermSessionRunOwn, s.uploadFile),
+		a("GET", "/v1/sessions/{id}/archive", auth.PermSessionReadOwn, s.downloadArchive),
+		a("POST", "/v1/sessions/{id}/archive", auth.PermSessionRunOwn, s.uploadArchive),
+		a("POST", "/v1/approvals/{id}", auth.PermApprovalOwn, s.decideApproval),
+
+		a("GET", "/v1/projects", auth.PermSessionReadOwn, s.listProjects),
+		a("POST", "/v1/projects", auth.PermSessionCreate, s.createProject),
+		a("GET", "/v1/projects/{id}", auth.PermSessionReadOwn, s.getProject),
+		a("PATCH", "/v1/projects/{id}", auth.PermSessionCreate, s.updateProject),
+		a("DELETE", "/v1/projects/{id}", auth.PermSessionCreate, s.deleteProject),
+
+		a("GET", "/v1/library", auth.PermSessionReadOwn, s.listLibrary),
+		a("POST", "/v1/library/prompts", auth.PermSessionCreate, s.createPrompt),
+		a("PUT", "/v1/library/files", auth.PermSessionCreate, s.uploadLibraryFile),
+		a("POST", "/v1/library/files/from-session", auth.PermSessionCreate, s.saveToLibrary),
+		a("PATCH", "/v1/library/{id}", auth.PermSessionCreate, s.updateLibraryItem),
+		a("DELETE", "/v1/library/{id}", auth.PermSessionCreate, s.deleteLibraryItem),
+		a("GET", "/v1/library/{id}/content", auth.PermSessionReadOwn, s.downloadLibraryFile),
+		a("POST", "/v1/library/{id}/copy-to-session", auth.PermSessionRunOwn, s.copyToSession),
+
+		a("GET", "/v1/schedules", auth.PermSessionReadOwn, s.listSchedules),
+		a("POST", "/v1/schedules", auth.PermSessionCreate, s.createSchedule),
+		a("PATCH", "/v1/schedules/{id}", auth.PermSessionCreate, s.updateSchedule),
+		a("DELETE", "/v1/schedules/{id}", auth.PermSessionCreate, s.deleteSchedule),
+		a("POST", "/v1/schedules/{id}/run", auth.PermSessionRunOwn, s.runScheduleNow),
+
+		a("GET", "/v1/admin/users", auth.PermUsersManage, s.adminListUsers),
+		a("POST", "/v1/admin/users", auth.PermUsersManage, s.adminCreateUser),
+		a("PATCH", "/v1/admin/users/{id}", auth.PermUsersManage, s.adminUpdateUser),
+		a("GET", "/v1/admin/audit", auth.PermAuditRead, s.adminAudit),
+	}
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.

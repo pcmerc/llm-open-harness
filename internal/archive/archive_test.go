@@ -184,3 +184,17 @@ func TestWriteFileModesAndHardLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanName(t *testing.T) {
+	ok := map[string]string{"a": "a", "a/b/../c": "a/c", "./a//b/": "a/b", "a..b": "a..b", "..a/b": "..a/b"}
+	for in, want := range ok {
+		if got, err := CleanName(in); err != nil || got != want {
+			t.Errorf("CleanName(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", ".", "..", "../a", "a/../../b", "/etc/passwd", `a\b`, "a\x00b"} {
+		if got, err := CleanName(bad); err == nil {
+			t.Errorf("CleanName(%q) = %q, want error", bad, got)
+		}
+	}
+}

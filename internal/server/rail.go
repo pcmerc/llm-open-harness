@@ -1,0 +1,174 @@
+package server
+
+// Endpoints behind the session rail (the right-hand panel): Environment,
+// Context and Changes. Outputs is built by the UI from the event stream.
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/pcmerc/llm-open-harness/internal/agent"
+	"github.com/pcmerc/llm-open-harness/internal/archive"
+	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/changes"
+	"github.com/pcmerc/llm-open-harness/internal/store"
+)
+
+var isolation = map[string]string{
+	"docker":      "Each command runs in a fresh container: no network unless enabled, read-only root filesystem, no capabilities, non-root.",
+	"kubernetes":  "Each command runs in a fresh, locked-down Kubernetes pod with a default-deny network policy.",
+	"firecracker": "Each command runs in its own Firecracker microVM with a separate kernel.",
+	"local":       "Commands run directly on the server with no isolation (development only).",
+	"none":        "Command execution is disabled; the agent can only use file and API tools.",
+}
+
+func (s *Server) environment(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	if !ok {
+		return
+	}
+	owner, err := s.Store.GetUser(r.Context(), sess.UserID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	var project *store.Project
+	if sess.ProjectID != "" {
+		if project, err = s.Store.GetProject(r.Context(), sess.ProjectID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.internal(w, r, err)
+			return
+		}
+	}
+	sb := s.Cfg.Sandbox
+	sandbox := map[string]any{"mode": sb.Mode, "isolation": isolation[sb.Mode], "network": sb.Network, "timeout": sb.Timeout.String()}
+	if sb.Mode != "local" && sb.Mode != "none" {
+		sandbox["image"], sandbox["cpus"], sandbox["memory"], sandbox["pids_limit"] = sb.Image, sb.CPUs, sb.Memory, sb.PidsLimit
+		if sb.Runtime != "" {
+			sandbox["runtime"] = sb.Runtime
+		}
+	}
+	model := map[string]any{"alias": sess.Model}
+	if m, ok := s.Models.Model(sess.Model); ok {
+		model["provider"], model["model"], model["context_window"], model["prompt_cache"] = m.ModelConfig.Provider, m.Model, m.ContextWindow, m.Cache
+	}
+	disabled := agent.DisabledTools(project, sess)
+	tools := s.toolsFor(owner.Role, sess.Config.AutoApprove)
+	type toolState struct {
+		toolInfo
+		Enabled           bool `json:"enabled"`
+		DisabledBySelf    bool `json:"disabled_by_session"`
+		DisabledByProject bool `json:"disabled_by_project"`
+	}
+	ts := make([]toolState, 0, len(tools))
+	for _, t := range tools {
+		st := toolState{toolInfo: t, Enabled: !disabled[t.Name]}
+		for _, d := range sess.Config.DisabledTools {
+			st.DisabledBySelf = st.DisabledBySelf || d == t.Name
+		}
+		if project != nil {
+			for _, d := range project.Config.DisabledTools {
+				st.DisabledByProject = st.DisabledByProject || d == t.Name
+			}
+		}
+		ts = append(ts, st)
+	}
+	out := map[string]any{
+		"sandbox":   sandbox,
+		"workspace": map[string]any{"path": "/workspace", "session_id": sess.ID},
+		"model":     model,
+		"session":   map[string]any{"instructions": sess.Config.SystemPrompt, "verify_commands": sess.Config.VerifyCommands, "auto_approve": sess.Config.AutoApprove},
+		"tools":     ts,
+		"project":   nil,
+	}
+	if project != nil {
+		out["project"] = map[string]any{"id": project.ID, "name": project.Name, "instructions": project.Instructions, "memory": project.Memory}
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) contextUsage(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionReadAll)
+	if !ok {
+		return
+	}
+	owner, err := s.Store.GetUser(r.Context(), sess.UserID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	u, err := s.Runner.Context(r.Context(), sess, owner.Role)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, 200, u)
+}
+
+func (s *Server) listChanges(w http.ResponseWriter, r *http.Request) {
+	_, root, ok := s.openWorkspace(w, r, auth.PermSessionReadAll)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	if s.Runner.Changes == nil {
+		writeJSON(w, 200, map[string]any{"tracking": false, "files": []any{}})
+		return
+	}
+	sum, err := s.Runner.Changes.Summarize(r.PathValue("id"), root)
+	if errors.Is(err, changes.ErrNoBaseline) {
+		writeJSON(w, 200, map[string]any{"tracking": true, "baseline": false, "files": []any{}})
+		return
+	}
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"tracking": true, "baseline": true, "since": sum.Since, "files": sum.Files,
+		"added": sum.Added, "removed": sum.Removed, "partial": sum.Partial})
+}
+
+func (s *Server) changeDiff(w http.ResponseWriter, r *http.Request) {
+	name, err := archive.CleanName(r.URL.Query().Get("path"))
+	if err != nil {
+		writeErr(w, 400, "invalid path")
+		return
+	}
+	_, root, ok := s.openWorkspace(w, r, auth.PermSessionReadAll)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	if s.Runner.Changes == nil {
+		writeErr(w, 404, "change tracking is off")
+		return
+	}
+	d, err := s.Runner.Changes.Diff(r.PathValue("id"), root, name)
+	if err != nil {
+		if errors.Is(err, changes.ErrNoBaseline) {
+			writeErr(w, 404, "no changes recorded yet")
+			return
+		}
+		fsError(w, err)
+		return
+	}
+	writeJSON(w, 200, d)
+}
+
+// resetChanges takes a new baseline ("mark as reviewed").
+func (s *Server) resetChanges(w http.ResponseWriter, r *http.Request) {
+	sess, root, ok := s.openWorkspace(w, r, auth.PermSessionAdminAll)
+	if !ok {
+		return
+	}
+	defer root.Close()
+	if s.Runner.Changes == nil {
+		writeErr(w, 404, "change tracking is off")
+		return
+	}
+	if err := s.Runner.Changes.Reset(sess.ID, root); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, "session.changes_reviewed", sess.ID, nil)
+	w.WriteHeader(204)
+}

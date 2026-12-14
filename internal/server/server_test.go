@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
@@ -86,6 +88,7 @@ type env struct {
 	toks   map[string]string // role/name -> token
 	srvCfg *config.Config
 	runner *agent.Runner
+	server *Server
 }
 
 func setup(t *testing.T) *env {
@@ -110,12 +113,14 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	runner := &agent.Runner{Store: st, Models: reg, Tools: tools.NewRegistry(tools.Builtins(nil)...), Policy: policy.New(cfg.Policy),
-		Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent, Sandbox: cfg.Sandbox, Owner: "test"}
+		Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent, Sandbox: cfg.Sandbox, Owner: "test",
+		Changes: &changes.Tracker{Dir: filepath.Join(dir, "ws", ".baselines")}}
+	cfg.Library.Root = filepath.Join(dir, "library")
 	s := &Server{Cfg: cfg, Store: st, Tokens: tokens, Runner: runner, Models: reg, Limiter: ratelimit.NewMemory(ratelimit.Limits{RequestsPerMinute: 10000, Burst: 1000, MaxConcurrent: 4})}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 
-	e := &env{srv: srv, st: st, model: model, ws: cfg.Sandbox.WorkspaceRoot, toks: map[string]string{}, srvCfg: cfg, runner: runner}
+	e := &env{srv: srv, st: st, model: model, ws: cfg.Sandbox.WorkspaceRoot, toks: map[string]string{}, srvCfg: cfg, runner: runner, server: s}
 	for _, u := range []struct{ name, role string }{{"admin", "admin"}, {"alice", "operator"}, {"bob", "operator"}, {"viewer", "viewer"}} {
 		user := &store.User{Email: u.name + "@example.com", Role: u.role}
 		if err := st.CreateUser(ctx, user); err != nil {
@@ -348,16 +353,40 @@ func TestStreamingDeltas(t *testing.T) {
 
 	var evs []store.Event
 	e.call(t, "alice", "GET", "/v1/sessions/"+s.ID+"/events?after=0", nil, &evs)
-	final := ""
+	final, markers := "", 0
+	var finalSeq, lastSeq int64
 	for _, ev := range evs {
+		if ev.Seq <= lastSeq {
+			t.Fatalf("event seqs not increasing: %d after %d", ev.Seq, lastSeq)
+		}
+		lastSeq = ev.Seq
 		switch ev.Type {
 		case agent.EvAssistantDelta:
-			t.Fatalf("delta events should be removed after the final message: %s", ev.Data)
+			t.Fatalf("delta events should be compacted after the final message: %s", ev.Data)
+		case store.EvStreamCompacted:
+			markers++
 		case agent.EvAssistant:
-			final = string(ev.Data)
+			final, finalSeq = string(ev.Data), ev.Seq
 		}
 	}
 	if !strings.Contains(final, answer) {
 		t.Fatalf("final message missing: %s", final)
+	}
+	if markers != 1 {
+		t.Fatalf("want one compaction marker, got %d", markers)
+	}
+	// A live client that already received the delta resumes after its seq;
+	// it must still see the final message (seqs are never reused).
+	if finalSeq <= ev.Seq {
+		t.Fatalf("final message seq %d reuses a delta seq (delta was %d)", finalSeq, ev.Seq)
+	}
+	var tail []store.Event
+	e.call(t, "alice", "GET", fmt.Sprintf("/v1/sessions/%s/events?after=%d", s.ID, ev.Seq), nil, &tail)
+	seen := map[string]bool{}
+	for _, x := range tail {
+		seen[x.Type] = true
+	}
+	if !seen[agent.EvAssistant] || !seen[agent.EvRunFinished] {
+		t.Fatalf("client resuming after the delta missed events: %v", seen)
 	}
 }

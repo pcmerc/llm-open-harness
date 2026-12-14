@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -76,6 +77,13 @@ func TestUIServedWithStrictCSP(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), "javascript") {
 		t.Fatalf("app.js: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
+	resp, _ = b.do("GET", "/ui/views/session.js", nil, nil)
+	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), "javascript") {
+		t.Fatalf("views/session.js: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if resp, _ = b.do("GET", "/ui/views/", nil, nil); resp.StatusCode != 404 {
+		t.Fatalf("directory listing: %d", resp.StatusCode)
+	}
 	resp, _ = b.do("GET", "/", nil, nil)
 	if resp.StatusCode != 302 || resp.Header.Get("Location") != "/ui/" {
 		t.Fatalf("root redirect: %d %s", resp.StatusCode, resp.Header.Get("Location"))
@@ -84,10 +92,21 @@ func TestUIServedWithStrictCSP(t *testing.T) {
 
 // TestUISourceHasNoHTMLSinks guards the "textContent only" rule.
 func TestUISourceHasNoHTMLSinks(t *testing.T) {
-	js, _ := uiFiles.ReadFile("ui/app.js")
-	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setTimeout(\"", "localStorage", "sessionStorage"} {
-		if countOutsideHeader(js, bad) > 0 {
-			t.Errorf("app.js uses %s", bad)
+	files, err := fs.Glob(uiFiles, "ui/*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	views, _ := fs.Glob(uiFiles, "ui/views/*.js")
+	files = append(files, views...)
+	if len(files) < 10 {
+		t.Fatalf("expected the UI modules, found %v", files)
+	}
+	for _, f := range files {
+		js, _ := uiFiles.ReadFile(f)
+		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setTimeout(\"", "localStorage", "sessionStorage", "style:", "setAttribute(\"style", "javascript:"} {
+			if countOutsideHeader(js, bad) > 0 {
+				t.Errorf("%s uses %s", f, bad)
+			}
 		}
 	}
 	html, _ := uiFiles.ReadFile("ui/index.html")

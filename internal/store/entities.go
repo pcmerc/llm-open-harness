@@ -207,12 +207,15 @@ type SessionConfig struct {
 	SystemPrompt   string   `json:"system_prompt,omitempty"`
 	// AutoApprove lists tool names this session auto-allows (still bounded by policy deny rules).
 	AutoApprove []string `json:"auto_approve,omitempty"`
+	// DisabledTools are hidden from the model for this session.
+	DisabledTools []string `json:"disabled_tools,omitempty"`
 }
 
 type Session struct {
 	ID           string        `json:"id"`
 	UserID       string        `json:"user_id"`
 	Title        string        `json:"title"`
+	ProjectID    string        `json:"project_id"`
 	Model        string        `json:"model"`
 	Status       string        `json:"status"` // idle|running|waiting_approval|failed
 	Config       SessionConfig `json:"config"`
@@ -224,13 +227,13 @@ type Session struct {
 	UpdatedAt    time.Time     `json:"updated_at"`
 }
 
-const sessionCols = `id, user_id, title, model, status, config, tokens_in, tokens_out, lease_owner, lease_expires, created_at, updated_at`
+const sessionCols = `id, user_id, title, project_id, model, status, config, tokens_in, tokens_out, lease_owner, lease_expires, created_at, updated_at`
 
 func scanSession(sc interface{ Scan(...any) error }) (*Session, error) {
 	var x Session
 	var cfg string
 	var le, c, u int64
-	if err := sc.Scan(&x.ID, &x.UserID, &x.Title, &x.Model, &x.Status, &cfg, &x.TokensIn, &x.TokensOut, &x.LeaseOwner, &le, &c, &u); err != nil {
+	if err := sc.Scan(&x.ID, &x.UserID, &x.Title, &x.ProjectID, &x.Model, &x.Status, &cfg, &x.TokensIn, &x.TokensOut, &x.LeaseOwner, &le, &c, &u); err != nil {
 		return nil, notFound(err)
 	}
 	_ = json.Unmarshal([]byte(cfg), &x.Config)
@@ -248,8 +251,8 @@ func (s *Store) CreateSession(ctx context.Context, x *Session) error {
 		x.Status = "idle"
 	}
 	cfg, _ := json.Marshal(x.Config)
-	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		x.ID, x.UserID, x.Title, x.Model, x.Status, string(cfg), 0, 0, "", 0, ms(x.CreatedAt), ms(x.UpdatedAt))
+	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		x.ID, x.UserID, x.Title, x.ProjectID, x.Model, x.Status, string(cfg), 0, 0, "", 0, ms(x.CreatedAt), ms(x.UpdatedAt))
 	return err
 }
 
@@ -259,21 +262,32 @@ func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
 
 // ListSessions lists a user's sessions ("" = all users).
 func (s *Store) ListSessions(ctx context.Context, userID string, limit int) ([]*Session, error) {
+	return s.ListSessionsIn(ctx, userID, "", limit)
+}
+
+// ListSessionsIn lists sessions, optionally only those in projectID.
+// userID "" means all users.
+func (s *Store) ListSessionsIn(ctx context.Context, userID, projectID string, limit int) ([]*Session, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	var rows *sql.Rows
-	var err error
-	if userID == "" {
-		rows, err = s.query(ctx, `SELECT `+sessionCols+` FROM sessions ORDER BY updated_at DESC LIMIT ?`, limit)
-	} else {
-		rows, err = s.query(ctx, `SELECT `+sessionCols+` FROM sessions WHERE user_id=? ORDER BY updated_at DESC LIMIT ?`, userID, limit)
+	q := `SELECT ` + sessionCols + ` FROM sessions WHERE 1=1`
+	var args []any
+	if userID != "" {
+		q += ` AND user_id=?`
+		args = append(args, userID)
 	}
+	if projectID != "" {
+		q += ` AND project_id=?`
+		args = append(args, projectID)
+	}
+	q += ` ORDER BY updated_at DESC LIMIT ?`
+	rows, err := s.query(ctx, q, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*Session
+	out := []*Session{}
 	for rows.Next() {
 		x, err := scanSession(rows)
 		if err != nil {
@@ -282,6 +296,14 @@ func (s *Store) ListSessions(ctx context.Context, userID string, limit int) ([]*
 		out = append(out, x)
 	}
 	return out, rows.Err()
+}
+
+// UpdateSession saves a session's title, project and config.
+func (s *Store) UpdateSession(ctx context.Context, x *Session) error {
+	cfg, _ := json.Marshal(x.Config)
+	x.UpdatedAt = time.Now().UTC()
+	return affected(s.exec(ctx, `UPDATE sessions SET title=?, project_id=?, config=?, updated_at=? WHERE id=?`,
+		x.Title, x.ProjectID, string(cfg), ms(x.UpdatedAt), x.ID))
 }
 
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
@@ -400,9 +422,27 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID, typ string, data any
 	return e, err
 }
 
-// DeleteEventsAfter removes events of one type with seq > afterSeq.
-func (s *Store) DeleteEventsAfter(ctx context.Context, sessionID, typ string, afterSeq int64) error {
-	_, err := s.exec(ctx, `DELETE FROM events WHERE session_id=? AND type=? AND seq>?`, sessionID, typ, afterSeq)
+// EvStreamCompacted marks where transient events were compacted away.
+const EvStreamCompacted = "stream_compacted"
+
+// CompactEventsAfter removes events of one type with seq > afterSeq, except
+// that the newest is kept as an empty EvStreamCompacted marker. Sequence
+// numbers are MAX(seq)+1, so deleting the newest event would let later
+// events reuse its number, and live clients that had already seen it would
+// skip them.
+func (s *Store) CompactEventsAfter(ctx context.Context, sessionID, typ string, afterSeq int64) error {
+	var last int64
+	if err := s.queryRow(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id=? AND type=? AND seq>?`,
+		sessionID, typ, afterSeq).Scan(&last); err != nil {
+		return err
+	}
+	if last == 0 {
+		return nil
+	}
+	if _, err := s.exec(ctx, `DELETE FROM events WHERE session_id=? AND type=? AND seq>? AND seq<?`, sessionID, typ, afterSeq, last); err != nil {
+		return err
+	}
+	_, err := s.exec(ctx, `UPDATE events SET type=?, data=? WHERE session_id=? AND seq=?`, EvStreamCompacted, "{}", sessionID, last)
 	return err
 }
 

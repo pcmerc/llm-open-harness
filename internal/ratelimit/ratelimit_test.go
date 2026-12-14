@@ -53,6 +53,7 @@ func TestSharedRequestLimit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			key := "user:" + name + time.Now().String()
 			allowed := 0
+			startWin := time.Now().Unix() / 60
 			// Alternate replicas: the limit must hold across them.
 			for i := 0; i < 100; i++ {
 				ok, err := rs[i%2].Allow(ctx, key)
@@ -63,10 +64,13 @@ func TestSharedRequestLimit(t *testing.T) {
 					allowed++
 				}
 			}
-			// Token bucket: burst (5) + ~0 refill. Fixed window: rpm (60).
+			// Token bucket: burst (5) + ~0 refill. Fixed window: rpm (60) per
+			// epoch-aligned minute, so a burst that crosses a minute boundary
+			// may use two windows (the documented 2x edge of DB limiting).
 			max := limits.Burst + 1
 			if name == "database" {
-				max = limits.RequestsPerMinute
+				windows := time.Now().Unix()/60 - startWin + 1
+				max = limits.RequestsPerMinute * int(windows)
 			}
 			if allowed == 0 || allowed > max {
 				t.Fatalf("allowed %d of 100, want 1..%d", allowed, max)
