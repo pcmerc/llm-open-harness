@@ -44,9 +44,20 @@ func TestChatApprovals(t *testing.T) {
 						t.Fatalf("subject not sealed: %q %v", raw, err)
 					}
 				}
+				// Both were created in the same millisecond, so their order
+				// isn't defined: find a by ID and check its subject unsealed.
 				p, err := s.ListPendingChatApprovals(ctx, c.ID)
-				if err != nil || len(p) != 2 || p[0].Subject != a.Subject {
+				if err != nil || len(p) != 2 {
 					t.Fatalf("pending: %v %+v", err, p)
+				}
+				var gotA *ChatApproval
+				for _, x := range p {
+					if x.ID == a.ID {
+						gotA = x
+					}
+				}
+				if gotA == nil || gotA.Subject != a.Subject {
+					t.Fatalf("pending a: %+v", gotA)
 				}
 				if err := s.DecideChatApproval(ctx, c.ID, a.ID, ApprovalApproved); err != nil {
 					t.Fatal(err)
