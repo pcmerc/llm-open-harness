@@ -18,6 +18,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/store"
+	"github.com/pcmerc/llm-open-harness/internal/websearch"
 )
 
 type sseEvent struct {
@@ -523,5 +524,53 @@ func TestChatLegacyOfficeUpload(t *testing.T) {
 	// A compound file that isn't a document is refused.
 	if code, _ := e.upload(t, "alice", "/v1/chat/attachments?name=x.doc", append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, make([]byte, 600)...)); code != 415 {
 		t.Fatalf("broken compound file: %d", code)
+	}
+}
+
+type stubSearch struct{ queries []string }
+
+func (s *stubSearch) Name() string { return "StubSearch" }
+func (s *stubSearch) Search(_ context.Context, q string, _ int) ([]websearch.Result, error) {
+	s.queries = append(s.queries, q)
+	return []websearch.Result{{Title: "Result", URL: "https://example.org/r", Snippet: "A snippet"}}, nil
+}
+
+func TestChatWebSearch(t *testing.T) {
+	e := setup(t)
+	var set map[string]any
+	e.call(t, "alice", "GET", "/v1/chat/settings", nil, &set)
+	if set["web_search"] != "" {
+		t.Fatalf("search shown without a service: %v", set["web_search"])
+	}
+	ss := &stubSearch{}
+	e.server.Chat.Search = ss
+	zero := 0
+	e.server.Chat.Cfg.WebSearch.ReadPages = &zero
+	defer func() { e.server.Chat.Search = nil }()
+	e.call(t, "alice", "GET", "/v1/chat/settings", nil, &set)
+	if set["web_search"] != "StubSearch" {
+		t.Fatalf("settings: %v", set["web_search"])
+	}
+	reg := e.server.Models
+	defer func() { e.server.Models = reg }()
+	off := false
+	e.server.Models = registry.New([]registry.Model{{ModelConfig: config.ModelConfig{Alias: "fake", Provider: "fake", Model: "m", MaxTokens: 100,
+		ContextWindow: 100000, Tools: &off}, Provider: e.model}})
+
+	var c store.Chat
+	e.call(t, "alice", "POST", "/v1/chats", map[string]any{"model": "fake"}, &c)
+	e.model.steps = []llm.Message{llm.TextMessage(llm.RoleAssistant, "SEARCH: latest go release"), llm.TextMessage(llm.RoleAssistant, "Go 1.27.")}
+	code, evs := e.stream(t, "alice", "/v1/chats/"+c.ID+"/messages", map[string]any{"text": "What's the latest Go?", "web_search": true})
+	searched := false
+	for _, ev := range evs {
+		searched = searched || (ev.name == "tool" && strings.Contains(ev.data, `"name":"web_search"`) && strings.Contains(ev.data, "1 result"))
+	}
+	if code != 200 || !searched || len(ss.queries) != 1 || ss.queries[0] != "latest go release" {
+		t.Fatalf("search: %d %v %q", code, evs, ss.queries)
+	}
+	// Without web_search in the request, nothing is searched.
+	e.model.steps = []llm.Message{llm.TextMessage(llm.RoleAssistant, "Hi.")}
+	if code, _ := e.stream(t, "alice", "/v1/chats/"+c.ID+"/messages", map[string]any{"text": "Hello"}); code != 200 || len(ss.queries) != 1 {
+		t.Fatalf("searched without asking: %d %q", code, ss.queries)
 	}
 }

@@ -254,6 +254,13 @@ chat:
     max_bytes: 2097152
     max_chars: 40000
     timeout: 20s
+  web_search:                 # off unless set; users turn it on per message with the Search toggle
+    provider: ""              # searxng | brave | tavily
+    # url: "https://searx.example.org"   # searxng only (JSON output enabled)
+    # api_key_env: BRAVE_SEARCH_API_KEY  # brave and tavily
+    max_results: 5
+    read_pages: 2             # top result pages read for models without tools
+    timeout: 15s
   memory:                     # the model saves short notes the user sees and can delete
     max_items: 100
     max_chars: 500

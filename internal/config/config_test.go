@@ -367,3 +367,35 @@ func TestChatVisionConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestChatWebSearchConfig(t *testing.T) {
+	c, err := Parse([]byte("chat: {web_search: {provider: brave, api_key_env: BRAVE_KEY}}"))
+	if err != nil || c.Chat.WebSearch.MaxResults != 5 || c.Chat.WebSearch.PagesToRead() != 2 || c.Chat.WebSearch.Timeout != 15*time.Second {
+		t.Fatalf("defaults: %+v %v", c.Chat.WebSearch, err)
+	}
+	for _, y := range []string{
+		"chat: {web_search: {provider: searxng, url: 'https://search.example.org'}}",
+		"chat: {web_search: {provider: searxng, url: 'http://127.0.0.1:8888'}}",
+		"chat: {web_search: {provider: searxng, url: 'http://searx.lan:8080', allow_insecure_http: true}}",
+		"chat: {web_search: {provider: tavily, api_key_env: T, read_pages: 0}}",
+	} {
+		if _, err := Parse([]byte(y)); err != nil {
+			t.Errorf("%s: %v", y, err)
+		}
+	}
+	for name, y := range map[string]string{
+		"unknown provider": "chat: {web_search: {provider: google}}",
+		"searxng no url":   "chat: {web_search: {provider: searxng}}",
+		"plain http":       "chat: {web_search: {provider: searxng, url: 'http://searx.lan:8080'}}",
+		"key in url":       "chat: {web_search: {provider: searxng, url: 'https://u:p@searx.example.org'}}",
+		"query in url":     "chat: {web_search: {provider: searxng, url: 'https://searx.example.org/?token=x'}}",
+		"brave no key":     "chat: {web_search: {provider: brave}}",
+		"brave with url":   "chat: {web_search: {provider: brave, api_key_env: K, url: 'https://evil.example'}}",
+		"too many pages":   "chat: {web_search: {provider: brave, api_key_env: K, read_pages: 9}}",
+		"too many results": "chat: {web_search: {provider: brave, api_key_env: K, max_results: 50}}",
+	} {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

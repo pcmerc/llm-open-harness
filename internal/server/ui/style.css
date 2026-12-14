@@ -662,6 +662,10 @@ pre.snippet { margin-top: 12px; }
 .chat-composer.drop .composer-box { border-color: var(--accent); border-style: dashed; }
 .chip-select { height: 28px; width: auto; max-width: 200px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; box-shadow: none !important; cursor: pointer; }
 .chip-select:hover { background: var(--hover); color: var(--text); }
+.chip-toggle { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.chip-toggle:hover { background: var(--hover); color: var(--text); }
+.chip-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.chip-toggle .icon { width: 15px; height: 15px; }
 .chip.static .chip-select { height: 24px; }
 .send-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-text); cursor: pointer; }
 .send-btn:hover { background: var(--accent-hover); }

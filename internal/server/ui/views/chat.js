@@ -39,7 +39,7 @@ function greeting() {
 // ---------- composer ----------
 
 // composer builds the message box with attachments and the model picker.
-// opts: {models, settings, model, effort, onSend({text, attachments, model, effort}), onStop, placeholder}
+// opts: {models, settings, model, effort, search, onSend({text, attachments, model, effort, web_search}), onSearch, onStop, placeholder}
 function composer(opts) {
   const { models, settings } = opts;
   let model = models.find((m) => m.alias === opts.model) || models[0];
@@ -67,6 +67,15 @@ function composer(opts) {
   const modelSel = el("select", { class: "chip-select", "aria-label": "Model" },
     models.map((m) => el("option", { value: m.alias, text: m.alias })));
   const effortSel = el("select", { class: "chip-select", "aria-label": "Effort" });
+  // Web search is off unless the user turns it on; the choice is remembered.
+  let search = !!(settings.web_search && opts.search);
+  const searchBtn = settings.web_search ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": String(search),
+    title: `Search the web with ${settings.web_search} when a message needs it. Your question (not the chat) is sent to the search service.`,
+    onclick: () => {
+      search = !search;
+      searchBtn.setAttribute("aria-pressed", String(search));
+      if (opts.onSearch) opts.onSearch(search);
+    } }, icon("globe"), el("span", { text: "Search" })) : null;
 
   const refreshTools = () => {
     const a = accept();
@@ -132,7 +141,7 @@ function composer(opts) {
     if (!text.trim() && !atts.length) return;
     if (atts.some((x) => x.status === "uploading")) { toast("Wait for the files to upload"); return; }
     if (atts.some((x) => x.status === "error")) { toast("Remove the files that failed to upload", "error"); return; }
-    const ok = await opts.onSend({ text, attachments: atts.map((x) => x.info.id), model: model && model.alias, effort });
+    const ok = await opts.onSend({ text, attachments: atts.map((x) => x.info.id), model: model && model.alias, effort, web_search: search });
     if (ok !== false) {
       input.value = "";
       grow();
@@ -142,7 +151,7 @@ function composer(opts) {
   } },
   el("div", { class: "composer-box" }, attRow, input,
     el("div", { class: "composer-bar" },
-      el("div", { class: "composer-tools" }, attachBtn, fileInput, modelSel, effortSel),
+      el("div", { class: "composer-tools" }, attachBtn, fileInput, searchBtn, modelSel, effortSel),
       el("div", { class: "composer-tools" }, stopBtn, sendBtn))));
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); }
@@ -161,6 +170,7 @@ function composer(opts) {
     setText: (t) => { input.value = t; grow(); },
     setBusy: (b) => { busy = b; refreshTools(); },
     model: () => model && model.alias,
+    search: () => search,
   };
 }
 
@@ -176,12 +186,14 @@ route(/^#\/chat$/, async (_, q) => {
   projectSel.value = projectId;
   const lastModel = (state.prefs.chat && state.prefs.chat.model) || "";
   const box = composer({ models, settings, model: lastModel, placeholder: "How can I help you today?",
+    search: state.prefs.chat && state.prefs.chat.search,
     onModel: (m) => setPref("chat", { ...(state.prefs.chat || {}), model: m }),
+    onSearch: (on) => setPref("chat", { ...(state.prefs.chat || {}), search: on }),
     onSend: async (msg) => {
       if (!canCreate()) return false;
       try {
         const c = await api("POST", "/v1/chats", { project_id: projectSel.value, model: msg.model || "" });
-        pending = { chatId: c.id, body: { text: msg.text, attachments: msg.attachments, model: msg.model, effort: msg.effort, parent_id: "" } };
+        pending = { chatId: c.id, body: { text: msg.text, attachments: msg.attachments, model: msg.model, effort: msg.effort, web_search: msg.web_search, parent_id: "" } };
         go(`#/chat/c/${seg(c.id)}`);
         return true;
       } catch (e) { toast(errorText(e), "error"); return false; }
@@ -289,7 +301,9 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
   const nodes = new Map();
 
   const box = composer({ models, settings, model: chat.model, placeholder: "Reply…",
+    search: state.prefs.chat && state.prefs.chat.search,
     onModel: (m) => setPref("chat", { ...(state.prefs.chat || {}), model: m }),
+    onSearch: (on) => setPref("chat", { ...(state.prefs.chat || {}), search: on }),
     onSend: (msg) => {
       const { path } = thread(messages, chat.current_leaf);
       const last = path[path.length - 1];
@@ -347,7 +361,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
     if (p.name === "web_fetch") {
       if (p.status === "blocked") {
         const allow = isLast && !streaming && !chat.running && canCreate() ? el("button", { type: "button", class: "btn sm primary", onclick: () => {
-          send(`${base}/messages`, { text: `You may read this page: ${p.url}`, parent_id: m.id, model: box.model() });
+          send(`${base}/messages`, { text: `You may read this page: ${p.url}`, parent_id: m.id, model: box.model(), web_search: box.search() });
         } }, icon("check"), el("span", { text: "Allow and continue" })) : null;
         return el("div", { class: "tool-card blocked" }, icon("globe"),
           el("div", { class: "tool-body" }, el("div", {}, "Wants to read ", extLink(p.url, hostOf(p.url))),
@@ -366,6 +380,11 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
       return el("div", { class: `tool-line ${p.status}` }, icon("brain"), el("a", { href: "#/chat/memory", text: p.status === "done" ? "Removed a memory" : "Memory not removed" }),
         p.status === "error" && p.detail ? el("span", { class: "muted", text: ` (${p.detail})` }) : null);
     }
+    if (p.name === "web_search") {
+      const label = p.status === "running" ? "Searching the web for" : p.status === "error" ? "Couldn't search the web for" : "Searched the web for";
+      return el("div", { class: `tool-line ${p.status}` }, icon("search"), el("span", { text: `${label} “${p.content || ""}”` }),
+        p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
+    }
     if (p.name === "read_file") {
       const label = p.status === "running" ? "Reading" : p.status === "error" ? "Couldn't read" : "Read";
       return el("div", { class: `tool-line ${p.status}` }, icon("eye"), el("span", { text: `${label} ${p.content || "a file"} with the vision model` }),
@@ -382,7 +401,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
         const ta = el("textarea", { class: "edit-input", value: text, rows: Math.min(12, text.split("\n").length + 1), "aria-label": "Edit message" });
         const save = form({ class: "edit-form" }, async () => {
           if (!ta.value.trim()) return;
-          await send(`${base}/messages`, { text: ta.value, parent_id: m.parent_id, model: box.model() });
+          await send(`${base}/messages`, { text: ta.value, parent_id: m.parent_id, model: box.model(), web_search: box.search() });
         }, ta, m.attachments.length ? el("p", { class: "hint", text: "Attached files aren't sent again with the edited message." }) : null,
         el("div", { class: "actions" },
           el("button", { type: "button", class: "btn ghost sm", text: "Cancel", onclick: () => draw() }),
@@ -415,7 +434,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
       m.status === "streaming" ? null : el("div", { class: "msg-actions" }, versionNav(m, sibs),
         text ? el("button", { type: "button", class: "icon-btn sm", title: "Copy", "aria-label": "Copy answer", onclick: () => copyText(text) }, icon("copy")) : null,
         canCreate() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Regenerate", "aria-label": "Regenerate answer", onclick: () => {
-          send(`${base}/regenerate`, { message_id: m.parent_id, model: box.model() });
+          send(`${base}/regenerate`, { message_id: m.parent_id, model: box.model(), web_search: box.search() });
         } }, icon("refresh")) : null,
         el("span", { class: "msg-meta", text: [m.model, m.output_tokens ? `${m.input_tokens + m.output_tokens} tokens` : ""].filter(Boolean).join(" · ") })));
   };
@@ -432,7 +451,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
     const last = path[path.length - 1];
     if (last && last.role === "user" && !streaming && !chat.running && canCreate()) {
       items.push(el("div", { class: "msg assistant" }, el("p", { class: "muted", text: "This message has no answer yet." }),
-        el("button", { type: "button", class: "btn sm", onclick: () => send(`${base}/regenerate`, { message_id: last.id, model: box.model() }) }, icon("refresh"), el("span", { text: "Answer it" }))));
+        el("button", { type: "button", class: "btn sm", onclick: () => send(`${base}/regenerate`, { message_id: last.id, model: box.model(), web_search: box.search() }) }, icon("refresh"), el("span", { text: "Answer it" }))));
     }
     if (!path.length) items.push(emptyState("chat", "Start the conversation", "Send a message below."));
     list.replaceChildren(...items);

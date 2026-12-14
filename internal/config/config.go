@@ -65,6 +65,7 @@ type Chat struct {
 	RunTimeout  time.Duration   `yaml:"run_timeout"`
 	Attachments ChatAttachments `yaml:"attachments"`
 	WebFetch    ChatWebFetch    `yaml:"web_fetch"`
+	WebSearch   ChatWebSearch   `yaml:"web_search"`
 	Memory      ChatMemory      `yaml:"memory"`
 	Projects    ChatProjects    `yaml:"projects"`
 	Vision      ChatVision      `yaml:"vision"`
@@ -113,6 +114,34 @@ type ChatWebFetch struct {
 	MaxBytes     int64         `yaml:"max_bytes"`     // downloaded per page, default 2 MiB
 	MaxChars     int           `yaml:"max_chars"`     // page text given to the model, default 40000
 	Timeout      time.Duration `yaml:"timeout"`       // per fetch, default 20s
+}
+
+// ChatWebSearch lets Chat search the web when the user turns search on for
+// a message. Models that call tools get a web_search tool; for the others
+// one short extra call decides whether to search and what for.
+type ChatWebSearch struct {
+	// Provider is searxng, brave or tavily; empty turns search off.
+	Provider string `yaml:"provider"`
+	// URL is the SearXNG base URL (https, or http on loopback or with
+	// allow_insecure_http). Brave and Tavily use their own endpoints.
+	URL               string `yaml:"url"`
+	AllowInsecureHTTP bool   `yaml:"allow_insecure_http"`
+	// APIKeyEnv names the env var holding the API key (required for brave
+	// and tavily; optional for searxng, sent as a bearer token).
+	APIKeyEnv  string `yaml:"api_key_env"`
+	MaxResults int    `yaml:"max_results"` // per search, default 5, at most 20
+	// ReadPages is how many top result pages are read for models without
+	// tools. Default 2, at most 5; 0 gives them the result list only.
+	ReadPages *int          `yaml:"read_pages"`
+	Timeout   time.Duration `yaml:"timeout"` // per search, default 15s
+}
+
+// PagesToRead is read_pages with its default.
+func (w ChatWebSearch) PagesToRead() int {
+	if w.ReadPages == nil {
+		return 2
+	}
+	return *w.ReadPages
 }
 
 // ChatMemory lets the model save short memories about a user.
@@ -638,6 +667,10 @@ func (c *Config) applyDefaults() {
 	}
 	def(&c.Chat.Memory.MaxItems, 100)
 	def(&c.Chat.Memory.MaxChars, 500)
+	def(&c.Chat.WebSearch.MaxResults, 5)
+	if c.Chat.WebSearch.Timeout == 0 {
+		c.Chat.WebSearch.Timeout = 15 * time.Second
+	}
 	def(&c.Chat.Vision.MaxPages, 20)
 	if c.Chat.Vision.Timeout == 0 {
 		c.Chat.Vision.Timeout = 2 * time.Minute
@@ -1090,6 +1123,41 @@ func (e Egress) validate(mode string) error {
 	return nil
 }
 
+func validateWebSearch(w ChatWebSearch) error {
+	bad := func(msg string) error { return fmt.Errorf("config: chat.web_search: %s", msg) }
+	if w.MaxResults < 1 || w.MaxResults > 20 || w.Timeout < 0 {
+		return bad("max_results must be 1-20 and timeout positive")
+	}
+	if n := w.PagesToRead(); n < 0 || n > 5 {
+		return bad("read_pages must be 0-5")
+	}
+	switch w.Provider {
+	case "":
+		return nil
+	case "searxng":
+		u, err := url.Parse(w.URL)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return bad("searxng needs url, the http(s) address of your SearXNG server")
+		}
+		if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return bad("url must not hold credentials, a query or a fragment (use api_key_env for a key)")
+		}
+		if u.Scheme == "http" && !loopbackHost(u.Hostname()) && !w.AllowInsecureHTTP {
+			return bad("url must be https (plain http only on loopback, or with allow_insecure_http on a trusted network)")
+		}
+	case "brave", "tavily":
+		if w.URL != "" || w.AllowInsecureHTTP {
+			return bad(w.Provider + " uses its own https endpoint: remove url and allow_insecure_http")
+		}
+		if w.APIKeyEnv == "" {
+			return bad(w.Provider + " needs api_key_env, the env var holding its API key")
+		}
+	default:
+		return bad("provider must be searxng, brave or tavily")
+	}
+	return nil
+}
+
 func (c *Config) validateChat() error {
 	ch := c.Chat
 	if ch.MaxToolRounds < 1 || ch.MaxToolRounds > 50 {
@@ -1118,6 +1186,9 @@ func (c *Config) validateChat() error {
 	}
 	if p := ch.Projects; p.MaxProjects < 1 || p.MaxFiles < 1 || p.MaxTotalBytes < 1 {
 		return fmt.Errorf("config: chat.projects limits must be positive")
+	}
+	if err := validateWebSearch(ch.WebSearch); err != nil {
+		return err
 	}
 	v := ch.Vision
 	if v.MaxPages < 1 || v.MaxPages > 200 || v.Timeout < 0 {

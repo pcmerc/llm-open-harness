@@ -20,6 +20,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/store"
+	"github.com/pcmerc/llm-open-harness/internal/websearch"
 )
 
 // ErrBudget means the user's daily token budget is used up.
@@ -37,6 +38,9 @@ type Runner struct {
 	Cfg     config.Chat
 	Budget  int // tokens per user per day, 0 = no limit
 	Fetcher *Fetcher
+	// Search runs web searches when the user turns search on; nil when
+	// chat.web_search isn't set up.
+	Search websearch.Searcher
 	// Vision reads pictures and scanned PDFs for models that can't; nil
 	// when no vision model is configured.
 	Vision *Describer
@@ -55,6 +59,8 @@ type Request struct {
 	Parent *store.ChatMessage // the user message to answer
 	Model  registry.Model
 	Effort string
+	// Search: the user turned web search on for this message.
+	Search bool
 }
 
 const (
@@ -273,6 +279,7 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 		}
 	}
 	fetchOn := r.Fetcher != nil && !r.Cfg.WebFetch.Disabled
+	searchOn := r.Search != nil && req.Search
 	var project *store.ChatProject
 	var files []*store.ChatProjectFile
 	if req.Chat.ProjectID != "" {
@@ -285,6 +292,9 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	}
 	pin := PromptInput{Base: r.Cfg.SystemPrompt, Now: time.Now(), UserName: req.User.Name, Project: project, Files: files,
 		MemoryMax: r.Cfg.Memory.MaxChars, Fetch: fetchOn, Hosts: r.Cfg.WebFetch.AllowedHosts, Tools: tools}
+	if searchOn {
+		pin.Search = r.Search.Name()
+	}
 	if memOn {
 		pin.Memories = memories
 		if pin.Memories == nil {
@@ -293,6 +303,9 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	}
 	system := SystemPrompt(pin)
 	var specs []llm.ToolSpec
+	if tools && searchOn {
+		specs = append(specs, webSearchSpec)
+	}
 	if tools && fetchOn {
 		specs = append(specs, webFetchSpec)
 	}
@@ -307,6 +320,7 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 		}
 	}
 	gate := NewGate(userTexts, r.Cfg.WebFetch.AllowedHosts)
+	gate.Add(searchedURLs(path))
 	// Have the vision model read files this model can't take.
 	read := r.describe(ctx, req, path, st, send)
 	exchanges, err := r.history(ctx, req, path, tools)
@@ -315,6 +329,16 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	}
 	// Read the pages the message links to, for every model.
 	srcs := append(read, r.readLinks(ctx, req, Decode(req.Parent.Content).Text, gate, send)...)
+	// Models without tools: search when the message needs it.
+	if searchOn && !tools {
+		linked := 0
+		for _, s := range srcs {
+			if s.Kind == SourcePage {
+				linked++
+			}
+		}
+		srcs = append(srcs, r.autoSearch(ctx, req, path, st, gate, send, linked)...)
+	}
 	if len(srcs) > 0 {
 		st.mu.Lock()
 		st.sources = srcs
@@ -665,12 +689,13 @@ var memoryDeleteSpec = llm.ToolSpec{
 
 // toolCtx runs the tools of one answer.
 type toolCtx struct {
-	r       *Runner
-	req     Request
-	gate    *Gate
-	send    Emit
-	memOn   bool
-	fetches int
+	r        *Runner
+	req      Request
+	gate     *Gate
+	send     Emit
+	memOn    bool
+	fetches  int
+	searches int
 	// readWeb is set once web content entered the answer. Memories can't
 	// be changed after that, so a page can't plant instructions that
 	// persist into later chats.
@@ -686,11 +711,17 @@ func (t *toolCtx) run(ctx context.Context, u llm.ContentBlock) llm.ContentBlock 
 		URL     string `json:"url"`
 		Content string `json:"content"`
 		ID      string `json:"id"`
+		Query   string `json:"query"`
 	}
 	if err := json.Unmarshal(u.ToolInput, &in); err != nil {
 		return toolErr(u, "invalid input: "+err.Error())
 	}
 	switch u.ToolName {
+	case ToolWebSearch:
+		if t.r.Search == nil || !t.req.Search {
+			return toolErr(u, "web search is off for this message")
+		}
+		return t.search(ctx, u, in.Query)
 	case ToolWebFetch:
 		if t.r.Fetcher == nil || t.r.Cfg.WebFetch.Disabled {
 			return toolErr(u, "web_fetch is not available")

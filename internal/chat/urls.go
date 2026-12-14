@@ -92,6 +92,16 @@ func NewGate(userTexts []string, allowedHosts []string) *Gate {
 	return g
 }
 
+// Add allows URLs the app itself found (search results): the search
+// service chose them, not the model, so they can't carry chat data out.
+func (g *Gate) Add(urls []string) {
+	for _, u := range urls {
+		if n, ok := NormalizeURL(u); ok && len(g.given) < 2*maxGivenURLs {
+			g.given[n] = true
+		}
+	}
+}
+
 // Allowed reports whether raw may be fetched, and its normalized form.
 func (g *Gate) Allowed(raw string) (string, bool) {
 	n, ok := NormalizeURL(raw)

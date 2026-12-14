@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/store"
+	"github.com/pcmerc/llm-open-harness/internal/websearch"
 )
 
 // Chat API. Chats, chat projects, attachments and memories belong to one
@@ -43,6 +45,17 @@ func (s *Server) newChatRunner() *chat.Runner {
 		}}
 	if !c.WebFetch.Disabled {
 		r.Fetcher = chat.NewFetcher(c.WebFetch.MaxBytes, c.WebFetch.MaxChars, c.WebFetch.Timeout)
+	}
+	if w := c.WebSearch; w.Provider != "" {
+		key := ""
+		if w.APIKeyEnv != "" {
+			key = os.Getenv(w.APIKeyEnv)
+		}
+		if srch, err := websearch.New(websearch.Options{Provider: w.Provider, URL: w.URL, APIKey: key, Timeout: w.Timeout}); err != nil {
+			slog.Error("chat.web_search is off: the search service isn't set up", "provider", w.Provider, "api_key_env", w.APIKeyEnv, "err", err)
+		} else {
+			r.Search = srch
+		}
 	}
 	if v := c.Vision; v.Model != "" {
 		if m, ok := s.Models.Model(v.Model); ok {
@@ -239,6 +252,7 @@ type chatMessageInput struct {
 	Attachments []string `json:"attachments"`
 	Model       string   `json:"model"`
 	Effort      string   `json:"effort"`
+	WebSearch   bool     `json:"web_search"`
 }
 
 // postChatMessage adds a user message (a new one, or an edit: a sibling
@@ -333,7 +347,15 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	s.streamAnswer(w, r, c, m, model, effort, true)
+	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, true)
+}
+
+// searchName is the web search service's name, "" when search is off.
+func searchName(c *chat.Runner) string {
+	if c == nil || c.Search == nil {
+		return ""
+	}
+	return c.Search.Name()
 }
 
 func kindName(k string) string {
@@ -369,6 +391,7 @@ type regenerateInput struct {
 	MessageID string `json:"message_id"`
 	Model     string `json:"model"`
 	Effort    string `json:"effort"`
+	WebSearch bool   `json:"web_search"`
 }
 
 // regenerateChat writes another answer to a user message, as a sibling of
@@ -403,13 +426,13 @@ func (s *Server) regenerateChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.streamAnswer(w, r, c, m, model, effort, false)
+	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, false)
 }
 
 // streamAnswer writes the answer as server-sent events. Generation goes on
 // if the client goes away; the answer is saved as it streams, and another
 // page can load it with GET /v1/chats/{id}.
-func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.Chat, parent *store.ChatMessage, model registry.Model, effort string, sendUser bool) {
+func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.Chat, parent *store.ChatMessage, model registry.Model, effort string, search, sendUser bool) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, 500, "streaming unsupported")
@@ -461,7 +484,8 @@ func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.C
 		cancel()
 		s.runs.Done()
 	}()
-	_, err := s.Chat.Answer(ctx, chat.Request{Chat: c, User: principal(r).User, Parent: parent, Model: model, Effort: effort}, emit)
+	_, err := s.Chat.Answer(ctx, chat.Request{Chat: c, User: principal(r).User, Parent: parent, Model: model, Effort: effort,
+		Search: search && s.Chat.Search != nil}, emit)
 	switch {
 	case errors.Is(err, store.ErrChatBusy):
 		emit("error", map[string]string{"error": "an answer is still being written"})
@@ -885,6 +909,7 @@ func (s *Server) getChatSettings(w http.ResponseWriter, r *http.Request) {
 		"max_message_chars": c.MaxMessageChars,
 		"attachments":       map[string]any{"max_bytes": c.Attachments.MaxBytes, "max_per_message": c.Attachments.MaxPerMessage},
 		"document_types":    docs.Extensions(),
+		"web_search":        searchName(s.Chat),
 		"project_limits":    map[string]any{"max_files": c.Projects.MaxFiles, "max_total_bytes": c.Projects.MaxTotalBytes},
 	})
 }

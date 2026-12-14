@@ -390,6 +390,16 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   PDFs download, and other documents download as
   `application/octet-stream`, so an uploaded web page can't run in the app.
   Document text is framed as untrusted data in prompts.
+* **Web search** (`chat.web_search`: SearXNG, Brave or Tavily). Off unless
+  configured, and then only for messages where the user turns Search on.
+  Only the query goes to the configured endpoint (redirects aren't
+  followed, answers are size-capped, results are reduced to plain text and
+  http(s) URLs); the API key comes from an env var. Results and pages are
+  framed as untrusted, memories can't change in an answer that read them,
+  and pages are read through the same public-only fetcher as linked pages.
+  Result URLs join the fetch allowlist for that chat: the search service
+  chose them, not the model, so they can't carry chat data out. Searches
+  are audited as `chat.web_search` (never the query).
 * **Vision model** (`chat.vision`). When set, a vision model reads pictures
   and scanned PDF pages for chat models that can't take them, and its
   reading is stored sealed with the file. A cloud vision model never reads

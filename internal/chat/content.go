@@ -26,6 +26,19 @@ func Decode(content string) Stored {
 	return s
 }
 
+// AnswerText is the text of an answer's assistant messages.
+func (s Stored) AnswerText() string {
+	var parts []string
+	for _, m := range s.Turn {
+		if m.Role == llm.RoleAssistant {
+			if t := strings.TrimSpace(m.Text()); t != "" {
+				parts = append(parts, t)
+			}
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
 // Encode serializes a stored message.
 func (s Stored) Encode() string {
 	b, _ := json.Marshal(s)
@@ -34,7 +47,8 @@ func (s Stored) Encode() string {
 
 // Tool names offered to the model.
 const (
-	ToolWebFetch     = "web_fetch"
+	ToolWebFetch = "web_fetch"
+	// ToolWebSearch (search.go) and ToolReadFile (vision.go) are also shown.
 	ToolMemorySave   = "memory_save"
 	ToolMemoryDelete = "memory_delete"
 )
@@ -151,9 +165,12 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		URL     string `json:"url"`
 		Content string `json:"content"`
 		ID      string `json:"id"`
+		Query   string `json:"query"`
 	}
 	_ = json.Unmarshal(b.ToolInput, &in)
 	switch b.ToolName {
+	case ToolWebSearch:
+		p.Content = firstLine(strings.Join(strings.Fields(in.Query), " "), 300)
 	case ToolWebFetch:
 		p.URL = in.URL
 	case ToolMemorySave:
@@ -175,8 +192,11 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		p.Status, p.Detail = "error", firstLine(r.ToolOutput, 300)
 	default:
 		p.Status = "done"
-		if b.ToolName == ToolWebFetch {
+		switch b.ToolName {
+		case ToolWebFetch:
 			p.Detail = fetchTitle(r.ToolOutput)
+		case ToolWebSearch:
+			p.Detail = resultCount(len(resultLineRe.FindAllString(r.ToolOutput, -1)))
 		}
 	}
 	return p

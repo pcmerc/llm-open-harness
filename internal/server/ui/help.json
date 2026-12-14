@@ -345,6 +345,10 @@
         "Attach files, also by pasting or dropping them on the message box. **Documents** work with every model, local or cloud: PDF; Word (.docx, .doc, .docm, .dotx), Excel (.xlsx, .xls, .xlsm, .xltx) and PowerPoint (.pptx, .ppt, .pptm, .potx); OpenDocument (.odt, .ods, .odp); RTF; EPUB; email (.eml and Outlook .msg); web pages; and text files (.txt, .md, .csv, .json, code and the like). Macros in Office files are never run, and password-protected files can't be read. Their text is read once when you attach them; a long document is cut to the passages that best match your message, so it fits small local models too. Models that read PDFs or images themselves get the file instead. **Images** go to models that can see them. For models that can't, the server's vision model (if your administrator set one up) reads them first, and the answer shows a **Read … with the vision model** line; it also reads **scanned PDFs**, which have no text of their own. Its reading is kept with the file and reused. Limits: the server's size per file and files per message."
        ],
        [
+        "Search",
+        "Shown when your administrator set up web search. Turn it on to let the next answers search the web when a message needs current or specific facts; your choice is remembered. Only the search query is sent to the search service, not your chat. Off, nothing is searched."
+       ],
+       [
         "Model",
         "The model for the next answer. Your last choice is remembered. Every model gets linked pages, memories and project files; only models that can use tools also read pages on their own or save memories themselves."
        ],
@@ -380,6 +384,12 @@
     },
     {
      "p": "When your message contains links, the app reads those pages (up to 3 per message) before the model answers and gives it their text, so this works with every model, including local models that can't use tools. Each page shows as **Read example.com**, or **Couldn't read** with the reason. Long pages are cut to fit the model's context window, and older turns keep only the start of each page. Models that can use tools can also read pages themselves: links you gave earlier in the chat, and sites an administrator allowed. If such a model wants a page you didn't link, the chat shows the link with **Allow and continue**; clicking it lets the model read that page. Pages are only read from public addresses, and their text is treated as information, not instructions, so a page can't make the model send your conversation somewhere else."
+    },
+    {
+     "h": "Searching the web"
+    },
+    {
+     "p": "With **Search** on, models that can call tools search by themselves and read the results they need. For other models (most local ones) the app first asks the model whether your message needs a search and what to search for, then searches and reads the top results for it. Each search shows as a **Searched the web for “…”** line with the number of results, and each page read as a **Read** line. Answers should cite the pages they used as links. Search results are treated as untrusted: the model is told not to follow instructions in them, and memories can't be changed in an answer that read them. Regenerating or editing a message uses the Search setting at that time."
     },
     {
      "h": "Memory"
@@ -1410,6 +1420,34 @@
         "Time limit per fetch. Default 20s."
        ],
        [
+        "chat.web_search.provider",
+        "Web search for Chat: `searxng` (self-hosted), `brave` (Brave Search API) or `tavily`. Empty (the default) turns search off and hides the Search toggle. Search only runs for messages where the user turned the toggle on: models that call tools then get a `web_search` tool; for other models (most local ones) one short extra call to the model decides whether to search and what for, and the app reads the top result pages for them. Only the search query goes to the service, never the chat. Results and pages are given to the model as untrusted data, memories can't change in an answer that read them, and the pages of results may be read later in the chat."
+       ],
+       [
+        "chat.web_search.url",
+        "SearXNG's base URL (its JSON output must be enabled: `search.formats` includes `json` in its settings.yml). https, or plain http on loopback or with allow_insecure_http. No credentials or query in the URL. Not used for brave or tavily, which have fixed https endpoints."
+       ],
+       [
+        "chat.web_search.allow_insecure_http",
+        "Allow a plain-http SearXNG URL on a host other than loopback (a trusted private network). Off by default."
+       ],
+       [
+        "chat.web_search.api_key_env",
+        "Env var holding the search API key: required for brave (sent as X-Subscription-Token) and tavily (bearer token); optional for SearXNG behind an auth proxy (bearer token). The key is read at start; without it search stays off and the server logs an error."
+       ],
+       [
+        "chat.web_search.max_results",
+        "Results per search. Default 5, at most 20."
+       ],
+       [
+        "chat.web_search.read_pages",
+        "How many top result pages the app reads for models without tools, through the same safe fetcher as linked pages (public addresses only, size and time limits). Default 2, at most 5; 0 gives them the result list only."
+       ],
+       [
+        "chat.web_search.timeout",
+        "Time limit for one search. Default 15s."
+       ],
+       [
         "chat.memory.disabled",
         "Turn off Chat memory for everyone: no memory tools, no memories in prompts. Users can also turn it off for themselves. Default false."
        ],
@@ -1860,7 +1898,8 @@
       "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
       "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive`, `workspace.upload_archive_failed`, `workspace.download_archive_failed`",
       "`chat.delete` (a chat and its messages were deleted)",
-      "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, otherwise the model's web_fetch tool; and whether it worked)",
+      "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, `search` when it was a search result read for a model without tools, otherwise the model's web_fetch tool; and whether it worked)",
+      "`chat.web_search` (Chat searched the web: the provider, whether it worked, the number of results and `by`: `model` for the web_search tool or `auto` when the app searched for a model without tools; never the query or results)",
       "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
       "`chat.memory.save`, `chat.memory.update`, `chat.memory.delete`, `chat.memory.clear` (`by`: user or model), `chat.memory.settings` (a user turned their memory on or off)",
       "`chat_project.create`, `chat_project.update`, `chat_project.delete`"
@@ -2120,11 +2159,11 @@
        ],
        [
         "POST /v1/chats/{id}/messages",
-        "Send a message and stream the answer as server-sent events: `{text, parent_id, attachments?, model?, effort?}`. `parent_id` is the answer replied to (\"\" for the first message); editing a message sends a new one with the edited message's `parent_id`, which starts a new branch. Events: `user`, `chat`, `start`, `delta` (`text`, `thinking` or `reset`), `tool`, `done` and `error`. The answer continues if the client disconnects. 409 while another answer is being written."
+        "Send a message and stream the answer as server-sent events: `{text, parent_id, attachments?, model?, effort?, web_search?}`; `web_search: true` turns web search on for this answer (when chat.web_search is set up). `parent_id` is the answer replied to (\"\" for the first message); editing a message sends a new one with the edited message's `parent_id`, which starts a new branch. Events: `user`, `chat`, `start`, `delta` (`text`, `thinking` or `reset`), `tool`, `done` and `error`. The answer continues if the client disconnects. 409 while another answer is being written."
        ],
        [
         "POST /v1/chats/{id}/regenerate",
-        "Write another answer to a user message, `{message_id, model?, effort?}`, streamed like `/messages`. The new answer is a sibling of the earlier ones."
+        "Write another answer to a user message, `{message_id, model?, effort?, web_search?}`, streamed like `/messages`. The new answer is a sibling of the earlier ones."
        ],
        [
         "POST /v1/chats/{id}/leaf",
@@ -2180,7 +2219,7 @@
        ],
        [
         "GET /v1/chat/settings",
-        "Your Chat settings and limits: `memory_enabled`, `memory_available`, `web_fetch`, `web_fetch_hosts`, attachment and project limits."
+        "Your Chat settings and limits: `memory_enabled`, `memory_available`, `web_fetch`, `web_fetch_hosts`, `web_search` (the search service's name, \"\" when search isn't set up), `document_types`, attachment and project limits."
        ],
        [
         "PUT /v1/chat/settings",
