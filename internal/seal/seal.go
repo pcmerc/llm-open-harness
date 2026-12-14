@@ -117,7 +117,9 @@ func (k *Keyring) KeyID() string {
 // sealBytes returns id || nonce || ciphertext.
 func (k *Keyring) sealBytes(aad, plain []byte) []byte {
 	a := k.current.aead
-	out := make([]byte, idLen+a.NonceSize(), idLen+a.NonceSize()+len(plain)+a.Overhead())
+	// Seal appends and grows the buffer itself, so no size is computed
+	// from len(plain) here (that sum could overflow for huge inputs).
+	out := make([]byte, idLen+a.NonceSize())
 	copy(out, k.current.id[:])
 	if _, err := rand.Read(out[idLen:]); err != nil {
 		panic("seal: crypto/rand failed: " + err.Error())
