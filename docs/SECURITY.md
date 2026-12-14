@@ -39,12 +39,14 @@ Firecracker executor if that last one matters to you.
   `restricted` Pod Security Standard, and the server refuses to start if the
   namespace has no NetworkPolicy (see `deploy/kubernetes/sandbox.yaml`, which
   ships a default-deny policy and a namespace-scoped Role). The policy only
-  isolates pods if the cluster's network plugin enforces NetworkPolicy
-  (Calico, Cilium, Antrea, kube-network-policies, most managed offerings
-  with policy enabled); the server can see that the policy exists, not that
-  it is enforced. Some plugins, such as kind's default kindnet, ignore it,
-  so check by running a pod in the namespace and trying to reach the
-  internet. Pods are deleted after each command and a reaper removes
+  isolates pods if the cluster's network plugin enforces NetworkPolicy, and
+  each command runs in a new pod, so the plugin must also block a new pod's
+  traffic until its policy is in place. Calico does (CI tests it); some
+  plugins ignore NetworkPolicy (kind's default kindnet), and some apply it
+  only after the pod has started (kube-network-policies, which leaves each
+  pod about a second online). The server can see that the policy exists,
+  not that it is enforced: check by running a pod in the namespace that
+  tries to reach the internet as soon as it starts. Pods are deleted after each command and a reaper removes
   orphans.
 * **Firecracker** (`sandbox.mode: firecracker`): one microVM per command with a
   separate guest kernel, no network interface at all, a read-only rootfs, and

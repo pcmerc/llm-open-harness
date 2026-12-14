@@ -14,23 +14,29 @@ chmod 755 "$WS_ROOT"
 cat > "$OUT/kind.yaml" <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  # Calico instead of kindnet, which ignores NetworkPolicy.
+  disableDefaultCNI: true
+  podSubnet: 192.168.0.0/16
 nodes:
   - role: control-plane
     extraMounts:
       - hostPath: ${WS_ROOT}
         containerPath: /ws
 EOF
-kind create cluster --name "$CLUSTER" --config "$OUT/kind.yaml" --wait 180s >&2
+kind create cluster --name "$CLUSTER" --config "$OUT/kind.yaml" >&2
+
+# Calico enforces NetworkPolicy and drops a new pod's traffic until its
+# policy is in place. Controllers that add a pod after it starts (such as
+# kube-network-policies) leave each sandbox pod a short window online.
+# Pinned to the v3.33.1 tag's commit; its images come from quay.io.
+kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/d95e175f6be5a0e8ed29645ac8faedf08bd800e7/manifests/calico.yaml >&2
+kubectl -n kube-system rollout status ds/calico-node --timeout=300s >&2
+kubectl wait --for=condition=Ready nodes --all --timeout=300s >&2
 # A pulled multi-platform image can't be loaded into kind (ctr imports every
 # platform the index names); a local build is single-platform.
 printf 'FROM public.ecr.aws/docker/library/alpine:3.25\n' | docker build -q -t alpine:3.25 - >&2
 kind load docker-image alpine:3.25 --name "$CLUSTER" >&2
-
-# kindnet doesn't enforce NetworkPolicy, so the sandbox's default-deny
-# would be ignored. Add the SIG Network policy controller (pinned to the
-# v1.1.3 tag's commit; image from registry.k8s.io).
-kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/d3fc697c1acaa0c8872c262ff3e04d8299eac6b3/install.yaml >&2
-kubectl -n kube-system rollout status ds/kube-network-policies --timeout=180s >&2
 
 # Static RWX volume backed by the shared host directory.
 kubectl apply -f - >&2 <<EOF
@@ -79,7 +85,7 @@ done
 kubectl -n harness-sandbox delete pod netprobe --ignore-not-found >&2
 if [ -z "$blocked" ]; then
   echo "the cluster's CNI does not enforce the default-deny NetworkPolicy" >&2
-  kubectl -n kube-system logs ds/kube-network-policies --tail=100 >&2 || true
+  kubectl -n kube-system logs ds/calico-node -c calico-node --tail=100 >&2 || true
   docker exec "$CLUSTER-control-plane" sh -c 'grep -E "nfnetlink_queue|nf_tables" /proc/modules; nft list tables' >&2 || true
   exit 1
 fi
