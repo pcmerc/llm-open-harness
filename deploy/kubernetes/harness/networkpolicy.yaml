@@ -1,0 +1,43 @@
+# Deny by default, then allow only what the server needs. Adjust the
+# ingress namespace and the egress ports to your cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: harness
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: harness}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # HTTP only from the ingress controller (and the kubelet's probes,
+    # which network policies don't block).
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # Kubernetes API (sandbox pods), model providers and SSO over HTTPS,
+    # and PostgreSQL. Narrow "to" to your API server, database and provider
+    # addresses where you can.
+    - ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 6443}
+        - {protocol: TCP, port: 5432}

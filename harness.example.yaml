@@ -85,20 +85,27 @@ models:
   - {alias: llama-vllm, provider: local-vllm, model: meta-llama/Llama-3.1-8B-Instruct, context_window: 32768}
   # tools: false for a model that can't call tools: plain chat, no tools offered.
   - {alias: gemma-chat, provider: local-ollama, model: "gemma3:4b", tools: false}
-  # prompt_cache: on by default for anthropic and vertex-claude; opt-in for Bedrock models that support it.
+  # prompt_cache: off by default; true turns it on (anthropic, vertex-claude, and Bedrock models that support it).
   - {alias: bedrock-claude, provider: bedrock, model: "us.anthropic.claude-sonnet-5-5-v1:0", context_window: 200000, prompt_cache: true}
   - {alias: gemini, provider: vertex-gemini, model: google/gemini-2.5-pro, context_window: 1000000}
   - {alias: mistral, provider: mistral-lc, model: mistral-large-latest, context_window: 128000}
 
 agent:
   max_iterations: 50
-  max_tool_output_bytes: 65536
+  max_tool_output_bytes: 65536 # longer tool output keeps its start and end
   compaction_ratio: 0.75        # summarize history above 75% of the context window
   keep_recent_messages: 10
   max_verify_attempts: 3
   approval_timeout: 15m
   run_timeout: 1h
   disable_streaming: false      # true: one response per model call instead of token streaming
+  # Older tool output is sent to the model as a short preview with an id;
+  # the model reads the rest with read_tool_output. Saves input tokens in
+  # long sessions. Stored messages keep the full output.
+  tool_output_history:
+    shorten: true               # false sends all earlier output in full
+    keep_turns: 4               # output from at least the last 4 model turns is sent in full
+    min_bytes: 2048             # output up to this size is always sent in full
 
 sandbox:
   mode: docker                  # docker | kubernetes | firecracker | local (NO isolation, dev only) | none

@@ -1,0 +1,10 @@
+# Allowlist: only what the images need. Keeps harness.yaml, .env, databases,
+# workspaces and .git out of the build context.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!LICENSE
+**/*_test.go
+**/testdata/

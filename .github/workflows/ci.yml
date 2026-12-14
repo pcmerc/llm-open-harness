@@ -9,15 +9,15 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18-alpine
+        image: public.ecr.aws/docker/library/postgres:18-alpine
         env: {POSTGRES_PASSWORD: testpw, POSTGRES_DB: harness}
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
       redis:
-        image: redis:8-alpine
+        image: public.ecr.aws/docker/library/redis:8-alpine
         ports: ["6379:6379"]
       mysql:
-        image: mysql:9.7
+        image: public.ecr.aws/docker/library/mysql:9.7
         env: {MYSQL_ROOT_PASSWORD: testpw, MYSQL_DATABASE: harness}
         ports: ["3306:3306"]
         options: --health-cmd "mysqladmin ping -ptestpw" --health-interval 5s --health-retries 20
@@ -32,9 +32,10 @@ jobs:
       - run: docker pull alpine:3.25
       - name: Build MCP stdio probe image
         run: |
-          CGO_ENABLED=0 go build -o probe ./internal/mcp/testdata/stdioserver
-          printf 'FROM scratch\nCOPY probe /probe\n' | docker build -t olh-mcp-probe -f - .
-          rm probe
+          d=$(mktemp -d)
+          CGO_ENABLED=0 go build -o "$d/probe" ./internal/mcp/testdata/stdioserver
+          printf 'FROM scratch\nCOPY probe /probe\n' | docker build -t olh-mcp-probe -f - "$d"
+          rm -rf "$d"
           echo HARNESS_TEST_MCP_DOCKER_IMAGE=olh-mcp-probe >> "$GITHUB_ENV"
       - run: make lint
       - run: make test
@@ -51,6 +52,111 @@ jobs:
           sudo curl -sSLo /usr/local/bin/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
           sudo chmod +x /usr/local/bin/kind
       - name: Create cluster and run sandbox e2e
+        shell: bash   # -eo pipefail, so a failing go test fails the step
         run: |
-          eval "$(deploy/kubernetes/e2e-setup.sh)"
-          go test -count=1 -v -run TestKubernetesE2E ./internal/sandbox/
+          # Not eval "$(...)": that would hide a failed setup, and the test
+          # would then skip.
+          deploy/kubernetes/e2e-setup.sh > "$RUNNER_TEMP/e2e.env"
+          . "$RUNNER_TEMP/e2e.env"
+          test -n "$HARNESS_TEST_KUBE_API"
+          go test -count=1 -v -run TestKubernetesE2E ./internal/sandbox/ | tee "$RUNNER_TEMP/e2e.log"
+          ! grep -q -- '--- SKIP' "$RUNNER_TEMP/e2e.log"
+      - name: Cluster diagnostics
+        if: failure()
+        run: |
+          kubectl get nodes -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          kubectl get pods,pvc -A -o wide || true
+          docker exec olh-e2e-control-plane crictl images || true
+      # Deploy deploy/kubernetes/harness into the same cluster (restricted
+      # Pod Security, NetworkPolicies) with a test overlay: a local image,
+      # SQLite, an RWO volume (kind has no RWX storage) and a dummy provider.
+      - name: Deploy the server manifests
+        run: |
+          docker build -q --target server-minimal -t ghcr.io/pcmerc/llm-open-harness/server-minimal:ci .
+          kind load docker-image ghcr.io/pcmerc/llm-open-harness/server-minimal:ci --name olh-e2e
+          mkdir .k8s-ci
+          cat > .k8s-ci/kustomization.yaml <<'EOF'
+          apiVersion: kustomize.config.k8s.io/v1beta1
+          kind: Kustomization
+          resources: [../deploy/kubernetes/harness]
+          images:
+            - {name: ghcr.io/pcmerc/llm-open-harness/server-minimal, newTag: ci}
+          patches:
+            - target: {kind: PersistentVolumeClaim, name: harness-workspaces}
+              patch: |
+                - {op: replace, path: /spec/accessModes, value: [ReadWriteOnce]}
+                - {op: replace, path: /spec/resources/requests/storage, value: 1Gi}
+            - target: {kind: ConfigMap, name: harness-config}
+              patch: |
+                - op: replace
+                  path: /data/harness.yaml
+                  value: |
+                    server: {addr: "0.0.0.0:8080"}
+                    database: {driver: sqlite, dsn: "file:/tmp/harness.db"}
+                    sandbox:
+                      mode: kubernetes
+                      image: alpine:3.25
+                      network: none
+                      workspace_root: /workspaces
+                      kubernetes: {namespace: harness-sandbox, workspace_pvc: harness-workspaces}
+                    providers:
+                      - {name: local, type: ollama, base_url: "http://ollama.invalid:11434", allow_insecure_http: true}
+                    models:
+                      - {alias: local, provider: local, model: test}
+          EOF
+          kubectl -n harness create secret generic harness-secrets \
+            --from-literal=HARNESS_TOKEN_PEPPER="$(openssl rand -hex 32)"
+          kubectl apply -k .k8s-ci
+          kubectl -n harness rollout status deploy/harness --timeout=180s || {
+            kubectl -n harness get pods -o wide; kubectl -n harness describe pods; kubectl -n harness logs -l app.kubernetes.io/name=harness --tail=50; exit 1; }
+          kubectl -n harness get pods -o wide
+          kubectl -n harness port-forward svc/harness 18080:80 &
+          sleep 3
+          curl -fsS http://127.0.0.1:18080/readyz
+
+  # Build every published image and scan it. Fails on CRITICAL
+  # vulnerabilities that have a fix, and on HIGH/CRITICAL misconfigurations
+  # in the Dockerfiles, compose files and Kubernetes manifests.
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: server, context: ., file: Dockerfile, target: server}
+          - {name: server-minimal, context: ., file: Dockerfile, target: server-minimal}
+          - {name: sandbox, context: sandbox, file: sandbox/Dockerfile, target: ""}
+          - {name: langchain-bridge, context: bridges/langchain, file: bridges/langchain/Dockerfile, target: ""}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          load: true
+          push: false
+          tags: olh-scan/${{ matrix.name }}:ci
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: olh-scan/${{ matrix.name }}:ci
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+  config-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          trivy-config: .trivy.yaml

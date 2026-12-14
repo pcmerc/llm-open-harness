@@ -14,11 +14,11 @@ Strands, and runs as a scalable server with RBAC and SSO.
 
 | Area | What you get |
 |---|---|
-| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server, Ollama, **local-server presets** (vLLM, SGLang, LM Studio, llama.cpp, LocalAI, TGI) with model discovery and a reasoning display, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** is on by default for Claude on Anthropic and Vertex, opt-in for Bedrock. |
-| **Tools** | `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `update_plan` (the agent's step checklist, shown live) and `http_fetch` (host allowlist + SSRF-safe). Inputs are decoded strictly against JSON Schema. |
+| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server, Ollama, **local-server presets** (vLLM, SGLang, LM Studio, llama.cpp, LocalAI, TGI) with model discovery and a reasoning display, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** can be turned on per model for Claude on Anthropic, Vertex and Bedrock (off by default). |
+| **Tools** | `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `update_plan` (the agent's step checklist, shown live), `read_tool_output` (reads back shortened earlier output) and `http_fetch` (host allowlist + SSRF-safe). Inputs are decoded strictly against JSON Schema. |
 | **MCP** | Admin-configured Model Context Protocol servers over streamable HTTP or stdio (run in a hardened container). Tools are role-scoped, need approval by default, and their output is treated as untrusted. |
 | **Sandbox** | Each command runs in a fresh, isolated environment: a **Docker** container, a **Kubernetes** pod, or a **Firecracker** microVM. No network, read-only rootfs, all capabilities dropped, non-root, resource-limited. gVisor is optional. |
-| **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, and per-tool output caps. |
+| **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, per-tool output caps, and older tool output sent as a short preview the model can read back in full (`read_tool_output`) to save input tokens. |
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, and model access by role. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
 | **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
@@ -104,6 +104,69 @@ Or open <http://127.0.0.1:8080/> in a browser and sign in with the API key (or
 SSO, if configured). The key is exchanged for a browser session and isn't
 stored in the browser.
 
+## Releases and container images
+
+Each `vX.Y.Z` tag publishes a GitHub release and container images
+(`vX.Y.Z-rc.N` tags are pre-releases). Release archives:
+
+| Binary | Platforms |
+|---|---|
+| `harness` (CLI) | Linux, macOS, Windows on amd64 and arm64 |
+| `harness-server` | Linux and macOS on amd64 and arm64 |
+| `fc-agent` (Firecracker guest agent) | Linux on amd64 and arm64 |
+
+Images on GitHub Container Registry, for linux/amd64 and linux/arm64:
+
+| Image | Use |
+|---|---|
+| `ghcr.io/pcmerc/llm-open-harness/server` | Server, CLI and the docker CLI, for `sandbox.mode: docker` |
+| `ghcr.io/pcmerc/llm-open-harness/server-minimal` | Server and CLI on distroless (no shell), for Kubernetes, Firecracker or no sandbox |
+| `ghcr.io/pcmerc/llm-open-harness/sandbox` | Default tool-execution image (`sandbox.image`) |
+| `ghcr.io/pcmerc/llm-open-harness/langchain-bridge` | The LangChain bridge; needs `BRIDGE_SECRET` (32+ characters) |
+
+Builds are static and reproducible (`scripts/build-release.sh`). Every release
+ships `SHA256SUMS` signed with Sigstore (keyless, from the release workflow), an
+SPDX SBOM, and build provenance attestations for every archive; images carry
+SBOM and provenance attestations, are cosign-signed by digest, and are scanned
+with Trivy before they are pushed. Verify a download:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+```bash
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity https://github.com/pcmerc/llm-open-harness/.github/workflows/release.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+```
+
+```bash
+gh attestation verify harness_X.Y.Z_linux_amd64.tar.gz --repo pcmerc/llm-open-harness
+```
+
+Check the version of a binary with `harness version` or `harness-server -version`.
+
+### Deploying
+
+- **Single node:** `deploy/quickstart/` runs one server with SQLite, Docker
+  sandboxes behind a socket proxy that allows only container calls, and an
+  optional local model: Ollama (`--profile ollama`) or llama.cpp
+  (`--profile llamacpp`). It listens on 127.0.0.1:8080; see the comments in
+  `compose.yaml`.
+- **Several replicas:** `deploy/docker-compose.yaml` runs two replicas and
+  PostgreSQL with read-only root filesystems, no capabilities,
+  `no-new-privileges`, health checks, and internal networks for the database
+  and the Docker API proxy.
+- **Kubernetes:** apply `deploy/kubernetes/sandbox.yaml`, create the
+  `harness-secrets` Secret, then `kubectl apply -k deploy/kubernetes/harness`
+  (Deployment with the restricted Pod Security profile, Service,
+  NetworkPolicies, PodDisruptionBudget; sandboxes run as pods).
+
+With Docker sandboxes, bind-mount the workspace folder at the same absolute
+path inside the server container as on the host and set
+`sandbox.workspace_root` to it: the server passes that path to Docker. Pull the
+sandbox image yourself; the socket proxy doesn't allow image pulls.
+
 ## Web UI
 
 The UI lives at `/ui/`. The **left sidebar** holds New, Search, Projects, Your
@@ -149,7 +212,7 @@ menu.
 | Mode | Isolation | Notes |
 |---|---|---|
 | `docker` (default) | Container per command | Point the server at a socket proxy or rootless daemon. `runtime: runsc` adds gVisor. |
-| `kubernetes` | Pod per command | Apply `deploy/kubernetes/sandbox.yaml` (restricted PSA, default-deny NetworkPolicy, scoped Role, RWX workspace PVC). `runtime` sets a RuntimeClass. |
+| `kubernetes` | Pod per command | Apply `deploy/kubernetes/sandbox.yaml` (restricted PSA, default-deny NetworkPolicy, scoped Role, RWX workspace PVC). The cluster's network plugin must enforce NetworkPolicy from the moment a pod starts (e.g. Calico). `runtime` sets a RuntimeClass. |
 | `firecracker` | microVM per command | Needs `/dev/kvm`, a kernel and a rootfs with `cmd/fc-agent` as init. See `deploy/firecracker/README.md`. |
 | `local` | None | Development only. |
 
@@ -223,11 +286,12 @@ per call. Set `agent.disable_streaming: true` to turn streaming off.
 
 Prompt caching marks the stable prefix of each request (tools, system prompt
 and conversation so far) as cacheable, so each agent step only pays full price
-for what's new. It's on by default for `anthropic` and `vertex-claude`
-providers; set `prompt_cache: true` on a Bedrock model to enable it there, or
-`prompt_cache: false` on any model to turn it off. OpenAI and Gemini cache
-automatically; the harness reports cached token counts for every provider
-that returns them.
+for what's new. It's off by default: set `prompt_cache: true` on a model to
+turn it on (`anthropic` and `vertex-claude` models, and Bedrock models that
+support it, such as Claude or Nova). Cache writes cost more than ordinary
+input tokens, so it pays off for longer agent runs. OpenAI and Gemini cache
+automatically regardless of this setting; the harness reports cached token
+counts for every provider that returns them.
 
 Claude's reasoning (`thinking` and `redacted_thinking` blocks, or
 `reasoningContent` on Bedrock) is stored with the session and sent back

@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestExampleConfigIsValid(t *testing.T) {
@@ -270,5 +272,27 @@ func TestProviderConfig(t *testing.T) {
 		} else {
 			t.Logf("%s: %v", name, err)
 		}
+	}
+}
+
+// The configurations shipped under deploy/ must load.
+func TestDeployConfigs(t *testing.T) {
+	t.Setenv("DB_PASSWORD", "x")
+	if _, err := Load("../../deploy/quickstart/harness.yaml"); err != nil {
+		t.Fatalf("quickstart: %v", err)
+	}
+	raw, err := os.ReadFile("../../deploy/kubernetes/harness/configmap.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cm struct {
+		Data map[string]string `yaml:"data"`
+	}
+	if err := yaml.Unmarshal(raw, &cm); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "x")
+	if _, err := Parse([]byte(cm.Data["harness.yaml"])); err != nil {
+		t.Fatalf("kubernetes configmap: %v", err)
 	}
 }

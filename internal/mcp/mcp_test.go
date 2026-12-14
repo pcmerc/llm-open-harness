@@ -408,8 +408,8 @@ func TestDockerArgsHardening(t *testing.T) {
 // TestStdioInDocker runs a real stdio MCP server in the hardened container.
 // Build the image with:
 //
-//	CGO_ENABLED=0 go build -o probe ./internal/mcp/testdata/stdioserver
-//	printf 'FROM scratch\nCOPY probe /probe\n' | docker build -t olh-mcp-probe -f - .
+//	d=$(mktemp -d) && CGO_ENABLED=0 go build -o "$d/probe" ./internal/mcp/testdata/stdioserver
+//	printf 'FROM scratch\nCOPY probe /probe\n' | docker build -t olh-mcp-probe -f - "$d"
 //
 // and set HARNESS_TEST_MCP_DOCKER_IMAGE=olh-mcp-probe.
 func TestStdioInDocker(t *testing.T) {

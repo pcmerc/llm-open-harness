@@ -4,6 +4,7 @@
 *.db-wal
 /workspaces/
 harness.yaml
+!/deploy/quickstart/harness.yaml
 .env
 __pycache__/
 /harness-server

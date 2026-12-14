@@ -7,6 +7,9 @@ Security:
   * Binds to 127.0.0.1 by default.
   * If BRIDGE_SECRET is set, every request must carry
     "Authorization: Bearer <BRIDGE_SECRET>" (constant-time compare).
+    With BRIDGE_STRICT=1 (set in the container image, which listens
+    on all interfaces) the bridge refuses to start without a secret of at
+    least 32 characters.
   * BRIDGE_ALLOWED_PROVIDERS (comma separated) restricts which LangChain
     providers callers may select.
   * Provider API keys are read by LangChain integrations from their own
@@ -24,6 +27,8 @@ from langchain.chat_models import init_chat_model
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 SECRET = os.environ.get("BRIDGE_SECRET", "")
+if os.environ.get("BRIDGE_STRICT") == "1" and len(SECRET) < 32:
+    raise SystemExit("BRIDGE_SECRET must be set to at least 32 characters (e.g. openssl rand -hex 32)")
 ALLOWED = {p.strip() for p in os.environ.get("BRIDGE_ALLOWED_PROVIDERS", "").split(",") if p.strip()}
 
 app = FastAPI(title="llm-open-harness langchain bridge", docs_url=None, redoc_url=None)
@@ -58,6 +63,11 @@ class CompleteRequest(BaseModel):
     tools: list[Tool] = []
     max_tokens: Optional[int] = None
     temperature: Optional[float] = None
+
+
+@app.get("/healthz")
+def healthz():
+    return {"status": "ok"}
 
 
 def _auth(authorization: Optional[str]) -> None:

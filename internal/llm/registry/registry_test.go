@@ -13,7 +13,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 )
 
-func TestPromptCacheDefaults(t *testing.T) {
+func TestPromptCacheOptIn(t *testing.T) {
 	t.Setenv("TEST_ANTHROPIC_KEY", "k")
 	t.Setenv("TEST_BEDROCK_KEY", "k")
 	off := false
@@ -26,6 +26,7 @@ func TestPromptCacheDefaults(t *testing.T) {
 		},
 		Models: []config.ModelConfig{
 			{Alias: "claude", Provider: "a", Model: "m"},
+			{Alias: "claude-cache", Provider: "a", Model: "m", PromptCache: &on},
 			{Alias: "claude-nocache", Provider: "a", Model: "m", PromptCache: &off},
 			{Alias: "bedrock", Provider: "b", Model: "m"},
 			{Alias: "bedrock-cache", Provider: "b", Model: "m", PromptCache: &on},
@@ -36,7 +37,8 @@ func TestPromptCacheDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"claude": true, "claude-nocache": false, "bedrock": false, "bedrock-cache": true, "gpt": false}
+	// Off unless the model turns it on.
+	want := map[string]bool{"claude": false, "claude-cache": true, "claude-nocache": false, "bedrock": false, "bedrock-cache": true, "gpt": false}
 	for alias, w := range want {
 		if m, _ := r.Model(alias); m.Cache != w {
 			t.Errorf("%s: cache = %v, want %v", alias, m.Cache, w)

@@ -138,9 +138,14 @@ func (r *Runner) Context(ctx context.Context, sess *store.Session, role string) 
 	if err != nil {
 		return nil, err
 	}
-	specs, _ := json.Marshal(r.ToolSpecs(role, DisabledTools(project, sess)))
+	specList := r.ToolSpecs(role, DisabledTools(project, sess))
+	if !model.ToolsEnabled() {
+		specList = nil // as in run: no tools are offered
+	}
+	specs, _ := json.Marshal(specList)
 	var user, assistant, calls, results int
-	for _, m := range conv.msgs {
+	// Count what the next call sends: older tool output shortened.
+	for _, m := range r.shorten(conv.msgs, specList) {
 		for _, b := range m.Content {
 			switch b.Type {
 			case llm.BlockToolUse:

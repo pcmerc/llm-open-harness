@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -282,7 +283,10 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 			slog.Warn("changes baseline", "session", sessionID, "err", err)
 		}
 	}
-	env := &tools.Env{Root: root, RootPath: rootPath, Exec: r.Exec, MaxOutput: r.Cfg.MaxToolOutputBytes}
+	env := &tools.Env{Root: root, RootPath: rootPath, Exec: r.Exec, MaxOutput: r.Cfg.MaxToolOutputBytes,
+		ToolOutput: func(ctx context.Context, id string) (string, bool, error) {
+			return findToolOutput(ctx, r.Store, sessionID, id)
+		}}
 
 	if strings.TrimSpace(userText) != "" {
 		if err := r.appendMessage(ctx, sessionID, llm.TextMessage(llm.RoleUser, userText)); err != nil {
@@ -319,7 +323,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		if err != nil {
 			return err
 		}
-		msgs := withSummary(summary, conv.msgs)
+		msgs := r.shorten(withSummary(summary, conv.msgs), toolSpecs)
 		if EstimateTokens(system, msgs) > int(float64(model.ContextWindow)*r.Cfg.CompactionRatio) {
 			if err := r.compact(ctx, sessionID, user.ID, model, summary, conv); err != nil {
 				slog.Warn("compaction failed", "session", sessionID, "err", err)
@@ -328,7 +332,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 				if err != nil {
 					return err
 				}
-				msgs = withSummary(summary, conv.msgs)
+				msgs = r.shorten(withSummary(summary, conv.msgs), toolSpecs)
 			}
 		}
 
@@ -556,6 +560,18 @@ func (r *Runner) compact(ctx context.Context, sessionID, userID string, model re
 	return nil
 }
 
+// shorten applies agent.tool_output_history to a request's messages. It
+// does nothing when the model can't call read_tool_output (tools off, or the
+// tool disabled or not offered to the role): it couldn't read the rest.
+func (r *Runner) shorten(msgs []llm.Message, specs []llm.ToolSpec) []llm.Message {
+	h := r.Cfg.ToolOutputHistory
+	if !h.Enabled() || !slices.ContainsFunc(specs, func(s llm.ToolSpec) bool { return s.Name == tools.ReadToolOutputName }) {
+		return msgs
+	}
+	out, _ := shortenToolOutput(msgs, h.KeepTurns, h.MinBytes)
+	return out
+}
+
 // verify runs the session's verification commands in the sandbox.
 func (r *Runner) verify(ctx context.Context, sessionID string, env *tools.Env, cmds []string, attempt int) (string, bool) {
 	var b strings.Builder
@@ -626,7 +642,7 @@ func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *sto
 	if err != nil && !errors.As(err, &exitErr) {
 		return fail(err.Error())
 	}
-	result.ToolOutput = tools.Truncate(out, r.Cfg.MaxToolOutputBytes)
+	result.ToolOutput = tools.TruncateMiddle(out, r.Cfg.MaxToolOutputBytes)
 	result.IsError = exitErr != nil
 	if u.ToolName == tools.PlanToolName && !result.IsError {
 		// Already validated by Run; parse again for the normalised steps.

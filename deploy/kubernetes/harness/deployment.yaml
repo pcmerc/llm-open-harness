@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: harness
+  labels: {app.kubernetes.io/name: harness}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: harness}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: harness}
+    spec:
+      serviceAccountName: harness-server
+      # Needed: the server creates sandbox pods through the API.
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: harness}
+      containers:
+        - name: harness
+          image: ghcr.io/pcmerc/llm-open-harness/server-minimal
+          imagePullPolicy: IfNotPresent
+          args: ["-config", "/etc/harness/harness.yaml", "-json-logs"]
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - secretRef: {name: harness-secrets}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 1Gi}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - {name: config, mountPath: /etc/harness, readOnly: true}
+            - {name: workspaces, mountPath: /workspaces}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: harness-config}
+        - name: workspaces
+          persistentVolumeClaim: {claimName: harness-workspaces}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}

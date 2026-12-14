@@ -1,0 +1,7 @@
+# Trivy settings for the CI configuration scan (trivy config .).
+scan:
+  skip-dirs:
+    - internal/mcp/testdata
+misconfiguration:
+  # Only the deployment configuration we ship.
+  scanners: [dockerfile, kubernetes]

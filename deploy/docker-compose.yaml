@@ -1,19 +1,72 @@
-# Example: 2 stateless harness replicas + Postgres. Put a TLS-terminating
-# load balancer in front. Sandbox workspaces live on a shared volume so any
-# replica can resume any session.
+# Hardened example: 2 stateless harness replicas + PostgreSQL on one Docker
+# host. Put a TLS-terminating load balancer in front (the server listens on
+# 127.0.0.1:8080 here). Images come from ghcr.io and public.ecr.aws.
+#
+#   export DB_PASSWORD=$(openssl rand -hex 24) HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)
+#   export HARNESS_VERSION=1.2.3     # pin a release
+#   docker pull ghcr.io/pcmerc/llm-open-harness/sandbox:$HARNESS_VERSION
+#   docker compose -f deploy/docker-compose.yaml up -d
+#
+# harness.yaml (next to this file) needs at least:
+#   server: {addr: "0.0.0.0:8080", public_url: https://harness.example.com}
+#   database: {driver: postgres, dsn: "postgres://harness:${DB_PASSWORD}@db:5432/harness?sslmode=disable"}
+#   sandbox: {mode: docker, image: ghcr.io/pcmerc/llm-open-harness/sandbox:1.2.3,
+#             workspace_root: /var/lib/llm-open-harness/workspaces}
+#
+# Workspaces are bind-mounted at the SAME absolute path inside the server as
+# on the host, because the server hands that path to Docker when it starts a
+# sandbox; keep sandbox.workspace_root equal to it. Every replica mounts the
+# same folder, so any replica can resume any session.
+name: llm-open-harness
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+
 services:
   db:
+    <<: *hardening
     # PostgreSQL 18 images keep data under /var/lib/postgresql/18; upgrading
     # an existing 17 volume needs pg_upgrade (or dump and restore) first.
-    image: postgres:18
+    image: public.ecr.aws/docker/library/postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    # The entrypoint switches to the postgres user and fixes ownership.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     environment:
       POSTGRES_USER: harness
       POSTGRES_DB: harness
       POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
     volumes: [pgdata:/var/lib/postgresql]
+    tmpfs: ["/tmp", "/run/postgresql"]
+    shm_size: 128m
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "harness", "-d", "harness"]
+      interval: 5s
+      retries: 20
+
+  # Gives the workspace folder to the server's user (10001) once, then exits.
+  init:
+    image: ghcr.io/pcmerc/llm-open-harness/server:${HARNESS_VERSION:-latest}
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c", "chown 10001:10001 /var/lib/llm-open-harness/workspaces"]
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - /var/lib/llm-open-harness/workspaces:/var/lib/llm-open-harness/workspaces
+
   harness:
-    build: ..
-    deploy: {replicas: 2}
+    <<: *hardening
+    image: ghcr.io/pcmerc/llm-open-harness/server:${HARNESS_VERSION:-latest}
+    deploy:
+      replicas: 2
+      resources:
+        limits: {memory: 1g, pids: 512}
+    ports: ["127.0.0.1:8080-8081:8080"]
     environment:
       DB_PASSWORD: ${DB_PASSWORD}
       # Same value on every replica; changing it invalidates all tokens.
@@ -23,34 +76,48 @@ services:
       DOCKER_HOST: tcp://docker-proxy:2375
     volumes:
       - ./harness.yaml:/etc/harness/harness.yaml:ro
-      - workspaces:/data/workspaces
-    depends_on: [db, docker-proxy]
-  # Restricts the server to the Docker API calls it needs. NETWORKS lets
-  # it check the egress network (sandbox.network: proxy); set it to 0 if
-  # you don't use proxy mode.
+      - /var/lib/llm-open-harness/workspaces:/var/lib/llm-open-harness/workspaces
+    tmpfs: ["/tmp:size=64m,noexec,nosuid,nodev"]
+    networks: [default, backend, docker-api]
+    depends_on:
+      db: {condition: service_healthy}
+      init: {condition: service_completed_successfully}
+      docker-proxy: {condition: service_started}
+
+  # Restricts the server to the Docker API calls it needs. NETWORKS lets it
+  # check the egress network (sandbox.network: proxy); set it to 0 if you
+  # don't use proxy mode. Reachable only from the server.
   docker-proxy:
-    image: tecnativa/docker-socket-proxy
-    environment: {CONTAINERS: 1, POST: 1, IMAGES: 0, NETWORKS: 1, VOLUMES: 0, EXEC: 0}
+    <<: *hardening
+    image: ghcr.io/linuxserver/socket-proxy:3.4.9-r0-ls109@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
+    environment: {CONTAINERS: 1, POST: 1, IMAGES: 0, NETWORKS: 1, VOLUMES: 0, EXEC: 0, INFO: 0}
+    tmpfs: ["/run"]
     volumes: [/var/run/docker.sock:/var/run/docker.sock:ro]
+    networks: [docker-api]
+
   # sandbox.network: proxy (start with --profile egress). Sandboxes join
   # harness-egress, which has no route out and no host address; this relay
   # is the only thing on it they can reach, and it forwards only to the
   # harness egress proxy (not the API). In harness.yaml set
   # sandbox.egress.proxy_address: egress-relay:3128.
   egress-relay:
+    <<: *hardening
     profiles: [egress]
-    build: ..
+    image: ghcr.io/pcmerc/llm-open-harness/server-minimal:${HARNESS_VERSION:-latest}
     command: ["egress-relay", "-listen", ":3128", "-to", "harness:3128"]
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    healthcheck: {disable: true}
     networks:
       default: {}
       harness-egress: {aliases: [egress-relay]}
+
 networks:
+  # Internal networks have no route out: the database and the Docker API
+  # proxy are reachable only from the server.
+  backend: {internal: true}
+  docker-api: {internal: true}
   harness-egress:
     name: harness-egress
     internal: true
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
-volumes: {pgdata: {}, workspaces: {}}
+volumes: {pgdata: {}}

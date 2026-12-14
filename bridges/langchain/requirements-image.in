@@ -1,0 +1,7 @@
+# Packages in the published bridge image. Locked with hashes in
+# requirements-image.txt:
+#   uv pip compile requirements-image.in --universal --python-version 3.13 --generate-hashes -o requirements-image.txt
+-r requirements.txt
+langchain-mistralai
+langchain-cohere
+langchain-groq

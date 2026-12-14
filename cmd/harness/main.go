@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/pcmerc/llm-open-harness/internal/version"
 )
 
 const usage = `harness — CLI for llm-open-harness
@@ -49,6 +51,9 @@ Keys & admin:
   harness keys [create NAME [-ttl-days N] | revoke ID]
   harness users | harness user-add EMAIL ROLE | harness user-set ID [-role R] [-disabled true|false]
   harness audit
+
+Other:
+  harness version                                print the CLI version
 
 Env: HARNESS_SERVER, HARNESS_TOKEN override saved credentials.
 `
@@ -298,6 +303,9 @@ func dispatch(cl *client, cmd string, args []string) error {
 			return err
 		}
 		printJSON(v)
+	case "version", "--version":
+		fmt.Println("harness", version.String())
+		return nil
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:

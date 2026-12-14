@@ -38,8 +38,16 @@ Firecracker executor if that last one matters to you.
   optional RuntimeClass (gVisor/Kata). The namespace should enforce the
   `restricted` Pod Security Standard, and the server refuses to start if the
   namespace has no NetworkPolicy (see `deploy/kubernetes/sandbox.yaml`, which
-  ships a default-deny policy and a namespace-scoped Role). Pods are deleted
-  after each command and a reaper removes orphans.
+  ships a default-deny policy and a namespace-scoped Role). The policy only
+  isolates pods if the cluster's network plugin enforces NetworkPolicy, and
+  each command runs in a new pod, so the plugin must also block a new pod's
+  traffic until its policy is in place. Calico does (CI tests it); some
+  plugins ignore NetworkPolicy (kind's default kindnet), and some apply it
+  only after the pod has started (kube-network-policies, which leaves each
+  pod about a second online). The server can see that the policy exists,
+  not that it is enforced: check by running a pod in the namespace that
+  tries to reach the internet as soon as it starts. Pods are deleted after each command and a reaper removes
+  orphans.
 * **Firecracker** (`sandbox.mode: firecracker`): one microVM per command with a
   separate guest kernel, no network interface at all, a read-only rootfs, and
   the workspace copied in and out over vsock. The guest is treated as hostile:
@@ -257,6 +265,27 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   headers (which carry tokens), and no prompts. Provider errors never include
   request headers.
 * Every query is parameterized. No SQL is ever built from input.
+
+### Releases and images
+* Release builds come only from `vX.Y.Z` tags on commits that are on `main`,
+  in a workflow whose actions are pinned to commits and which uses no build
+  caches. Binaries are static and reproducible.
+* `SHA256SUMS` is signed with Sigstore (keyless, GitHub OIDC); every archive
+  has a build provenance attestation; an SPDX SBOM is attached.
+* Images are scanned with Trivy before they are pushed (the release fails on
+  a fixable critical vulnerability), then cosign-signed by digest with SBOM
+  and provenance attestations. CI builds and scans every image on each push,
+  and scans the Dockerfiles and Kubernetes manifests for misconfigurations.
+* Base images are pinned by digest and come from public.ecr.aws (Docker's
+  official images) and gcr.io; Dependabot keeps them, the actions and the
+  dependencies current. The LangChain bridge's Python dependencies are
+  locked with hashes.
+* The server images run as non-root (10001, or 65532 on distroless) and work
+  with a read-only root filesystem. The bridge image refuses to start
+  without a `BRIDGE_SECRET` of at least 32 characters. The sandbox image
+  runs as nobody.
+* `.dockerignore` allowlists keep `harness.yaml`, `.env`, databases,
+  workspaces and `.git` out of image build contexts.
 
 ### Secrets handling
 * Config files hold no secrets. `*_env` fields name environment variables, and
