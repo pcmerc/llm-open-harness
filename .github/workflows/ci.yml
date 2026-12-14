@@ -32,9 +32,10 @@ jobs:
       - run: docker pull alpine:3.25
       - name: Build MCP stdio probe image
         run: |
-          CGO_ENABLED=0 go build -o probe ./internal/mcp/testdata/stdioserver
-          printf 'FROM scratch\nCOPY probe /probe\n' | docker build -t olh-mcp-probe -f - .
-          rm probe
+          d=$(mktemp -d)
+          CGO_ENABLED=0 go build -o "$d/probe" ./internal/mcp/testdata/stdioserver
+          printf 'FROM scratch\nCOPY probe /probe\n' | docker build -t olh-mcp-probe -f - "$d"
+          rm -rf "$d"
           echo HARNESS_TEST_MCP_DOCKER_IMAGE=olh-mcp-probe >> "$GITHUB_ENV"
       - run: make lint
       - run: make test
@@ -54,3 +55,49 @@ jobs:
         run: |
           eval "$(deploy/kubernetes/e2e-setup.sh)"
           go test -count=1 -v -run TestKubernetesE2E ./internal/sandbox/
+
+  # Build every published image and scan it. Fails on CRITICAL
+  # vulnerabilities that have a fix, and on HIGH/CRITICAL misconfigurations
+  # in the Dockerfiles, compose files and Kubernetes manifests.
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: server, context: ., file: Dockerfile, target: server}
+          - {name: server-minimal, context: ., file: Dockerfile, target: server-minimal}
+          - {name: sandbox, context: sandbox, file: sandbox/Dockerfile, target: ""}
+          - {name: langchain-bridge, context: bridges/langchain, file: bridges/langchain/Dockerfile, target: ""}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          load: true
+          push: false
+          tags: olh-scan/${{ matrix.name }}:ci
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: olh-scan/${{ matrix.name }}:ci
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+  config-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          trivy-config: .trivy.yaml

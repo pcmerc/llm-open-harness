@@ -567,6 +567,10 @@
        [
         "harness audit",
         "Show the audit log (admin)."
+       ],
+       [
+        "harness version",
+        "Print the CLI's version, commit and build date."
        ]
       ]
      }
@@ -710,7 +714,7 @@
    "title": "Running the server",
    "blocks": [
     {
-     "code": "export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)\nharness-server -config harness.yaml            # serve\nharness-server -config harness.yaml migrate    # run migrations and exit\nharness-server -config harness.yaml bootstrap -email you@example.com [-key-name NAME]\nharness-server -config harness.yaml reencrypt  # re-seal stored data with the current key"
+     "code": "export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)\nharness-server -config harness.yaml            # serve\nharness-server -config harness.yaml migrate    # run migrations and exit\nharness-server -config harness.yaml bootstrap -email you@example.com [-key-name NAME]\nharness-server -config harness.yaml reencrypt  # re-seal stored data with the current key\nharness-server -version                        # print the version and exit\nharness-server healthcheck [-url URL]          # exit 0 if the server answers (for container health checks)"
     },
     {
      "ul": [

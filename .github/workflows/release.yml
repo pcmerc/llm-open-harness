@@ -1,0 +1,224 @@
+# Publishes a release when a version tag is pushed:
+#
+#   git tag -s v1.2.3 -m v1.2.3 && git push origin v1.2.3
+#
+# Tags with a suffix (v1.2.3-rc.1) become pre-releases and don't move the
+# "latest" or major.minor image tags. The tag must point at a commit on main.
+#
+# Outputs, all signed or attested with Sigstore (keyless, GitHub OIDC):
+#   - archives for every platform, SHA256SUMS (cosign bundle) and an SPDX SBOM
+#   - build provenance attestations for every archive
+#   - multi-arch images on ghcr.io (linux/amd64, linux/arm64) with SBOM and
+#     provenance, cosign-signed by digest, scanned before they are pushed
+#
+# Every action is pinned to a commit. No build caches are used, so a cache
+# written elsewhere can't change a release.
+name: release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
+permissions: {}
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      commit: ${{ steps.v.outputs.commit }}
+      date: ${{ steps.v.outputs.date }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Validate the tag
+        id: v
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag $TAG is not a version like v1.2.3 or v1.2.3-rc.1"; exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::tag $TAG points at a commit that is not on main"; exit 1
+          fi
+          prerelease=false
+          [[ $TAG == *-* ]] && prerelease=true
+          {
+            echo "version=$TAG"
+            echo "prerelease=$prerelease"
+            echo "commit=$GITHUB_SHA"
+            echo "date=$(git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$GITHUB_SHA")"
+          } >> "$GITHUB_OUTPUT"
+        shell: bash
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod, cache: false}
+      - run: make lint
+      - run: go test ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  binaries:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write      # Sigstore signing and attestations
+      attestations: write
+    env:
+      TZ: UTC
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod, cache: false}
+      - name: Build archives
+        run: scripts/build-release.sh "$VERSION" dist
+      - name: SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/llm-open-harness_${{ needs.check.outputs.version }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Checksums
+        run: cd dist && sha256sum -- *.tar.gz *.zip *.spdx.json > SHA256SUMS
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the checksums
+        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      - name: Build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: dist, path: dist/, if-no-files-found: error, retention-days: 7}
+
+  images:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write      # push to ghcr.io
+      id-token: write      # Sigstore signing and attestations
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {name: server, context: ., file: Dockerfile, target: server}
+          - {name: server-minimal, context: ., file: Dockerfile, target: server-minimal}
+          - {name: sandbox, context: sandbox, file: sandbox/Dockerfile, target: ""}
+          - {name: langchain-bridge, context: bridges/langchain, file: bridges/langchain/Dockerfile, target: ""}
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build for scanning (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: olh-scan/${{ matrix.name }}:release
+          build-args: |
+            VERSION=${{ needs.check.outputs.version }}
+            COMMIT=${{ needs.check.outputs.commit }}
+            DATE=${{ needs.check.outputs.date }}
+      - name: Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: olh-scan/${{ matrix.name }}:release
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=${{ needs.check.outputs.prerelease == 'false' }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.check.outputs.prerelease == 'false' }}
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            VERSION=${{ needs.check.outputs.version }}
+            COMMIT=${{ needs.check.outputs.commit }}
+            DATE=${{ needs.check.outputs.date }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  publish:
+    needs: [check, binaries, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create the release
+    env:
+      TAG: ${{ needs.check.outputs.version }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: dist, path: dist}
+      - name: Create the release
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          {
+            echo "## Images"
+            echo
+            for n in server server-minimal sandbox langchain-bridge; do
+              echo "- \`ghcr.io/$repo/$n:${TAG#v}\`"
+            done
+            echo
+            echo "## Verify"
+            echo
+            echo '```bash'
+            echo "sha256sum --ignore-missing -c SHA256SUMS"
+            echo "cosign verify-blob --bundle SHA256SUMS.sigstore.json \\"
+            echo "  --certificate-identity https://github.com/$repo/.github/workflows/release.yml@refs/tags/$TAG \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS"
+            echo "gh attestation verify ARCHIVE --repo $repo"
+            echo "cosign verify ghcr.io/$repo/server:${TAG#v} \\"
+            echo "  --certificate-identity https://github.com/$repo/.github/workflows/release.yml@refs/tags/$TAG \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+          } > notes.md
+          flags=()
+          [[ $PRERELEASE == true ]] && flags+=(--prerelease)
+          gh release create "$TAG" dist/* --repo "$repo" --verify-tag --title "$TAG" \
+            --notes-file notes.md --generate-notes "${flags[@]}"
+        shell: bash

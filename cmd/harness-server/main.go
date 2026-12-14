@@ -38,12 +38,18 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/server"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 	"github.com/pcmerc/llm-open-harness/internal/tools"
+	"github.com/pcmerc/llm-open-harness/internal/version"
 )
 
 func main() {
 	cfgPath := flag.String("config", "harness.yaml", "path to config file")
 	jsonLogs := flag.Bool("json-logs", false, "emit JSON logs")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion || (len(flag.Args()) == 1 && flag.Arg(0) == "version") {
+		fmt.Println("harness-server", version.String())
+		return
+	}
 
 	var h slog.Handler = slog.NewTextHandler(os.Stderr, nil)
 	if *jsonLogs {
@@ -51,6 +57,14 @@ func main() {
 	}
 	slog.SetDefault(slog.New(h))
 
+	if args := flag.Args(); len(args) > 0 && args[0] == "healthcheck" {
+		// For container health checks in images without a shell or curl.
+		if err := healthcheck(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "unhealthy:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if args := flag.Args(); len(args) > 0 && args[0] == "egress-relay" {
 		// Needs no config, database or secrets: it only forwards TCP.
 		if err := relay(args[1:]); err != nil {
@@ -211,7 +225,7 @@ func run(cfgPath string, args []string) error {
 
 	errc := make(chan error, 1)
 	go func() {
-		slog.Info("harness server listening", "addr", cfg.Server.Addr, "sandbox", exec.Name(), "db", cfg.Database.Driver, "models", len(models.Models()))
+		slog.Info("harness server listening", "version", version.Get().Version, "addr", cfg.Server.Addr, "sandbox", exec.Name(), "db", cfg.Database.Driver, "models", len(models.Models()))
 		if cfg.Server.TLSCertFile != "" {
 			errc <- hs.ListenAndServeTLS(cfg.Server.TLSCertFile, cfg.Server.TLSKeyFile)
 		} else {
@@ -280,6 +294,31 @@ func startEgressProxy(cfg *config.Config, st *store.Store, runner *agent.Runner,
 	}()
 	slog.Info("sandbox egress proxy listening", "addr", ln.Addr().String(), "proxy_address", e.ProxyAddress, "hosts", len(e.AllowedHosts))
 	return hs, nil
+}
+
+// healthcheck runs "harness-server healthcheck [-url URL]": it exits 0 when
+// the URL answers 200 within the timeout. It reads no config or secrets.
+func healthcheck(args []string) error {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	target := fs.String("url", "http://127.0.0.1:8080/healthz", "health endpoint to check")
+	timeout := fs.Duration("timeout", 5*time.Second, "request timeout")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	u, err := url.Parse(*target)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("-url must be an http(s) URL")
+	}
+	c := &http.Client{Timeout: *timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := c.Get(u.String())
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s answered %s", u.Redacted(), resp.Status)
+	}
+	return nil
 }
 
 // relay runs "harness-server egress-relay -listen :3128 -to harness:3128".
