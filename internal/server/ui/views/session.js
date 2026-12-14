@@ -233,13 +233,24 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
       return;
     }
     const texts = blocks.filter((b) => b.type === "text" && b.text);
-    if (texts.length) transcript.append(msgBox(role, ...texts.map((b) => role === "assistant" ? richText(b.text) : el("div", { class: "text", text: b.text }))));
+    // Reasoning a local model showed before answering: plain text, folded.
+    const thoughts = role === "assistant" ? blocks.filter((b) => b.type === "thought" && b.text) : [];
+    if (texts.length || thoughts.length) {
+      transcript.append(msgBox(role, ...thoughts.map((b) => thoughtBox(b.text, false)),
+        ...texts.map((b) => role === "assistant" ? richText(b.text) : el("div", { class: "text", text: b.text }))));
+    }
     for (const b of blocks.filter((x) => x.type === "tool_use")) {
       if (b.tool_name === PLAN_TOOL) { planCalls.add(b.tool_use_id); continue; }
       toolChip(b.tool_use_id, b.tool_name, b.tool_input);
     }
   }
   const note = (text, cls) => transcript.append(el("div", { class: `event ${cls || ""}`, text }));
+  function thoughtBox(text, open) {
+    const body = el("div", { class: "thought-text", text });
+    const box = el("details", { class: "thought", open }, el("summary", {}, icon("sparkle"), el("span", { text: open ? "Thinking…" : "Reasoning" })), body);
+    box.body = body;
+    return box;
+  }
 
   // ---------- plan ----------
   let plan = [];
@@ -552,13 +563,20 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   });
   on("assistant_delta", (d) => {
     if (d.reset) { dropLive(); return; }
-    if (activity !== "Writing a response") setActivity("Writing a response");
+    const reasoning = !!d.reasoning;
+    const want = reasoning ? "Reasoning" : "Writing a response";
+    if (activity !== want) setActivity(want);
     stick(() => {
       if (!live) {
         const text = el("div", { class: "text" });
-        live = { text, box: msgBox("assistant", text) };
+        live = { text, thought: null, box: msgBox("assistant", text) };
         live.box.classList.add("streaming");
         transcript.append(live.box);
+      }
+      if (reasoning) {
+        if (!live.thought) { live.thought = thoughtBox("", true); live.text.before(live.thought); }
+        live.thought.body.textContent += d.reasoning;
+        return;
       }
       live.text.textContent += d.text || "";
     });

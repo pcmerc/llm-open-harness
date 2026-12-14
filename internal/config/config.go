@@ -195,8 +195,10 @@ type Auth struct {
 }
 
 type ProviderConfig struct {
-	Name          string        `yaml:"name"`
-	Type          string        `yaml:"type"` // anthropic|openai|ollama|bedrock|vertex|vertex-claude|langchain
+	Name string `yaml:"name"`
+	// Type is anthropic|openai|ollama|bedrock|vertex|vertex-claude|langchain,
+	// or a local preset: vllm|sglang|lmstudio|llamacpp|localai|tgi.
+	Type          string        `yaml:"type"`
 	BaseURL       string        `yaml:"base_url"`
 	APIKeyEnv     string        `yaml:"api_key_env"`
 	Region        string        `yaml:"region"`
@@ -205,6 +207,14 @@ type ProviderConfig struct {
 	ModelProvider string        `yaml:"model_provider"` // langchain only
 	Timeout       time.Duration `yaml:"timeout"`
 	MaxRetries    int           `yaml:"max_retries"`
+	// StreamUsage asks OpenAI-compatible servers for token usage while
+	// streaming (stream_options.include_usage). Default true; set false for
+	// a server that rejects the field.
+	StreamUsage *bool `yaml:"stream_usage"`
+	// AllowInsecureHTTP permits a plain-http base_url to a host other than
+	// loopback (e.g. a GPU box on a private network). Off by default:
+	// prompts, code and API keys would cross the network unencrypted.
+	AllowInsecureHTTP bool `yaml:"allow_insecure_http"`
 }
 
 type ModelConfig struct {
@@ -226,6 +236,10 @@ type ModelConfig struct {
 	// DefaultEffort is sent when a session has not picked a level. Empty
 	// leaves the provider's own default. Must be one of Efforts.
 	DefaultEffort string `yaml:"default_effort"`
+	// Tools offers the agent's tools to the model. Default true; set false
+	// for a model or server without tool calling: it can then only answer
+	// in text (no commands, no file edits).
+	Tools *bool `yaml:"tools"`
 }
 
 // effortLevels lists, per provider type, the effort values its adapter sends:
@@ -242,6 +256,9 @@ var effortLevels = map[string][]string{
 
 // EffortLevels returns the effort values a provider type accepts.
 func EffortLevels(providerType string) []string {
+	if _, ok := LocalPresets[providerType]; ok {
+		providerType = "openai" // reasoning_effort, e.g. gpt-oss on vLLM
+	}
 	return effortLevels[providerType]
 }
 
@@ -613,6 +630,9 @@ func (c *Config) Validate() error {
 		}
 		if providers[p.Name] {
 			return fmt.Errorf("config: duplicate provider %q", p.Name)
+		}
+		if err := c.validateProvider(p); err != nil {
+			return err
 		}
 		providers[p.Name] = true
 	}

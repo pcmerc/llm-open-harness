@@ -52,8 +52,17 @@ auth:
 providers:
   - {name: anthropic, type: anthropic, api_key_env: ANTHROPIC_API_KEY}
   - {name: openai, type: openai, api_key_env: OPENAI_API_KEY}
-  - {name: local-ollama, type: ollama, base_url: "http://127.0.0.1:11434"}
-  - {name: local-vllm, type: openai, base_url: "http://127.0.0.1:8000/v1"}
+  # Local servers. Presets (vllm, sglang, lmstudio, llamacpp, localai, tgi) speak the
+  # OpenAI API and default to the server's usual local address; ollama defaults to
+  # http://127.0.0.1:11434. base_url must be https unless it is loopback.
+  - {name: local-ollama, type: ollama}
+  - {name: local-vllm, type: vllm}                         # http://127.0.0.1:8000/v1
+  - {name: lm-studio, type: lmstudio, stream_usage: false}  # stream_usage: false if the server rejects stream_options
+  # llama.cpp/LocalAI/TGI default to port 8080, the harness's own default: set base_url.
+  - {name: llama-cpp, type: llamacpp, base_url: "http://127.0.0.1:8081/v1"}
+  # A GPU box on another host: use https, or opt in to plain http on a trusted network.
+  - {name: gpu-box, type: vllm, base_url: "https://gpu.internal.example.com/v1", api_key_env: VLLM_API_KEY}
+  # - {name: lan-ollama, type: ollama, base_url: "http://10.0.0.5:11434", allow_insecure_http: true}
   # AWS Bedrock: AWS_BEARER_TOKEN_BEDROCK or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY[/AWS_SESSION_TOKEN]
   - {name: bedrock, type: bedrock, region: us-east-1}
   # Google Vertex AI via Application Default Credentials
@@ -73,6 +82,9 @@ models:
   - {alias: gpt, provider: openai, model: gpt-5, max_tokens: 8192, context_window: 200000,
      efforts: [minimal, low, medium, high]}
   - {alias: qwen-local, provider: local-ollama, model: "qwen3:32b", context_window: 32000}
+  - {alias: llama-vllm, provider: local-vllm, model: meta-llama/Llama-3.1-8B-Instruct, context_window: 32768}
+  # tools: false for a model that can't call tools: plain chat, no tools offered.
+  - {alias: gemma-chat, provider: local-ollama, model: "gemma3:4b", tools: false}
   # prompt_cache: on by default for anthropic and vertex-claude; opt-in for Bedrock models that support it.
   - {alias: bedrock-claude, provider: bedrock, model: "us.anthropic.claude-sonnet-5-5-v1:0", context_window: 200000, prompt_cache: true}
   - {alias: gemini, provider: vertex-gemini, model: google/gemini-2.5-pro, context_window: 1000000}

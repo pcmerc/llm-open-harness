@@ -59,7 +59,7 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 	}
 	var resp wireResponse
 	err := llm.DoJSON(ctx, p.client, p.name, p.baseURL+"/v1/complete", headers, wireRequest{
-		Model: req.Model, ModelProvider: p.modelProvider, System: req.System, Messages: req.Messages,
+		Model: req.Model, ModelProvider: p.modelProvider, System: req.System, Messages: forBridge(req.Messages),
 		Tools: req.Tools, MaxTokens: req.MaxTokens, Temperature: req.Temperature,
 	}, &resp)
 	if err != nil {
@@ -73,4 +73,14 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 		}
 	}
 	return &llm.Response{Message: resp.Message, StopReason: resp.StopReason, Usage: resp.Usage}, nil
+}
+
+// forBridge drops reasoning and thought blocks: the bridge only uses text,
+// tool use and tool results, and reasoning is never sent back to a model.
+func forBridge(msgs []llm.Message) []llm.Message {
+	out := make([]llm.Message, 0, len(msgs))
+	for _, m := range llm.StripReasoning(msgs) {
+		out = append(out, llm.Message{Role: m.Role, Content: llm.WithoutThoughts(m.Content)})
+	}
+	return out
 }

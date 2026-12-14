@@ -14,7 +14,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 
 | Area | What you get |
 |---|---|
-| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server (vLLM, llama.cpp, LM Studio, OpenRouter, Groq…), Ollama, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** is on by default for Claude on Anthropic and Vertex, opt-in for Bedrock. |
+| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server, Ollama, **local-server presets** (vLLM, SGLang, LM Studio, llama.cpp, LocalAI, TGI) with model discovery and a reasoning display, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** is on by default for Claude on Anthropic and Vertex, opt-in for Bedrock. |
 | **Tools** | `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `update_plan` (the agent's step checklist, shown live) and `http_fetch` (host allowlist + SSRF-safe). Inputs are decoded strictly against JSON Schema. |
 | **MCP** | Admin-configured Model Context Protocol servers over streamable HTTP or stdio (run in a hardened container). Tools are role-scoped, need approval by default, and their output is treated as untrusted. |
 | **Sandbox** | Each command runs in a fresh, isolated environment: a **Docker** container, a **Kubernetes** pod, or a **Firecracker** microVM. No network, read-only rootfs, all capabilities dropped, non-root, resource-limited. gVisor is optional. |
@@ -236,6 +236,54 @@ blocks are bound to the conversation, so after a change to the system prompt,
 the tool set, the provider or the compaction summary the stale ones are
 dropped (oldest first). If Claude still rejects one, the request is retried
 once without them. They're never shown in the UI or returned by the API.
+
+## Local and self-hosted models
+
+Ollama has its own provider type, and popular self-hosted servers have
+presets that fill in their usual local address. Any other OpenAI-compatible
+server (llamafile, Jan, KoboldCpp, LiteLLM, …) works with `type: openai` and a
+`base_url`.
+
+| Server | `type` | Default `base_url` |
+|---|---|---|
+| Ollama | `ollama` | `http://127.0.0.1:11434` |
+| vLLM | `vllm` | `http://127.0.0.1:8000/v1` |
+| SGLang | `sglang` | `http://127.0.0.1:30000/v1` |
+| LM Studio | `lmstudio` | `http://127.0.0.1:1234/v1` |
+| llama.cpp server | `llamacpp` | `http://127.0.0.1:8080/v1` |
+| LocalAI | `localai` | `http://127.0.0.1:8080/v1` |
+| Text Generation Inference | `tgi` | `http://127.0.0.1:8080/v1` |
+
+```yaml
+providers:
+  - {name: local, type: ollama}
+  - {name: gpu, type: vllm, base_url: "https://gpu.internal.example.com/v1", api_key_env: VLLM_API_KEY}
+models:
+  - {alias: qwen3, provider: local, model: "qwen3:8b", context_window: 40960}
+  - {alias: gemma, provider: local, model: "gemma3:4b", tools: false}   # plain chat, no tools
+```
+
+- **Transport.** A `base_url` must be https unless it is a loopback address.
+  Plain http to another host is refused unless the provider sets
+  `allow_insecure_http: true` (for a trusted private network such as a Compose
+  or Kubernetes service network); the server then logs a warning at startup.
+  The llama.cpp, LocalAI and TGI presets default to port 8080, which is also
+  the harness's default, so set `base_url` (the server refuses a `base_url`
+  that points at itself).
+- **Discovery.** Admin → Models lists each provider, and **List available
+  models** asks it what it serves (`/models`, or `/api/tags` on Ollama), with a
+  ready-to-paste `models:` snippet.
+- **Tools.** The agent needs tool calling (vLLM:
+  `--enable-auto-tool-choice --tool-call-parser …`; llama.cpp: `--jinja`). For
+  a model without it set `tools: false`: it gets no tools and earlier tool
+  calls are shown to it as text.
+- **Reasoning.** Reasoning returned as `reasoning_content`/`reasoning`, as
+  Ollama's `thinking`, or as a leading `<think>` block is shown in a collapsed
+  **Reasoning** box (up to 64 KB). It is never sent back to a model and
+  doesn't count toward the context window.
+- **Compatibility.** If a server rejects `stream_options`, set
+  `stream_usage: false` on the provider (streamed calls then report no token
+  usage). Set `context_window` to the context the server was started with.
 
 ## Reasoning effort
 

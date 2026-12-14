@@ -17,6 +17,8 @@ import (
 // Delta is an incremental piece of assistant output.
 type Delta struct {
 	Text string
+	// Reasoning is streamed reasoning text (see BlockThought).
+	Reasoning string
 	// Reset tells the consumer to discard text received so far for this
 	// call: the stream failed part-way and is being retried from scratch.
 	Reset bool

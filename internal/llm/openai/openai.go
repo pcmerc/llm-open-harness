@@ -1,6 +1,11 @@
 // Package openai implements the OpenAI Chat Completions API, which is also
-// spoken by vLLM, llama.cpp server, LM Studio, OpenRouter, Together, Groq and
-// Google Vertex AI's OpenAI-compatible endpoint.
+// spoken by vLLM, llama.cpp server, LM Studio, LocalAI, Text Generation
+// Inference, SGLang, OpenRouter, Together, Groq and Google Vertex AI's
+// OpenAI-compatible endpoint.
+//
+// Reasoning that local servers return separately (reasoning_content, or
+// reasoning) or at the start of the text in <think> tags becomes a
+// llm.BlockThought block, which is never sent back.
 package openai
 
 import (
@@ -30,6 +35,9 @@ type Provider struct {
 	token   TokenSource
 	client  llm.HTTPDoer
 	headers map[string]string
+	// NoStreamUsage leaves out stream_options.include_usage, which a few
+	// servers reject. Token usage is then not reported for streamed calls.
+	NoStreamUsage bool
 }
 
 // New creates a provider. baseURL should include the version path (e.g. .../v1).
@@ -62,6 +70,22 @@ type message struct {
 	Content    *string    `json:"content"`
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
+	// Reasoning as returned by vLLM, llama.cpp, SGLang and DeepSeek
+	// (reasoning_content) or LM Studio and OpenRouter (reasoning). Read
+	// only: never sent back.
+	ReasoningContent *string `json:"reasoning_content,omitempty"`
+	Reasoning        *string `json:"reasoning,omitempty"`
+}
+
+// reasoningText returns whichever reasoning field a server filled in.
+func reasoningText(rc, r *string) string {
+	if rc != nil && *rc != "" {
+		return *rc
+	}
+	if r != nil {
+		return *r
+	}
+	return ""
 }
 
 type function struct {
@@ -194,7 +218,18 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 	if ch.Message.Content != nil {
 		text = *ch.Message.Content
 	}
-	return finish(text, ch.Message.ToolCalls, ch.FinishReason, resp.Usage), nil
+	thought := reasoningText(ch.Message.ReasoningContent, ch.Message.Reasoning)
+	if th, answer := llm.SplitThink(text); th != "" || answer != text {
+		thought, text = joinThought(thought, th), answer
+	}
+	return finish(thought, text, ch.Message.ToolCalls, ch.FinishReason, resp.Usage), nil
+}
+
+func joinThought(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + "\n\n" + b
 }
 
 // maxToolCalls bounds how many tool calls one streamed response may create.
@@ -207,9 +242,21 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc
 		return nil, err
 	}
 	body := buildRequest(req)
-	body.Stream, body.StreamOptions = true, &streamOptions{IncludeUsage: true}
+	body.Stream = true
+	if !p.NoStreamUsage {
+		body.StreamOptions = &streamOptions{IncludeUsage: true}
+	}
 
-	var text strings.Builder
+	var text, thought strings.Builder
+	var think llm.ThinkSplitter
+	emit := func(th, tx string) {
+		if th == "" && tx == "" {
+			return
+		}
+		thought.WriteString(th)
+		text.WriteString(tx)
+		fn(llm.Delta{Reasoning: th, Text: tx})
+	}
 	var calls []toolCall
 	var finishReason string
 	var u usage
@@ -222,8 +269,10 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
-					Content   *string `json:"content"`
-					ToolCalls []struct {
+					Content          *string `json:"content"`
+					ReasoningContent *string `json:"reasoning_content"`
+					Reasoning        *string `json:"reasoning"`
+					ToolCalls        []struct {
 						Index    int    `json:"index"`
 						ID       string `json:"id"`
 						Function struct {
@@ -252,9 +301,14 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc
 			return nil
 		}
 		ch := chunk.Choices[0]
+		if r := reasoningText(ch.Delta.ReasoningContent, ch.Delta.Reasoning); r != "" {
+			if thought.Len()+len(r) > 4*llm.MaxThoughtBytes {
+				return fmt.Errorf("%s: reasoning too long", p.name)
+			}
+			emit(r, "")
+		}
 		if ch.Delta.Content != nil && *ch.Delta.Content != "" {
-			text.WriteString(*ch.Delta.Content)
-			fn(llm.Delta{Text: *ch.Delta.Content})
+			emit(think.Write(*ch.Delta.Content))
 		}
 		for _, tc := range ch.Delta.ToolCalls {
 			if tc.Index < 0 || tc.Index >= maxToolCalls || tc.Index > len(calls) {
@@ -281,11 +335,15 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc
 	if !done && finishReason == "" {
 		return nil, &llm.APIError{Provider: p.name, StatusCode: 200, Message: llm.ErrStreamIncomplete.Error(), Retryable: true}
 	}
-	return finish(text.String(), calls, finishReason, u), nil
+	emit(think.Flush())
+	return finish(strings.TrimSpace(thought.String()), text.String(), calls, finishReason, u), nil
 }
 
-func finish(text string, calls []toolCall, finishReason string, u usage) *llm.Response {
+func finish(thought, text string, calls []toolCall, finishReason string, u usage) *llm.Response {
 	out := &llm.Response{Message: llm.Message{Role: llm.RoleAssistant}}
+	if thought != "" {
+		out.Message.Content = append(out.Message.Content, llm.ThoughtBlock(thought))
+	}
 	if text != "" {
 		out.Message.Content = append(out.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: text})
 	}
@@ -319,4 +377,25 @@ func finish(text string, calls []toolCall, finishReason string, u usage) *llm.Re
 	}
 	out.Usage = u.neutral()
 	return out
+}
+
+// ListModels returns the model ids the server offers (GET /models).
+func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
+	headers, err := p.authHeaders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := llm.GetJSON(ctx, p.client, p.name, p.baseURL+"/models", headers, &out); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(out.Data))
+	for _, m := range out.Data {
+		ids = append(ids, m.ID)
+	}
+	return ids, nil
 }

@@ -19,6 +19,9 @@ func EstimateTokens(system string, msgs []llm.Message) int {
 	n := len(system)
 	for _, m := range msgs {
 		for _, b := range m.Content {
+			if b.Type == llm.BlockThought {
+				continue // shown to users, never sent to the model
+			}
 			n += len(b.Text) + len(b.ToolInput) + len(b.ToolOutput) + len(b.ToolName) + len(b.ReasoningRaw) + 16
 		}
 	}
@@ -239,6 +242,34 @@ func replayableReasoning(msgs []llm.Message, ctxKey string) []llm.Message {
 		}
 		slices.Reverse(keep)
 		out[i] = llm.Message{Role: m.Role, Content: keep}
+	}
+	return out
+}
+
+// textOnlyHistory rewrites earlier tool calls and results as text, for a
+// model that is offered no tools: many servers reject tool messages in a
+// request that defines no tools.
+func textOnlyHistory(msgs []llm.Message) []llm.Message {
+	out := make([]llm.Message, 0, len(msgs))
+	for _, m := range msgs {
+		var blocks []llm.ContentBlock
+		for _, b := range m.Content {
+			switch b.Type {
+			case llm.BlockToolUse:
+				blocks = append(blocks, llm.ContentBlock{Type: llm.BlockText,
+					Text: fmt.Sprintf("[earlier tool call %s: %s]", b.ToolName, tools.Truncate(string(b.ToolInput), 1000))})
+			case llm.BlockToolResult:
+				status := "result"
+				if b.IsError {
+					status = "error"
+				}
+				blocks = append(blocks, llm.ContentBlock{Type: llm.BlockText,
+					Text: fmt.Sprintf("[earlier tool %s: %s]", status, tools.Truncate(b.ToolOutput, 2000))})
+			default:
+				blocks = append(blocks, b)
+			}
+		}
+		out = append(out, llm.Message{Role: m.Role, Content: blocks})
 	}
 	return out
 }

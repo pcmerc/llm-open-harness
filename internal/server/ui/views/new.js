@@ -32,7 +32,7 @@ route(/^#\/new$/, async (_, q) => {
     api("GET", "/v1/models"), api("GET", "/v1/projects"), api("GET", "/v1/explore"), api("GET", "/v1/plugins")]);
   const prompt = el("textarea", { name: "prompt", class: "hero-input", rows: 5, required: true, maxlength: 200000,
     placeholder: "Describe the task. For example: add input validation to the signup form and cover it with tests.", value: draft.prompt || "" });
-  const modelSel = el("select", { name: "model", "aria-label": "Model" }, models.map((m) => el("option", { value: m.alias, text: m.alias })));
+  const modelSel = el("select", { name: "model", "aria-label": "Model" }, models.map((m) => el("option", { value: m.alias, text: m.tools === false ? `${m.alias} (text only)` : m.alias })));
   const projectSel = el("select", { name: "project", "aria-label": "Project" },
     el("option", { value: "", text: "No project" }), projects.map((p) => el("option", { value: p.id, text: p.name })));
   projectSel.value = draft.project || q.get("project") || "";

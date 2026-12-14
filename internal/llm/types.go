@@ -220,6 +220,12 @@ type Provider interface {
 	Complete(ctx context.Context, req Request) (*Response, error)
 }
 
+// ModelLister is implemented by providers that can list the models their
+// server offers (OpenAI-compatible /models, Ollama /api/tags).
+type ModelLister interface {
+	ListModels(ctx context.Context) ([]string, error)
+}
+
 // APIError is a backend error with retry classification.
 type APIError struct {
 	Provider   string

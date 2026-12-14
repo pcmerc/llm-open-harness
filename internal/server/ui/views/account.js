@@ -212,8 +212,55 @@ route(/^#\/admin$/, async (_, q) => {
     return el("div", {}, el("p", { class: "muted", text: "Outgoing email for invitations and notifications. Settings come from the server configuration." }), box);
   };
 
+  // Models tab: configured providers, and what each one says it serves.
+  // Model ids come from the provider, so they are only ever shown as text
+  // and quoted as JSON strings (valid YAML) in the snippet.
+  const modelsTab = () => {
+    const box = el("div", {}, el("p", { class: "muted", text: "Loading…" }));
+    const aliasFor = (id) => (id.split("/").pop() || id).toLowerCase().replace(/[^a-z0-9.\-]+/g, "-").replace(/^-+|-+$/g, "") || "model";
+    const providerCard = (p) => {
+      const out = el("div", {});
+      const head = el("div", { class: "card-head" }, el("div", { class: "card-icon" }, icon("cpu")), el("h3", { text: p.name }), badge(p.type),
+        p.insecure_http ? badge("plain http", "warn") : null);
+      const meta = el("p", { class: "muted sm" }, p.base_url ? el("code", { text: p.base_url }) : el("span", { text: "default address" }),
+        el("span", { text: ` · configured: ${(p.configured_models || []).join(", ") || "none"}` }));
+      const list = async (ev) => {
+        ev.target.disabled = true;
+        out.replaceChildren(el("p", { class: "muted sm", text: "Asking the provider…" }));
+        try {
+          const r = await api("GET", `/v1/admin/providers/${seg(p.name)}/models`);
+          const configured = new Set(p.configured_models || []);
+          const picked = new Set();
+          const snippet = el("pre", { class: "snippet" });
+          const copy = el("button", { type: "button", class: "btn sm", hidden: true, onclick: async () => { try { await navigator.clipboard.writeText(snippet.textContent); toast("Copied"); } catch (_) { toast("Select the text and copy it", "error"); } } }, icon("copy"), el("span", { text: "Copy" }));
+          const refresh = () => {
+            const lines = ["models:"];
+            for (const id of picked) lines.push(`  - alias: ${JSON.stringify(aliasFor(id))}`, `    provider: ${JSON.stringify(p.name)}`, `    model: ${JSON.stringify(id)}`);
+            snippet.textContent = picked.size ? lines.join("\n") : "Tick models to get configuration you can paste into the models section.";
+            copy.hidden = !picked.size;
+          };
+          refresh();
+          const rows = (r.models || []).map((id) => el("tr", {},
+            el("td", {}, configured.has(id) ? badge("configured", "ok") : el("input", { type: "checkbox", "aria-label": `Add ${id}`, onchange: (e) => { if (e.target.checked) picked.add(id); else picked.delete(id); refresh(); } })),
+            el("td", {}, el("code", { text: id }))));
+          out.replaceChildren(rows.length
+            ? el("div", {}, el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["", "Model id"].map((h) => el("th", { text: h })))), el("tbody", {}, rows))), snippet, el("div", { class: "row-actions" }, copy))
+            : el("p", { class: "muted sm", text: "The provider lists no models." }));
+        } catch (e) { out.replaceChildren(el("p", { class: "error", text: errorText(e) })); }
+        ev.target.disabled = false;
+      };
+      return el("div", { class: "card" }, head, meta,
+        p.can_list_models ? el("div", { class: "row-actions" }, el("button", { type: "button", class: "btn", onclick: list }, icon("search"), el("span", { text: "List available models" }))) : el("p", { class: "muted sm", text: "This provider type can't list its models." }),
+        out);
+    };
+    api("GET", "/v1/admin/providers").then((ps) => {
+      box.replaceChildren(...(ps.length ? ps.map(providerCard) : [el("p", { class: "muted", text: "No providers are configured." })]));
+    }).catch((e) => box.replaceChildren(el("p", { class: "error", text: errorText(e) })));
+    return el("div", {}, el("p", { class: "muted" }, el("span", { text: "Model providers from the server configuration, including local servers such as Ollama and vLLM. API keys are never shown. " }), helpLink("local-models", true)), box);
+  };
+
   setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Administration" }), helpLink("overview", true)), null,
-    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "email", label: "Email", render: emailTab }], q.get("tab") || "users")));
+    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "models", label: "Models", render: modelsTab }, { id: "email", label: "Email", render: emailTab }], q.get("tab") || "users")));
 });
 
 export { renderSidebar };

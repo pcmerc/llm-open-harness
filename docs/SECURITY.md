@@ -369,6 +369,31 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   `reasoningContent` to `bedrock`). On Bedrock only signed or redacted
   reasoning is kept; unsigned reasoning is dropped rather than stored.
 
+* Reasoning that local and OpenAI-compatible models return in plain text
+  (`reasoning_content`, `reasoning`, Ollama's `thinking`, or a leading
+  `<think>` block) is stored as a display-only `thought` block, encrypted at
+  rest like the rest of the message. Owners and guests see it, as they see
+  the reply. It is never sent to any model, including the one that wrote it,
+  and doesn't count toward the context window. It is capped at 64 KB per
+  reply (256 KB while streaming, after which the call fails).
+
+### Model providers
+* A provider's `base_url` must be https unless it is a loopback address.
+  Plain http to another host is refused at startup unless the provider sets
+  `allow_insecure_http: true`, and the server then logs a warning: prompts,
+  code, tool output and the API key would cross that network in clear text.
+  `allow_insecure_http` is refused with an https URL so it can't linger
+  unnoticed. URLs with credentials, a query or a fragment are refused (keys
+  come from `api_key_env`), as is a loopback URL on the harness's own port.
+* Model discovery (`GET /v1/admin/providers/{name}/models`) needs
+  `users:manage`, contacts only that provider's configured address, has a
+  15-second limit and a bounded response, and is audited as
+  `provider.list_models`. Returned ids are capped at 1000, deduplicated, and
+  dropped if they contain control characters or exceed 256 characters; the
+  UI shows them as text only. A failing provider's reply body is not passed
+  back, only its HTTP status. Provider listings never include API keys or
+  their variable names.
+
 ### Change tracking
 * Baselines are stored under `<workspace_root>/.baselines/<session id>`,
   outside every sandbox mount (Docker mounts only the session directory;
