@@ -1189,6 +1189,78 @@
         "Environment variables with earlier keys, used only to read data sealed before a rotation. Remove them after `reencrypt` completes."
        ],
        [
+        "chat.disabled",
+        "Turn Chat off: the Chat/Code switcher, the Chat pages and the /v1/chats and /v1/chat API are hidden or refused. Default false (Chat on)."
+       ],
+       [
+        "chat.system_prompt",
+        "Replaces the built-in Chat system prompt (helpful assistant, Markdown, accuracy). The date, the user's name, the tool rules, memories and project context are still added after it."
+       ],
+       [
+        "chat.max_tool_rounds",
+        "Model calls in one answer that may use tools (web fetch, memory). After the limit the model is told to answer with what it has. Default 5, at most 50."
+       ],
+       [
+        "chat.max_message_chars",
+        "Longest user message in Chat. Default 100000."
+       ],
+       [
+        "chat.run_timeout",
+        "Longest time one Chat answer may take before it is stopped. Default 10m."
+       ],
+       [
+        "chat.attachments.max_bytes",
+        "Largest file a user may attach to a Chat message. Default 10 MiB, at most 100 MiB. Which kinds a model takes is set per model with models[].attachments. Files are stored encrypted when encryption at rest is on; uploads never sent are deleted after a day."
+       ],
+       [
+        "chat.attachments.max_per_message",
+        "Files per Chat message. Default 5, at most 20."
+       ],
+       [
+        "chat.web_fetch.disabled",
+        "Turn off web_fetch, the Chat tool that reads web pages. Default false."
+       ],
+       [
+        "chat.web_fetch.allowed_hosts",
+        "Hosts (exact names, IPs or `*.example.com`) whose pages the model may read without the user writing the URL. Otherwise it may only fetch a URL exactly as the user wrote it in the conversation, so it can't make up URLs that carry conversation data out. Only add sites you trust with that risk. Private, loopback, link-local and metadata addresses are always refused, as are ports other than 80, 443, 8080 and 8443."
+       ],
+       [
+        "chat.web_fetch.max_bytes",
+        "Bytes downloaded per page. Default 2 MiB, at most 50 MiB."
+       ],
+       [
+        "chat.web_fetch.max_chars",
+        "Page text given to the model per fetch, after HTML is turned into text. Default 40000."
+       ],
+       [
+        "chat.web_fetch.timeout",
+        "Time limit per fetch. Default 20s."
+       ],
+       [
+        "chat.memory.disabled",
+        "Turn off Chat memory for everyone: no memory tools, no memories in prompts. Users can also turn it off for themselves. Default false."
+       ],
+       [
+        "chat.memory.max_items",
+        "Memories kept per user. Default 100."
+       ],
+       [
+        "chat.memory.max_chars",
+        "Longest single memory. Default 500, at most 10000."
+       ],
+       [
+        "chat.projects.max_projects",
+        "Chat projects per user. Default 100."
+       ],
+       [
+        "chat.projects.max_files",
+        "Knowledge files per Chat project. Default 20."
+       ],
+       [
+        "chat.projects.max_total_bytes",
+        "Text across one Chat project's knowledge files, which are added to every chat in the project. Default 2 MiB."
+       ],
+       [
         "mail.smtp_host",
         "SMTP server for notification emails. Email is off when empty. Needs `server.public_url` (https) for the links in emails."
        ],

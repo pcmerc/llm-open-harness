@@ -45,6 +45,58 @@ type Config struct {
 	Encryption Encryption `yaml:"encryption"`
 	// Mail sends notification emails over SMTP. Off unless smtp_host is set.
 	Mail Mail `yaml:"mail"`
+	// Chat is the chat harness: conversations with a model in the web UI,
+	// separate from coding sessions.
+	Chat Chat `yaml:"chat"`
+}
+
+// Chat configures the chat harness.
+type Chat struct {
+	// Disabled hides Chat and refuses its API.
+	Disabled bool `yaml:"disabled"`
+	// SystemPrompt replaces the built-in chat system prompt.
+	SystemPrompt string `yaml:"system_prompt"`
+	// MaxToolRounds bounds the tool calls (web fetch, memory) in one
+	// answer. Default 5.
+	MaxToolRounds int `yaml:"max_tool_rounds"`
+	// MaxMessageChars bounds one user message. Default 100000.
+	MaxMessageChars int `yaml:"max_message_chars"`
+	// RunTimeout bounds one answer. Default 10m.
+	RunTimeout  time.Duration   `yaml:"run_timeout"`
+	Attachments ChatAttachments `yaml:"attachments"`
+	WebFetch    ChatWebFetch    `yaml:"web_fetch"`
+	Memory      ChatMemory      `yaml:"memory"`
+	Projects    ChatProjects    `yaml:"projects"`
+}
+
+// ChatAttachments limits files attached to chat messages.
+type ChatAttachments struct {
+	MaxBytes      int64 `yaml:"max_bytes"`       // per file, default 10 MiB
+	MaxPerMessage int   `yaml:"max_per_message"` // default 5
+}
+
+// ChatWebFetch lets the model read web pages. It may only fetch URLs that
+// appear in the user's own messages, or any URL on allowed_hosts.
+type ChatWebFetch struct {
+	Disabled     bool          `yaml:"disabled"`
+	AllowedHosts []string      `yaml:"allowed_hosts"` // fetched without the user giving the URL
+	MaxBytes     int64         `yaml:"max_bytes"`     // downloaded per page, default 2 MiB
+	MaxChars     int           `yaml:"max_chars"`     // page text given to the model, default 40000
+	Timeout      time.Duration `yaml:"timeout"`       // per fetch, default 20s
+}
+
+// ChatMemory lets the model save short memories about a user.
+type ChatMemory struct {
+	Disabled bool `yaml:"disabled"`
+	MaxItems int  `yaml:"max_items"` // per user, default 100
+	MaxChars int  `yaml:"max_chars"` // per memory, default 500
+}
+
+// ChatProjects limits chat projects and their knowledge files.
+type ChatProjects struct {
+	MaxProjects   int   `yaml:"max_projects"`    // per user, default 100
+	MaxFiles      int   `yaml:"max_files"`       // per project, default 20
+	MaxTotalBytes int64 `yaml:"max_total_bytes"` // text per project, default 2 MiB
 }
 
 // Encryption names the env vars holding data-encryption keys (32 bytes,
@@ -530,6 +582,29 @@ func (c *Config) applyDefaults() {
 	if c.Sandbox.Mode == "" {
 		c.Sandbox.Mode = "docker"
 	}
+	def(&c.Chat.MaxToolRounds, 5)
+	def(&c.Chat.MaxMessageChars, 100000)
+	if c.Chat.RunTimeout == 0 {
+		c.Chat.RunTimeout = 10 * time.Minute
+	}
+	if c.Chat.Attachments.MaxBytes == 0 {
+		c.Chat.Attachments.MaxBytes = 10 << 20
+	}
+	def(&c.Chat.Attachments.MaxPerMessage, 5)
+	if c.Chat.WebFetch.MaxBytes == 0 {
+		c.Chat.WebFetch.MaxBytes = 2 << 20
+	}
+	def(&c.Chat.WebFetch.MaxChars, 40000)
+	if c.Chat.WebFetch.Timeout == 0 {
+		c.Chat.WebFetch.Timeout = 20 * time.Second
+	}
+	def(&c.Chat.Memory.MaxItems, 100)
+	def(&c.Chat.Memory.MaxChars, 500)
+	def(&c.Chat.Projects.MaxProjects, 100)
+	def(&c.Chat.Projects.MaxFiles, 20)
+	if c.Chat.Projects.MaxTotalBytes == 0 {
+		c.Chat.Projects.MaxTotalBytes = 2 << 20
+	}
 	for i := range c.MCPServers {
 		m := &c.MCPServers[i]
 		if m.Timeout == 0 {
@@ -649,6 +724,9 @@ func (c *Config) Validate() error {
 	case "sqlite", "postgres", "mysql":
 	default:
 		return fmt.Errorf("config: unsupported database driver %q", c.Database.Driver)
+	}
+	if err := c.validateChat(); err != nil {
+		return err
 	}
 	if h := c.Agent.ToolOutputHistory; h.KeepTurns < 1 || h.MinBytes < 0 {
 		return fmt.Errorf("config: agent.tool_output_history needs keep_turns >= 1 and min_bytes >= 0")
@@ -966,6 +1044,38 @@ func (e Egress) validate(mode string) error {
 	host, port, err := net.SplitHostPort(e.ProxyAddress)
 	if err != nil || host == "" || port == "" {
 		return fmt.Errorf("config: sandbox.egress.proxy_address must be host:port")
+	}
+	return nil
+}
+
+func (c *Config) validateChat() error {
+	ch := c.Chat
+	if ch.MaxToolRounds < 1 || ch.MaxToolRounds > 50 {
+		return fmt.Errorf("config: chat.max_tool_rounds must be 1-50")
+	}
+	if ch.MaxMessageChars < 1 || ch.RunTimeout < 0 {
+		return fmt.Errorf("config: chat.max_message_chars and chat.run_timeout must be positive")
+	}
+	if a := ch.Attachments; a.MaxBytes < 1 || a.MaxBytes > 100<<20 || a.MaxPerMessage < 1 || a.MaxPerMessage > 20 {
+		return fmt.Errorf("config: chat.attachments.max_bytes must be 1 byte to 100 MiB and max_per_message 1-20")
+	}
+	w := ch.WebFetch
+	if w.MaxBytes < 1 || w.MaxBytes > 50<<20 || w.MaxChars < 1 || w.Timeout < 0 {
+		return fmt.Errorf("config: chat.web_fetch.max_bytes must be 1 byte to 50 MiB, max_chars and timeout positive")
+	}
+	if len(w.AllowedHosts) > 500 {
+		return fmt.Errorf("config: chat.web_fetch.allowed_hosts has more than 500 entries")
+	}
+	for _, h := range w.AllowedHosts {
+		if err := egress.ValidPattern(h); err != nil {
+			return fmt.Errorf("config: chat.web_fetch.allowed_hosts: %w", err)
+		}
+	}
+	if m := ch.Memory; m.MaxItems < 1 || m.MaxChars < 1 || m.MaxChars > 10000 {
+		return fmt.Errorf("config: chat.memory.max_items must be positive and max_chars 1-10000")
+	}
+	if p := ch.Projects; p.MaxProjects < 1 || p.MaxFiles < 1 || p.MaxTotalBytes < 1 {
+		return fmt.Errorf("config: chat.projects limits must be positive")
 	}
 	return nil
 }

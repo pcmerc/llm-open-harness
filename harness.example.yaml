@@ -230,3 +230,31 @@ templates: []
 #    description: Reproduce a reported bug and propose a fix.
 #    prompt: "Reproduce the bug described below, find the cause and fix it with a regression test.\n\n"
 #    verify_commands: ["go test ./..."]
+
+# Chat: conversations with a model in the web UI (the Chat side of the
+# Chat/Code switcher), separate from coding sessions. On by default; the
+# values below are the defaults.
+chat:
+  # disabled: true
+  # system_prompt: "..."      # replaces the built-in chat prompt
+  max_tool_rounds: 5
+  max_message_chars: 100000
+  run_timeout: 10m
+  attachments:                # kinds per model: models[].attachments
+    max_bytes: 10485760       # 10 MiB per file
+    max_per_message: 5
+  web_fetch:
+    # The model may fetch only URLs the user wrote in the conversation, plus
+    # any URL on these hosts (it could put chat data in such a URL, so list
+    # only sites you trust).
+    allowed_hosts: []         # e.g. [docs.python.org, "*.wikipedia.org"]
+    max_bytes: 2097152
+    max_chars: 40000
+    timeout: 20s
+  memory:                     # the model saves short notes the user sees and can delete
+    max_items: 100
+    max_chars: 500
+  projects:
+    max_projects: 100
+    max_files: 20
+    max_total_bytes: 2097152
