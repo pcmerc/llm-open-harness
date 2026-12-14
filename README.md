@@ -22,6 +22,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, and model access by role. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
 | **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
+| **Chat** | A second harness on the same server and models: a conversation UI (switch with the Chat / Code icons at the top of the sidebar) with Markdown answers, image and PDF attachments, edit and regenerate with kept versions (‹ 2/3 ›), reading web pages you link (SSRF-safe, approval for links you didn't give), chat projects with instructions and knowledge files, and memory the model proposes and you manage. Chats are private to their owner. |
 | **Projects** | Group sessions with shared instructions, user-edited memory, a default model, verify commands, auto-approved and disabled tools. |
 | **Library and search** | Private saved prompts and files you can reuse in any session; full-text search over sessions, messages, projects and the library. |
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
@@ -198,6 +199,16 @@ between turns, and set the reasoning **effort** for models that offer it.
 **Share** gives other users on the server read-only access: they see the
 transcript, plan, changes and outputs live, but can't send messages, approve
 tools, change settings, see your instructions or download files.
+
+**Chat and Code.** The top of the sidebar shows which harness you're in and
+two icons to switch: the speech bubble opens **Chat**, the **</>** icon opens
+**Code** (Ctrl+Shift+1 / Ctrl+Shift+2). Each keeps your place. In Chat the
+sidebar holds New chat, Chats, Projects (chat projects, separate from coding
+projects) and Memory, with recent chats below. Answers are rendered from
+Markdown by building DOM nodes (no HTML from the model is ever parsed), images
+in answers are shown as links and never loaded, and links open with
+`noopener noreferrer`. The `chat:` config section sets limits or turns chat,
+web reading or memory off.
 
 Hide the left sidebar with its button or Ctrl+B; toggle the panels with their
 buttons, the ⋯ menu (**View options**), Ctrl+. (Activity) or Ctrl+Shift+.

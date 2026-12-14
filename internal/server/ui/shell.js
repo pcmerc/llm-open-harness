@@ -5,7 +5,8 @@
 import { el, icon, api, seg, relTime, menu, toast, errorText, modal, form, field, confirmDialog } from "./lib.js";
 
 export const state = {
-  me: null,          // {user, auth, tokens_used_today, tokens_per_day}
+  me: null,          // {user, auth, tokens_used_today, tokens_per_day, chat}
+  mode: "code",      // "chat" or "code": which harness the sidebar shows
   prefs: {},         // server-stored UI preferences
   cleanup: [],       // per-view teardown
   draft: null,       // prefill for the New view
@@ -24,6 +25,42 @@ export const NAV = [
   { id: "scheduled", label: "Scheduled", icon: "clock", href: "#/scheduled", help: "scheduled" },
   { id: "explore", label: "Explore", icon: "compass", href: "#/explore", help: "explore", badge: "Beta" },
 ];
+
+// Menu items in the left sidebar in Chat mode.
+export const CHAT_NAV = [
+  { id: "newchat", label: "New chat", icon: "plus", href: "#/chat", help: "chat" },
+  { id: "chats", label: "Chats", icon: "chat", href: "#/chat/all", help: "chat-history" },
+  { id: "chatprojects", label: "Projects", icon: "folder", href: "#/chat/projects", help: "chat-projects" },
+  { id: "memory", label: "Memory", icon: "brain", href: "#/chat/memory", help: "chat-memory" },
+];
+
+// ---------- Chat / Code mode ----------
+
+export const chatOn = () => !!(state.me && state.me.chat !== false);
+const CHAT_ROUTE = /^#\/chat(\/|\?|$)/;
+// Pages that belong to neither mode keep the sidebar in the current one.
+const NEUTRAL_ROUTE = /^#\/(help|keys|notifications|admin|login)(\/|\?|$)/;
+// The last page seen in each mode, so switching returns there. Kept in
+// memory only: a reload starts each mode at its home page.
+const lastRoute = { chat: "#/chat", code: "#/new" };
+
+function trackMode(path, hash) {
+  if (NEUTRAL_ROUTE.test(path)) return;
+  state.mode = CHAT_ROUTE.test(path) && chatOn() ? "chat" : "code";
+  lastRoute[state.mode] = hash;
+}
+
+export function switchMode(mode) {
+  if (mode === "chat" && !chatOn()) return;
+  go(lastRoute[mode]);
+}
+
+function modeSwitch() {
+  const btn = (mode, ic, label) => el("button", { type: "button", class: "mode-btn", "aria-pressed": String(state.mode === mode),
+    title: `${label}${state.mode === mode ? "" : ` (Ctrl+Shift+${mode === "chat" ? "1" : "2"})`}`, "aria-label": label, onclick: () => switchMode(mode) }, icon(ic));
+  return el("div", { class: "mode-switch", role: "group", "aria-label": "Switch between Chat and Code" },
+    btn("chat", "chat", "Chat"), btn("code", "code", "Code"));
+}
 
 // ---------- preferences ----------
 
@@ -100,6 +137,60 @@ function fitLayout() {
 let editingNav = false;
 let recentsCache = [];
 let sharedCache = [];
+let chatsCache = [];
+
+// chatMenu is the ⋯ menu on a chat row.
+function chatMenu(anchor, c) {
+  const base = `/v1/chats/${seg(c.id)}`;
+  const items = [{ label: "Open", icon: "chat", onclick: () => go(`#/chat/c/${seg(c.id)}`) }];
+  if (canCreate()) {
+    items.push({ label: "Rename", icon: "edit", onclick: async () => {
+      const t = await modal("Rename chat", (close) => form({}, async (f) => close(f.elements.t.value),
+        field("Title", el("input", { name: "t", value: c.title || "", maxlength: 120, autofocus: true })),
+        el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: "Save" }))));
+      if (t === undefined) return;
+      try { await api("PATCH", base, { title: t }); refreshRecents(); } catch (e) { toast(errorText(e), "error"); }
+    } }, "-", { label: "Delete", icon: "trash", danger: true, onclick: async () => {
+      if (!await confirmDialog("Delete chat", `Delete "${c.title || "New chat"}" and its messages? This can't be undone.`, "Delete", true)) return;
+      try {
+        await api("DELETE", base);
+        refreshRecents();
+        if ((location.hash || "").startsWith(`#/chat/c/${seg(c.id)}`)) go("#/chat");
+      } catch (e) { toast(errorText(e), "error"); }
+    } });
+  }
+  menu(anchor, items);
+}
+
+function chatRecents(cur) {
+  const recents = el("div", { class: "recents" }, el("div", { class: "side-label" },
+    el("a", { href: "#/chat/all", class: "side-more", title: "All chats" }, el("span", { text: "Recents" }), icon("chevron"))));
+  const list = el("div", { class: "recent-list" });
+  recents.append(list);
+  for (const c of chatsCache.slice(0, 30)) {
+    const active = cur === `#/chat/c/${seg(c.id)}`;
+    const more = el("button", { type: "button", class: "icon-btn sm recent-more", title: "Chat options", "aria-label": `Options for ${c.title || "New chat"}`, "aria-haspopup": "menu" }, icon("more"));
+    more.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); chatMenu(more, c); });
+    list.append(el("div", { class: `recent ${active ? "active" : ""}` },
+      el("a", { href: `#/chat/c/${seg(c.id)}`, class: "recent-link", title: c.title || "New chat" },
+        c.running ? el("span", { class: "dot running", title: "Writing an answer" }) : null,
+        el("span", { class: "recent-title", text: c.title || "New chat" })),
+      more));
+  }
+  if (!chatsCache.length) list.append(el("p", { class: "muted sm", text: "No chats yet." }));
+  return recents;
+}
+
+function chatNav(cur) {
+  const nav = el("nav", { class: "nav", "aria-label": "Chat" });
+  for (const n of CHAT_NAV) {
+    if (n.id === "newchat" && !canCreate()) continue;
+    const active = n.href === "#/chat" ? cur === "#/chat" || cur.startsWith("#/chat?") : cur === n.href || cur.startsWith(n.href + "/");
+    nav.append(el("a", { href: n.href, class: `nav-item ${active ? "active" : ""}`, "aria-current": active ? "page" : null },
+      icon(n.icon), el("span", { text: n.label })));
+  }
+  return nav;
+}
 
 // recentMenu is the ⋯ menu on a Recents row.
 function recentMenu(anchor, s, shared) {
@@ -135,6 +226,7 @@ export function renderSidebar() {
   const side = document.getElementById("sidebar");
   if (!state.me) { side.replaceChildren(); return; }
   const cur = location.hash || "#/new";
+  const chatMode = state.mode === "chat";
   const hidden = navHidden();
   const nav = el("nav", { class: "nav", "aria-label": "Main" });
   const order = navOrder();
@@ -213,17 +305,21 @@ export function renderSidebar() {
   el("span", { class: "user-meta" }, el("span", { class: "user-name", text: u.name || u.email }), el("span", { class: "user-role", text: ` · ${u.role[0].toUpperCase()}${u.role.slice(1)}` })),
   icon("more"));
 
+  // Top bar: hide-sidebar button, the mode's name, and the Chat / Code
+  // switcher (when Chat is on).
   side.replaceChildren(
     el("div", { class: "side-top" },
-      el("a", { href: "#/new", class: "brand" }, el("span", { class: "logo" }, icon("sparkle")), el("span", { text: "Open Harness" })),
-      el("button", { type: "button", class: "icon-btn", title: "Hide sidebar (Ctrl+B)", "aria-label": "Hide sidebar", onclick: toggleLeft }, icon("sidebar"))),
-    nav, recents,
+      el("button", { type: "button", class: "icon-btn", title: "Hide sidebar (Ctrl+B)", "aria-label": "Hide sidebar", onclick: toggleLeft }, icon("sidebar")),
+      el("a", { href: chatMode ? "#/chat" : "#/new", class: "brand mode-title", title: "Open Harness" }, el("span", { text: chatMode ? "Chat" : "Code" })),
+      chatOn() ? modeSwitch() : null),
+    chatMode ? chatNav(cur) : nav, chatMode ? chatRecents(cur) : recents,
     el("div", { class: "side-bottom" }, userBtn));
 }
 
 export async function refreshRecents() {
   try {
-    [recentsCache, sharedCache] = await Promise.all([api("GET", "/v1/sessions?limit=30"), api("GET", "/v1/sessions?scope=shared&limit=20")]);
+    [recentsCache, sharedCache, chatsCache] = await Promise.all([api("GET", "/v1/sessions?limit=30"), api("GET", "/v1/sessions?scope=shared&limit=20"),
+      chatOn() ? api("GET", "/v1/chats?limit=30") : Promise.resolve([])]);
   } catch (_) { return; }
   renderSidebar();
 }
@@ -267,7 +363,20 @@ export function setMain(...nodes) {
   document.getElementById("main").replaceChildren(...nodes);
 }
 
+// Views load data before calling setMain, so a slow view can finish after
+// a newer one and replace its page. render counts its runs; when an older
+// run finishes after a newer one, the current route is rendered again.
+let renderSeq = 0;
+let doneSeq = 0;
+
 export async function render() {
+  const my = ++renderSeq;
+  await renderRoute();
+  if (my < doneSeq) { render(); return; }
+  doneSeq = Math.max(doneSeq, my);
+}
+
+async function renderRoute() {
   const h = location.hash || "#/new";
   if (!state.me && h !== "#/login") {
     try { state.me = await api("GET", "/v1/me", undefined, { quiet401: true }); await loadPrefs(); refreshRecents(); } catch (_) { state.me = null; }
@@ -282,6 +391,9 @@ export async function render() {
   }
   document.getElementById("app").dataset.auth = "in";
   document.getElementById("app").dataset.view = "page";
+  if (CHAT_ROUTE.test(path) && !chatOn()) { go("#/new"); return; }
+  trackMode(path, h);
+  document.getElementById("app").dataset.mode = state.mode;
   fitLayout();
   renderSidebar();
   for (const r of routes) {
@@ -309,7 +421,9 @@ export function startKeyboard() {
     if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); toggleLeft(); }
     else if (mod && e.code === "Period" && e.shiftKey) { e.preventDefault(); togglePanel("side"); }
     else if (mod && e.code === "Period") { e.preventDefault(); togglePanel("activity"); }
-    else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); go("#/search"); }
+    else if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); go(state.mode === "chat" ? "#/chat/all" : "#/search"); }
+    else if (mod && e.shiftKey && e.code === "Digit1" && state.me) { e.preventDefault(); switchMode("chat"); }
+    else if (mod && e.shiftKey && e.code === "Digit2" && state.me) { e.preventDefault(); switchMode("code"); }
     else if (e.key === "Escape") { document.querySelectorAll(".menu").forEach((m) => m.remove()); }
   });
 }

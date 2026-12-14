@@ -1,0 +1,533 @@
+// Chat: conversations with a model, separate from coding sessions. Routes:
+// #/chat (new chat), #/chat/c/{id} (a chat) and #/chat/all (every chat).
+//
+// A chat's messages form a tree: editing a message or regenerating an
+// answer adds a sibling, shown with < 2/3 > arrows. Model text is rendered
+// with markdown() from lib.js, which builds every node with el().
+"use strict";
+
+import { el, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, menu, relTime, fmtSize, markdown, extLink,
+  copyText, streamPost, emptyState, effortName } from "../lib.js";
+import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref } from "../shell.js";
+
+const ATTACH_TYPES = { image: ["image/png", "image/jpeg", "image/gif", "image/webp"], pdf: ["application/pdf"] };
+
+// pending is a message to send once the new chat's page has opened.
+let pending = null;
+
+async function loadModels() {
+  try { return await api("GET", "/v1/models"); } catch (_) { return []; }
+}
+
+async function loadSettings() {
+  try { return await api("GET", "/v1/chat/settings"); } catch (_) { return { attachments: { max_bytes: 10 << 20, max_per_message: 5 }, max_message_chars: 100000 }; }
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  const part = h < 5 ? "evening" : h < 12 ? "morning" : h < 18 ? "afternoon" : "evening";
+  const full = state.me.user.name || "";
+  const name = full.includes("@") ? "" : full.split(" ")[0];
+  return `Good ${part}${name ? `, ${name}` : ""}`;
+}
+
+// ---------- composer ----------
+
+// composer builds the message box with attachments and the model picker.
+// opts: {models, settings, model, effort, onSend({text, attachments, model, effort}), onStop, placeholder}
+function composer(opts) {
+  const { models, settings } = opts;
+  let model = models.find((m) => m.alias === opts.model) || models[0];
+  let effort = opts.effort || "";
+  let busy = false;
+  const atts = []; // {file, info, status: uploading|ready|error, node}
+
+  const input = el("textarea", { class: "composer-input", rows: 1, maxlength: settings.max_message_chars || 100000,
+    placeholder: opts.placeholder || "Message", "aria-label": "Message" });
+  const grow = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 260)}px`; };
+  input.addEventListener("input", grow);
+  const attRow = el("div", { class: "att-row" });
+  const fileInput = el("input", { type: "file", multiple: true, hidden: true });
+  const kinds = () => (model && model.attachments) || [];
+  const accept = () => kinds().flatMap((k) => ATTACH_TYPES[k] || []);
+  const attachBtn = el("button", { type: "button", class: "icon-btn", "aria-label": "Attach files", onclick: () => fileInput.click() }, icon("clip"));
+  const sendBtn = el("button", { type: "submit", class: "send-btn", title: "Send (Enter)", "aria-label": "Send" }, icon("send"));
+  const stopBtn = el("button", { type: "button", class: "send-btn stop", title: "Stop", "aria-label": "Stop", onclick: () => opts.onStop && opts.onStop() }, icon("stop"));
+  const modelSel = el("select", { class: "chip-select", "aria-label": "Model" },
+    models.map((m) => el("option", { value: m.alias, text: m.alias + (m.tools ? "" : " (text only)") })));
+  const effortSel = el("select", { class: "chip-select", "aria-label": "Effort" });
+
+  const refreshTools = () => {
+    const a = accept();
+    fileInput.setAttribute("accept", a.join(","));
+    attachBtn.disabled = !a.length || busy;
+    attachBtn.title = a.length ? `Attach ${kinds().map((k) => (k === "pdf" ? "PDFs" : "images")).join(" and ")}` : `${model ? model.alias : "This model"} can't read attachments`;
+    effortSel.replaceChildren(el("option", { value: "", text: "Default effort" }), ...((model && model.efforts) || []).map((e) => el("option", { value: e, text: effortName(e) })));
+    effortSel.value = model && model.efforts && model.efforts.includes(effort) ? effort : "";
+    effortSel.hidden = !(model && model.efforts && model.efforts.length);
+    sendBtn.hidden = busy;
+    stopBtn.hidden = !busy;
+    for (const x of atts) x.node.classList.toggle("bad", !!x.info && !kinds().includes(kindOf(x.info.media_type)));
+  };
+  if (model) modelSel.value = model.alias;
+  modelSel.addEventListener("change", () => { model = models.find((m) => m.alias === modelSel.value); refreshTools(); if (opts.onModel) opts.onModel(model.alias); });
+  effortSel.addEventListener("change", () => { effort = effortSel.value; });
+
+  const addFiles = async (files) => {
+    for (const f of files) {
+      const max = settings.attachments.max_per_message;
+      if (atts.length >= max) { toast(`At most ${max} files per message`, "error"); break; }
+      if (f.size > settings.attachments.max_bytes) { toast(`${f.name} is larger than ${fmtSize(settings.attachments.max_bytes)}`, "error"); continue; }
+      if (!accept().includes(f.type)) { toast(`${model ? model.alias : "This model"} can't read ${f.name}`, "error"); continue; }
+      const x = { file: f, info: null, status: "uploading" };
+      const rm = el("button", { type: "button", class: "icon-btn sm", title: "Remove", "aria-label": `Remove ${f.name}`, onclick: async () => {
+        atts.splice(atts.indexOf(x), 1);
+        x.node.remove();
+        if (x.info) api("DELETE", `/v1/chat/attachments/${seg(x.info.id)}`).catch(() => {});
+      } }, icon("x"));
+      x.node = el("div", { class: "att-chip uploading" }, icon(f.type === "application/pdf" ? "file" : "layers"),
+        el("span", { class: "att-name", text: f.name }), el("span", { class: "muted sm", text: fmtSize(f.size) }), rm);
+      atts.push(x);
+      attRow.append(x.node);
+      try {
+        x.info = await api("POST", `/v1/chat/attachments?name=${seg(f.name.replace(/[\\/]/g, "_").slice(0, 200) || "file")}`, f);
+        x.status = "ready";
+        x.node.classList.remove("uploading");
+      } catch (e) {
+        x.status = "error";
+        x.node.classList.replace("uploading", "bad");
+        toast(`${f.name}: ${errorText(e)}`, "error");
+      }
+    }
+  };
+  fileInput.addEventListener("change", () => { addFiles([...fileInput.files]); fileInput.value = ""; });
+
+  const f = el("form", { class: "composer chat-composer", onsubmit: async (ev) => {
+    ev.preventDefault();
+    if (busy) return;
+    const text = input.value;
+    if (!text.trim() && !atts.length) return;
+    if (atts.some((x) => x.status === "uploading")) { toast("Wait for the files to upload"); return; }
+    if (atts.some((x) => x.status === "error")) { toast("Remove the files that failed to upload", "error"); return; }
+    const ok = await opts.onSend({ text, attachments: atts.map((x) => x.info.id), model: model && model.alias, effort });
+    if (ok !== false) {
+      input.value = "";
+      grow();
+      atts.splice(0);
+      attRow.replaceChildren();
+    }
+  } },
+  el("div", { class: "composer-box" }, attRow, input,
+    el("div", { class: "composer-bar" },
+      el("div", { class: "composer-tools" }, attachBtn, fileInput, modelSel, effortSel),
+      el("div", { class: "composer-tools" }, stopBtn, sendBtn))));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); }
+  });
+  input.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData ? e.clipboardData.files : [])];
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  f.addEventListener("dragover", (e) => { e.preventDefault(); f.classList.add("drop"); });
+  f.addEventListener("dragleave", () => f.classList.remove("drop"));
+  f.addEventListener("drop", (e) => { e.preventDefault(); f.classList.remove("drop"); addFiles([...e.dataTransfer.files]); });
+  refreshTools();
+  return {
+    node: f,
+    focus: () => input.focus(),
+    setText: (t) => { input.value = t; grow(); },
+    setBusy: (b) => { busy = b; refreshTools(); },
+    model: () => model && model.alias,
+  };
+}
+
+const kindOf = (mt) => (ATTACH_TYPES.image.includes(mt) ? "image" : ATTACH_TYPES.pdf.includes(mt) ? "pdf" : "");
+
+// ---------- new chat ----------
+
+route(/^#\/chat$/, async (_, q) => {
+  const [models, settings, projects] = await Promise.all([loadModels(), loadSettings(), api("GET", "/v1/chat/projects").catch(() => [])]);
+  let projectId = q.get("project") || "";
+  if (projectId && !projects.some((p) => p.id === projectId)) projectId = "";
+  const projectSel = el("select", { class: "chip-select", "aria-label": "Project" },
+    el("option", { value: "", text: "No project" }), projects.map((p) => el("option", { value: p.id, text: p.name })));
+  projectSel.value = projectId;
+  const lastModel = (state.prefs.chat && state.prefs.chat.model) || "";
+  const box = composer({ models, settings, model: lastModel, placeholder: "How can I help you today?",
+    onModel: (m) => setPref("chat", { ...(state.prefs.chat || {}), model: m }),
+    onSend: async (msg) => {
+      if (!canCreate()) return false;
+      try {
+        const c = await api("POST", "/v1/chats", { project_id: projectSel.value, model: msg.model || "" });
+        pending = { chatId: c.id, body: { text: msg.text, attachments: msg.attachments, model: msg.model, effort: msg.effort, parent_id: "" } };
+        go(`#/chat/c/${seg(c.id)}`);
+        return true;
+      } catch (e) { toast(errorText(e), "error"); return false; }
+    } });
+  const proj = projects.find((p) => p.id === projectId);
+  setMain(page("", [helpLink("chat")],
+    el("div", { class: "chat-hero" },
+      el("h1", { class: "chat-greeting" }, el("span", { class: "logo" }, icon("sparkle")), el("span", { text: greeting() })),
+      proj ? el("p", { class: "muted" }, "In project ", el("a", { href: `#/chat/projects/${seg(proj.id)}`, text: proj.name })) : null,
+      canCreate() ? box.node : el("p", { class: "muted", text: "Your role can read chats but not start them." }),
+      el("div", { class: "composer-chips" }, el("span", { class: "chip static" }, icon("folder"), projectSel)),
+      models.length ? null : el("p", { class: "error", text: "No model is available to you. Ask an administrator." }))));
+  box.focus();
+});
+
+// ---------- one chat ----------
+
+// thread works out the branch shown: the path from the root to the leaf,
+// and each message's siblings (its other versions).
+function thread(messages, leaf) {
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  const kids = new Map();
+  for (const m of messages) {
+    if (!kids.has(m.parent_id)) kids.set(m.parent_id, []);
+    kids.get(m.parent_id).push(m);
+  }
+  let cur = byId.get(leaf);
+  if (!cur && messages.length) {
+    cur = messages[0];
+    while (kids.has(cur.id)) { const k = kids.get(cur.id); cur = k[k.length - 1]; }
+  }
+  const path = [];
+  for (let n = 0; cur && n <= messages.length; n++) { path.unshift(cur); cur = byId.get(cur.parent_id); }
+  const siblings = (m) => (kids.get(m.parent_id) || []).filter((x) => x.role === m.role);
+  return { path, siblings };
+}
+
+function messageText(m) {
+  return m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n\n");
+}
+
+const hostOf = (u) => { try { return new URL(u).host; } catch (_) { return u; } };
+
+route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
+  const base = `/v1/chats/${seg(id)}`;
+  const [detail, models, settings] = await Promise.all([api("GET", base), loadModels(), loadSettings()]);
+  let chat = detail.chat;
+  let messages = detail.messages;
+  let streaming = false; // this page is writing an answer
+  let liveId = null;
+  let alive = true;
+
+  const titleEl = el("span", { class: "session-title", title: "Rename (double-click)" });
+  const projectEl = el("span", { class: "chat-project" });
+  const setTitle = () => {
+    titleEl.textContent = chat.title || "New chat";
+    document.title = `${chat.title || "New chat"} · Open Harness`;
+  };
+  setTitle();
+  const showProject = async () => {
+    projectEl.replaceChildren();
+    if (!chat.project_id) return;
+    try {
+      const p = (await api("GET", `/v1/chat/projects/${seg(chat.project_id)}`)).project;
+      projectEl.append(el("a", { href: `#/chat/projects/${seg(p.id)}`, class: "crumb" }, icon("folder"), el("span", { text: p.name })), el("span", { class: "crumb", text: "/" }));
+    } catch (_) { /* project gone */ }
+  };
+  showProject();
+
+  const rename = async () => {
+    if (!canCreate()) return;
+    const t = await modal("Rename chat", (close) => form({}, async (f) => close(f.elements.t.value),
+      field("Title", el("input", { name: "t", value: chat.title || "", maxlength: 120, autofocus: true })),
+      el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: "Save" }))));
+    if (t === undefined) return;
+    try { chat = await api("PATCH", base, { title: t }); setTitle(); refreshRecents(); } catch (e) { toast(errorText(e), "error"); }
+  };
+  titleEl.addEventListener("dblclick", rename);
+  const moveToProject = async () => {
+    const projects = await api("GET", "/v1/chat/projects");
+    const pid = await modal("Move to project", (close) => {
+      const sel = el("select", { name: "p" }, el("option", { value: "", text: "No project" }), projects.map((p) => el("option", { value: p.id, text: p.name })));
+      sel.value = chat.project_id || "";
+      return form({}, async () => close(sel.value), field("Project", sel),
+        el("p", { class: "hint", text: "The project's instructions and files are used from the next answer on." }),
+        el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: "Move" })));
+    });
+    if (pid === undefined) return;
+    try { chat = await api("PATCH", base, { project_id: pid }); showProject(); } catch (e) { toast(errorText(e), "error"); }
+  };
+  const moreBtn = el("button", { type: "button", class: "icon-btn", hidden: !canCreate(), title: "Chat options", "aria-label": "Chat options", "aria-haspopup": "menu" }, icon("more"));
+  moreBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const items = [{ label: "Rename", icon: "edit", onclick: rename }, { label: "Move to project", icon: "folder", onclick: moveToProject },
+      "-", { label: "Delete", icon: "trash", danger: true, onclick: async () => {
+        if (!await confirmDialog("Delete chat", `Delete "${chat.title || "New chat"}" and its messages? This can't be undone.`, "Delete", true)) return;
+        try { await api("DELETE", base); refreshRecents(); go("#/chat"); } catch (e) { toast(errorText(e), "error"); }
+      } }];
+    if (canCreate()) menu(moreBtn, items);
+  });
+
+  const list = el("div", { class: "chat-thread", role: "log", "aria-live": "polite", "aria-relevant": "additions" });
+  const scroller = el("div", { class: "scroller" }, list);
+  const atBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+  const nodes = new Map();
+
+  const box = composer({ models, settings, model: chat.model, placeholder: "Reply…",
+    onModel: (m) => setPref("chat", { ...(state.prefs.chat || {}), model: m }),
+    onSend: (msg) => {
+      const { path } = thread(messages, chat.current_leaf);
+      const last = path[path.length - 1];
+      if (last && last.role === "user") {
+        toast("The last message has no answer: regenerate it, or edit it", "error");
+        return false;
+      }
+      return send(`${base}/messages`, { ...msg, parent_id: last ? last.id : "" });
+    },
+    onStop: () => api("POST", `${base}/stop`).catch((e) => toast(errorText(e), "error")) });
+
+  // ---------- rendering ----------
+
+  const versionNav = (m, sibs) => {
+    if (sibs.length < 2) return null;
+    const i = sibs.findIndex((x) => x.id === m.id);
+    const pick = async (j) => {
+      if (streaming || chat.running) return;
+      try { const r = await api("POST", `${base}/leaf`, { message_id: sibs[j].id }); chat.current_leaf = r.current_leaf; draw(); } catch (e) { toast(errorText(e), "error"); }
+    };
+    return el("span", { class: "versions" },
+      el("button", { type: "button", class: "icon-btn sm", "aria-label": "Previous version", title: "Previous version", disabled: i <= 0, onclick: () => pick(i - 1) }, icon("left")),
+      el("span", { class: "muted sm", text: `${i + 1} / ${sibs.length}` }),
+      el("button", { type: "button", class: "icon-btn sm", "aria-label": "Next version", title: "Next version", disabled: i >= sibs.length - 1, onclick: () => pick(i + 1) }, icon("right")));
+  };
+
+  const attachmentsOf = (m) => m.attachments.length ? el("div", { class: "msg-atts" }, m.attachments.map((a) => {
+    const href = `/v1/chat/attachments/${seg(a.id)}`;
+    if (a.media_type.startsWith("image/")) {
+      return el("a", { href, target: "_blank", rel: "noopener", class: "att-img-link", title: a.name },
+        el("img", { src: href, alt: a.name, class: "att-img", loading: "lazy" }));
+    }
+    return el("a", { href, class: "att-chip", title: `Download ${a.name}` }, icon("file"), el("span", { class: "att-name", text: a.name }), el("span", { class: "muted sm", text: fmtSize(a.size) }));
+  })) : null;
+
+  const toolNode = (p, m, isLast) => {
+    if (p.name === "web_fetch") {
+      if (p.status === "blocked") {
+        const allow = isLast && !streaming && !chat.running && canCreate() ? el("button", { type: "button", class: "btn sm primary", onclick: () => {
+          send(`${base}/messages`, { text: `You may read this page: ${p.url}`, parent_id: m.id, model: box.model() });
+        } }, icon("check"), el("span", { text: "Allow and continue" })) : null;
+        return el("div", { class: "tool-card blocked" }, icon("globe"),
+          el("div", { class: "tool-body" }, el("div", {}, "Wants to read ", extLink(p.url, hostOf(p.url))),
+            el("div", { class: "muted sm", text: "Pages are only read when you give the link, so the model can't send your chat to a site of its choosing." })), allow);
+      }
+      const label = p.status === "running" ? "Reading" : p.status === "error" ? "Couldn't read" : "Read";
+      return el("div", { class: `tool-line ${p.status}` }, icon("globe"), el("span", { text: `${label} ` }), extLink(p.url, hostOf(p.url)),
+        p.detail ? el("span", { class: "muted", text: p.status === "error" ? ` — ${p.detail}` : ` — ${p.detail}` }) : null);
+    }
+    if (p.name === "memory_save") {
+      const label = p.status === "done" ? "Saved to memory" : p.status === "running" ? "Saving to memory" : "Memory not saved";
+      return el("div", { class: `tool-line ${p.status}` }, icon("brain"), el("a", { href: "#/chat/memory", text: label }),
+        el("span", { class: "muted", text: `: “${p.content || ""}”${p.status === "error" && p.detail ? ` (${p.detail})` : ""}` }));
+    }
+    if (p.name === "memory_delete") {
+      return el("div", { class: `tool-line ${p.status}` }, icon("brain"), el("a", { href: "#/chat/memory", text: p.status === "done" ? "Removed a memory" : "Memory not removed" }),
+        p.status === "error" && p.detail ? el("span", { class: "muted", text: ` (${p.detail})` }) : null);
+    }
+    return el("div", { class: `tool-line ${p.status}` }, icon("plug"), el("span", { text: p.name }));
+  };
+
+  const renderMessage = (m, sibs, isLast) => {
+    if (m.role === "user") {
+      const text = messageText(m);
+      const bubble = el("div", { class: "bubble" }, attachmentsOf(m), text ? el("div", { class: "text", text }) : null);
+      const edit = () => {
+        const ta = el("textarea", { class: "edit-input", value: text, rows: Math.min(12, text.split("\n").length + 1), "aria-label": "Edit message" });
+        const save = form({ class: "edit-form" }, async () => {
+          if (!ta.value.trim()) return;
+          await send(`${base}/messages`, { text: ta.value, parent_id: m.parent_id, model: box.model() });
+        }, ta, m.attachments.length ? el("p", { class: "hint", text: "Attached files aren't sent again with the edited message." }) : null,
+        el("div", { class: "actions" },
+          el("button", { type: "button", class: "btn ghost sm", text: "Cancel", onclick: () => draw() }),
+          el("button", { type: "submit", class: "btn primary sm", text: "Send" })));
+        node.replaceChildren(save);
+        ta.focus();
+      };
+      const busy = streaming || chat.running;
+      const node = el("div", { class: "msg user", "data-id": m.id }, bubble,
+        el("div", { class: "msg-actions" }, versionNav(m, sibs),
+          el("button", { type: "button", class: "icon-btn sm", title: "Copy", "aria-label": "Copy message", onclick: () => copyText(text) }, icon("copy")),
+          canCreate() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Edit", "aria-label": "Edit message", onclick: edit }, icon("edit")) : null));
+      return node;
+    }
+    const body = el("div", { class: "answer" });
+    for (const p of m.parts) {
+      if (p.type === "text") body.append(markdown(p.text));
+      else if (p.type === "thinking") {
+        body.append(el("details", { class: "thinking" }, el("summary", { text: m.status === "streaming" && p === m.parts[m.parts.length - 1] ? "Thinking…" : "Thought process" }),
+          el("div", { class: "thinking-text", text: p.text })));
+      } else if (p.type === "tool") body.append(toolNode(p, m, isLast));
+    }
+    if (m.status === "streaming" && !m.parts.some((p) => p.type === "text")) body.append(el("div", { class: "typing", "aria-label": "Writing" }, el("span"), el("span"), el("span")));
+    if (m.status === "stopped") body.append(el("p", { class: "muted sm", text: "Stopped." }));
+    if (m.status === "error") body.append(el("p", { class: "error", text: m.error || "The answer failed." }));
+    const busy = streaming || chat.running;
+    const text = messageText(m);
+    return el("div", { class: "msg assistant", "data-id": m.id }, body,
+      m.status === "streaming" ? null : el("div", { class: "msg-actions" }, versionNav(m, sibs),
+        text ? el("button", { type: "button", class: "icon-btn sm", title: "Copy", "aria-label": "Copy answer", onclick: () => copyText(text) }, icon("copy")) : null,
+        canCreate() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Regenerate", "aria-label": "Regenerate answer", onclick: () => {
+          send(`${base}/regenerate`, { message_id: m.parent_id, model: box.model() });
+        } }, icon("refresh")) : null,
+        el("span", { class: "msg-meta", text: [m.model, m.output_tokens ? `${m.input_tokens + m.output_tokens} tokens` : ""].filter(Boolean).join(" · ") })));
+  };
+
+  const draw = () => {
+    const stick = atBottom();
+    const { path, siblings } = thread(messages, chat.current_leaf);
+    nodes.clear();
+    const items = path.map((m, i) => {
+      const n = renderMessage(m, siblings(m), i === path.length - 1);
+      nodes.set(m.id, n);
+      return n;
+    });
+    const last = path[path.length - 1];
+    if (last && last.role === "user" && !streaming && !chat.running && canCreate()) {
+      items.push(el("div", { class: "msg assistant" }, el("p", { class: "muted", text: "This message has no answer yet." }),
+        el("button", { type: "button", class: "btn sm", onclick: () => send(`${base}/regenerate`, { message_id: last.id, model: box.model() }) }, icon("refresh"), el("span", { text: "Answer it" }))));
+    }
+    if (!path.length) items.push(emptyState("chat", "Start the conversation", "Send a message below."));
+    list.replaceChildren(...items);
+    box.setBusy(streaming || chat.running);
+    if (stick) scroller.scrollTop = scroller.scrollHeight;
+  };
+
+  // redraw just the live answer, at most once a frame.
+  let frame = 0;
+  const drawLive = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const m = messages.find((x) => x.id === liveId);
+      const old = m && nodes.get(m.id);
+      if (!old) { draw(); return; }
+      const stick = atBottom();
+      const { siblings } = thread(messages, chat.current_leaf);
+      const n = renderMessage(m, siblings(m), true);
+      old.replaceWith(n);
+      nodes.set(m.id, n);
+      if (stick) scroller.scrollTop = scroller.scrollHeight;
+    });
+  };
+
+  // ---------- sending ----------
+
+  async function send(path, body) {
+    if (streaming) return false;
+    streaming = true;
+    box.setBusy(true);
+    let ok = true;
+    try {
+      await streamPost(path, body, (ev, data) => {
+        if (!alive) return;
+        if (ev === "user") {
+          messages.push(data);
+          chat.current_leaf = data.id;
+          draw();
+        } else if (ev === "chat") {
+          const titled = data.title !== chat.title;
+          chat = { ...chat, ...data, running: true };
+          setTitle();
+          if (titled) refreshRecents();
+        } else if (ev === "start") {
+          messages.push(data);
+          liveId = data.id;
+          chat.current_leaf = data.id;
+          draw();
+        } else if (ev === "delta") {
+          const m = messages.find((x) => x.id === liveId);
+          if (!m) return;
+          if (data.reset) {
+            while (m.parts.length && m.parts[m.parts.length - 1].type !== "tool") m.parts.pop();
+          } else {
+            const type = data.thinking !== undefined ? "thinking" : "text";
+            const last = m.parts[m.parts.length - 1];
+            if (last && last.type === type) last.text += data.thinking ?? data.text;
+            else m.parts.push({ type, text: data.thinking ?? data.text });
+          }
+          drawLive();
+        } else if (ev === "tool") {
+          const m = messages.find((x) => x.id === liveId);
+          if (!m) return;
+          const i = m.parts.findIndex((p) => p.type === "tool" && p.tool_id === data.tool_id);
+          if (i >= 0) m.parts[i] = data; else m.parts.push(data);
+          drawLive();
+        } else if (ev === "done") {
+          const i = messages.findIndex((x) => x.id === data.id);
+          if (i >= 0) messages[i] = { ...data, attachments: messages[i].attachments }; else messages.push(data);
+          liveId = null;
+        } else if (ev === "error") {
+          ok = false;
+          toast(data.error || "The answer failed", "error");
+        }
+      });
+    } catch (e) {
+      ok = false;
+      toast(errorText(e), "error");
+    } finally {
+      streaming = false;
+      chat.running = false;
+      if (alive) {
+        try { const d = await api("GET", base); chat = d.chat; messages = d.messages; } catch (_) { /* keep local */ }
+        draw();
+        refreshRecents();
+      }
+    }
+    return ok;
+  }
+
+  // Another tab or device may be writing an answer: follow it until done.
+  const follow = async () => {
+    while (alive && chat.running && !streaming) {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!alive || streaming) return;
+      try { const d = await api("GET", base); chat = d.chat; messages = d.messages; draw(); } catch (_) { return; }
+    }
+  };
+
+  setMain(el("div", { class: "session chat-page" },
+    el("div", { class: "session-main" },
+      el("header", { class: "session-head" }, leftToggle(), el("div", { class: "session-heading" }, projectEl, titleEl),
+        el("div", { class: "page-actions" }, helpLink("chat"), moreBtn)),
+      scroller,
+      el("div", { class: "composer-wrap" }, canCreate() ? box.node : el("p", { class: "muted center", text: "Your role can read chats but not write in them." })))));
+  // setMain ran the previous view's cleanup; register this one's now.
+  state.cleanup.push(() => { alive = false; document.title = "Open Harness"; });
+  document.getElementById("app").dataset.view = "chat";
+  draw();
+  scroller.scrollTop = scroller.scrollHeight;
+  if (pending && pending.chatId === id) {
+    const p = pending;
+    pending = null;
+    send(`${base}/messages`, p.body);
+  } else if (chat.running) {
+    follow();
+  }
+  box.focus();
+});
+
+// ---------- all chats ----------
+
+route(/^#\/chat\/all$/, async () => {
+  const [chats, projects] = await Promise.all([api("GET", "/v1/chats"), api("GET", "/v1/chat/projects").catch(() => [])]);
+  const pname = new Map(projects.map((p) => [p.id, p.name]));
+  const q = el("input", { type: "search", placeholder: "Search your chats", "aria-label": "Search chats", class: "search-input" });
+  const body = el("div", { class: "list" });
+  const show = () => {
+    const needle = q.value.trim().toLowerCase();
+    const rows = chats.filter((c) => !needle || (c.title || "").toLowerCase().includes(needle));
+    body.replaceChildren(...rows.map((c) => el("a", { href: `#/chat/c/${seg(c.id)}`, class: "row-link" },
+      el("div", { class: "row-main" }, el("div", { class: "row-title", text: c.title || "New chat" }),
+        el("div", { class: "row-sub", text: [c.project_id ? pname.get(c.project_id) : "", `Last message ${relTime(c.updated_at)}`].filter(Boolean).join(" · ") })),
+      c.running ? el("span", { class: "dot running", title: "Writing an answer" }) : null)));
+    if (!rows.length) body.append(emptyState("chat", needle ? "No chats match" : "No chats yet", needle ? "" : "Start one from New chat.",
+      needle || !canCreate() ? null : el("a", { href: "#/chat", class: "btn primary", text: "New chat" })));
+  };
+  q.addEventListener("input", show);
+  show();
+  setMain(page("Chats", [helpLink("chat-history"), canCreate() ? el("a", { href: "#/chat", class: "btn primary" }, icon("plus"), el("span", { text: "New chat" })) : null],
+    el("p", { class: "muted", text: `${chats.length} chat${chats.length === 1 ? "" : "s"}. Titles are searched here; open a chat to read it.` }), q, body));
+  q.focus();
+});

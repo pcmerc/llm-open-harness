@@ -25,12 +25,12 @@
    "title": "Left sidebar and menu",
    "blocks": [
     {
-     "p": "The left sidebar holds the menu, your recent sessions and your account menu."
+     "p": "The left sidebar holds the menu, your recent sessions or chats, and your account menu. The top bar has the sidebar button, the name of the harness you are in (**Code** or **Chat**) and, when chat is on, a switch with two icons: the speech bubble opens **Chat**, the **</>** icon opens **Code**. The highlighted icon is the one you are in. The same model can be used in both; Code runs an agent that works on files in a sandbox, Chat is a conversation."
     },
     {
      "table": {
       "head": [
-       "Item",
+       "Item (Code)",
        "What it does"
       ],
       "rows": [
@@ -64,6 +64,35 @@
        ]
       ]
      }
+    },
+    {
+     "table": {
+      "head": [
+       "Item (Chat)",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "New chat",
+        "Start a conversation, optionally in a chat project."
+       ],
+       [
+        "Chats",
+        "Every chat, with a search by title."
+       ],
+       [
+        "Projects",
+        "Chat projects: shared instructions and knowledge files for a group of chats. Separate from coding projects."
+       ],
+       [
+        "Memory",
+        "What the model remembers about you across chats. See, edit, add or delete memories, or turn memory off."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Switching keeps your place: going back to Code reopens the session you left, and going back to Chat reopens the chat you left. Pages such as Help, API keys and Admin belong to neither and keep the current mode. Ctrl+Shift+1 switches to Chat, Ctrl+Shift+2 to Code. When an administrator turns chat off, the switch is hidden and chat pages open Code."
     },
     {
      "h": "Choosing which menu items are visible"
@@ -294,6 +323,128 @@
     },
     {
      "p": "What the current or last run is doing: each tool call with its status (running, done, failed), how long it took and its output, plus verify command results. Newest first."
+    }
+   ]
+  },
+  {
+   "id": "chat",
+   "title": "Chat",
+   "blocks": [
+    {
+     "p": "Chat is a conversation with a model, without a sandbox or workspace. Open it with the speech-bubble icon at the top of the sidebar, then type in the message box. The chat is created and titled from your first message."
+    },
+    {
+     "table": {
+      "head": [
+       "Control",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "Paper clip",
+        "Attach images or PDFs, also by pasting or dropping them on the message box. Only file types the chosen model can read are offered; the button is greyed out for models that can't read attachments. Limits: the server's size per file and files per message."
+       ],
+       [
+        "Model",
+        "The model for the next answer. Your last choice is remembered. Models marked *(text only)* can't use tools, so they don't read web pages or save memories."
+       ],
+       [
+        "Effort",
+        "How hard a reasoning model thinks, for models that offer it."
+       ],
+       [
+        "Project",
+        "(New chat only) Put the chat in a chat project, so its instructions and files are used."
+       ],
+       [
+        "Send / Stop",
+        "Enter sends, Shift+Enter adds a line. While an answer is written the button stops it; what was written is kept."
+       ]
+      ]
+     }
+    },
+    {
+     "h": "Answers"
+    },
+    {
+     "p": "Answers are shown as they are written and formatted from Markdown: headings, lists, tables, quotes and code blocks with a **Copy** button. Images in answers are shown as links, never loaded, and links open in a new tab without telling the site where you came from. Hover a link to see its real address. A **Thought process** section shows a reasoning model's thinking."
+    },
+    {
+     "h": "Editing, regenerating and versions"
+    },
+    {
+     "p": "The pencil under your message edits it: the edited message and a new answer are added as a new version, and the earlier one is kept. The ↻ button under an answer writes a new answer to the same message. When a message or answer has several versions, **‹ 2 / 3 ›** arrows switch between them; the chat continues from the version shown."
+    },
+    {
+     "h": "Reading web pages"
+    },
+    {
+     "p": "When web reading is on and the model can use tools, it can read pages whose links you put in your messages (and pages on hosts an administrator allowed). Each page read is shown as **Read example.com**. If the model wants a page you didn't link, the chat shows the link with **Allow and continue**; clicking it lets the model read that page. This stops a page from tricking the model into sending your conversation somewhere else. Page text is treated as information, not instructions."
+    },
+    {
+     "h": "Memory"
+    },
+    {
+     "p": "With memory on, the model is given your saved memories in every chat, and a model that can use tools may save a new one when you share something worth keeping. Each save shows in the chat as **Saved to memory** with what was saved. Memories can't be saved or deleted in an answer after the model read a web page, and text that looks like a password or key is refused. Manage them under **Memory**."
+    },
+    {
+     "h": "Privacy"
+    },
+    {
+     "p": "Chats, attachments, chat projects and memories are only visible to you; administrators can't open them. They are encrypted at rest when the server has an encryption key. The ⋯ menu renames, moves or deletes a chat; deleting removes its messages and files."
+    }
+   ]
+  },
+  {
+   "id": "chat-history",
+   "title": "Chats list",
+   "blocks": [
+    {
+     "p": "**Chats** in the Chat sidebar lists all your chats, newest first, with their project and when the last message was written. Type in the search box to filter by title. A blue dot means an answer is being written. The sidebar also shows your recent chats; hover one and use its ⋯ menu to rename or delete it."
+    }
+   ]
+  },
+  {
+   "id": "chat-projects",
+   "title": "Chat projects",
+   "blocks": [
+    {
+     "p": "A chat project gives a group of chats shared instructions and knowledge files. Chat projects are separate from coding projects and visible only to you."
+    },
+    {
+     "table": {
+      "head": [
+       "Part",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "Instructions",
+        "Added to every chat in the project: tone, format, background."
+       ],
+       [
+        "Knowledge files",
+        "Text files (notes, docs, CSV, code) given to the model in every chat of the project. Limits: the server's number of files and total size per project."
+       ],
+       [
+        "Chats",
+        "The project's chats. **New chat** starts one in the project. Move an existing chat in with **Move to project** in its ⋯ menu."
+       ],
+       [
+        "Delete",
+        "Deletes the project and its files. Its chats are kept, outside any project."
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "chat-memory",
+   "title": "Chat memory",
+   "blocks": [
+    {
+     "p": "**Memory** in the Chat sidebar shows what the model remembers about you. **Use memory in chats** turns it on or off for you; turning it off keeps what's saved but stops using it and stops new saves. **Add** saves one yourself, the pencil edits one, the bin deletes one and **Delete all** clears everything. Each memory says when it was saved and links to the chat it came from. An administrator can turn memory off for everyone and limit how many memories you keep and how long each is."
     }
    ]
   },
@@ -617,6 +768,10 @@
       ],
       "rows": [
        [
+        "Ctrl+Shift+1 / Ctrl+Shift+2",
+        "Switch to Chat / Code"
+       ],
+       [
         "Ctrl+B / ⌘B",
         "Hide or show the left sidebar"
        ],
@@ -630,7 +785,7 @@
        ],
        [
         "Ctrl+K / ⌘K",
-        "Search"
+        "Search (in Code); all chats (in Chat)"
        ],
        [
         "Ctrl+Enter",
@@ -643,6 +798,10 @@
        [
         "Ctrl+Enter / ⌘↵",
         "Queue a message (in a session)"
+       ],
+       [
+        "Enter / Shift+Enter (in a chat)",
+        "Send / new line"
        ],
        [
         "Esc",

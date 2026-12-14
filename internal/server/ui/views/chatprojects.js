@@ -1,0 +1,98 @@
+// Chat projects: instructions and knowledge files shared by a group of
+// chats. Routes: #/chat/projects and #/chat/projects/{id}. Separate from
+// coding projects (#/projects).
+"use strict";
+
+import { el, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, relTime, fmtSize, emptyState } from "../lib.js";
+import { route, page, setMain, go, helpLink, canCreate, refreshRecents } from "../shell.js";
+
+async function editProject(p) {
+  return modal(p ? "Edit project" : "New project", (close) => form({}, async (f) => {
+    const body = { name: f.elements.name.value, description: f.elements.description.value, instructions: f.elements.instructions.value };
+    try { close(p ? await api("PATCH", `/v1/chat/projects/${seg(p.id)}`, body) : await api("POST", "/v1/chat/projects", body)); } catch (e) { toast(errorText(e), "error"); }
+  },
+  field("Name", el("input", { name: "name", value: p ? p.name : "", maxlength: 120, required: true, autofocus: true })),
+  field("Description", el("input", { name: "description", value: p ? p.description : "", maxlength: 500, placeholder: "What this project is for" })),
+  field("Instructions", el("textarea", { name: "instructions", value: p ? p.instructions : "", rows: 8, maxlength: 20000,
+    placeholder: "How the model should answer in this project's chats: tone, format, what to focus on." }),
+  "Added to every chat in the project."),
+  el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: p ? "Save" : "Create" }))));
+}
+
+route(/^#\/chat\/projects$/, async () => {
+  const projects = await api("GET", "/v1/chat/projects");
+  const add = canCreate() ? el("button", { type: "button", class: "btn primary", onclick: async () => {
+    const p = await editProject(null);
+    if (p) go(`#/chat/projects/${seg(p.id)}`);
+  } }, icon("plus"), el("span", { text: "New project" })) : null;
+  setMain(page("Chat projects", [helpLink("chat-projects"), add],
+    el("p", { class: "muted", text: "A project gives its chats shared instructions and knowledge files. Only you can see your projects." }),
+    projects.length ? el("div", { class: "card-grid" }, projects.map((p) => el("a", { href: `#/chat/projects/${seg(p.id)}`, class: "card project-card" },
+      el("div", { class: "card-title" }, icon("folder"), el("span", { text: p.name })),
+      p.description ? el("p", { class: "muted", text: p.description }) : null,
+      el("div", { class: "muted sm", text: `Updated ${relTime(p.updated_at)}` }))))
+      : emptyState("folder", "No projects yet", "Group chats that share instructions and reference files.")));
+});
+
+route(/^#\/chat\/projects\/([^/]+)$/, async ([id]) => {
+  const base = `/v1/chat/projects/${seg(id)}`;
+  let { project, files, chats } = await api("GET", base);
+  const limits = (await api("GET", "/v1/chat/settings")).project_limits;
+  const filesBox = el("div", { class: "list" });
+  const used = el("span", { class: "muted sm" });
+  const fileInput = el("input", { type: "file", multiple: true, hidden: true, accept: ".txt,.md,.markdown,.csv,.tsv,.json,.yaml,.yml,.xml,.html,.css,.js,.ts,.go,.py,.java,.c,.h,.cpp,.rs,.rb,.php,.sh,.sql,.toml,.ini,.log,text/*" });
+  const showFiles = () => {
+    const total = files.reduce((n, f) => n + f.size, 0);
+    used.textContent = `${files.length} of ${limits.max_files} files · ${fmtSize(total)} of ${fmtSize(limits.max_total_bytes)}`;
+    filesBox.replaceChildren(...files.map((f) => el("div", { class: "row-link" }, icon("file"),
+      el("div", { class: "row-main" }, el("div", { class: "row-title", text: f.name }), el("div", { class: "row-sub", text: `${fmtSize(f.size)} · added ${relTime(f.created_at)}` })),
+      canCreate() ? el("button", { type: "button", class: "icon-btn sm", title: "Remove", "aria-label": `Remove ${f.name}`, onclick: async () => {
+        if (!await confirmDialog("Remove file", `Remove ${f.name} from the project?`, "Remove", true)) return;
+        try { await api("DELETE", `${base}/files/${seg(f.id)}`); files = files.filter((x) => x.id !== f.id); showFiles(); } catch (e) { toast(errorText(e), "error"); }
+      } }, icon("trash")) : null)));
+    if (!files.length) filesBox.append(el("p", { class: "muted", text: "No files. Add text files (notes, docs, code) for the model to use in every chat here." }));
+  };
+  fileInput.addEventListener("change", async () => {
+    for (const f of [...fileInput.files]) {
+      try {
+        const added = await api("POST", `${base}/files?name=${seg(f.name.replace(/[\\/]/g, "_").slice(0, 200) || "file")}`, f);
+        files.push(added);
+        showFiles();
+      } catch (e) { toast(`${f.name}: ${errorText(e)}`, "error"); }
+    }
+    fileInput.value = "";
+  });
+  showFiles();
+
+  const info = el("div", { class: "card" });
+  const showInfo = () => info.replaceChildren(
+    el("h3", { text: "Instructions" }),
+    project.instructions ? el("p", { class: "pre-wrap", text: project.instructions }) : el("p", { class: "muted", text: "No instructions." }));
+  showInfo();
+  const title = el("span", { text: project.name });
+  const actions = [helpLink("chat-projects")];
+  if (canCreate()) {
+    actions.push(
+      el("button", { type: "button", class: "btn", onclick: async () => {
+        const p = await editProject(project);
+        if (p) { project = p; title.textContent = p.name; showInfo(); }
+      } }, icon("edit"), el("span", { text: "Edit" })),
+      el("button", { type: "button", class: "btn danger", onclick: async () => {
+        if (!await confirmDialog("Delete project", `Delete "${project.name}" and its files? Its chats are kept, without the project.`, "Delete", true)) return;
+        try { await api("DELETE", base); refreshRecents(); go("#/chat/projects"); } catch (e) { toast(errorText(e), "error"); }
+      } }, icon("trash"), el("span", { text: "Delete" })),
+      el("a", { href: `#/chat?project=${seg(project.id)}`, class: "btn primary" }, icon("plus"), el("span", { text: "New chat" })));
+  }
+  setMain(page("", actions,
+    el("p", {}, el("a", { href: "#/chat/projects", text: "Chat projects" })),
+    el("h1", { class: "page-title-inline" }, icon("folder"), title),
+    project.description ? el("p", { class: "muted", text: project.description }) : null,
+    info,
+    el("div", { class: "section-head" }, el("h3", { text: "Knowledge files" }), used,
+      canCreate() ? el("button", { type: "button", class: "btn sm", onclick: () => fileInput.click() }, icon("upload"), el("span", { text: "Add files" })) : null, fileInput),
+    filesBox,
+    el("h3", { text: "Chats" }),
+    chats.length ? el("div", { class: "list" }, chats.map((c) => el("a", { href: `#/chat/c/${seg(c.id)}`, class: "row-link" },
+      el("div", { class: "row-main" }, el("div", { class: "row-title", text: c.title || "New chat" }), el("div", { class: "row-sub", text: relTime(c.updated_at) })))))
+      : el("p", { class: "muted", text: "No chats in this project yet." })));
+});

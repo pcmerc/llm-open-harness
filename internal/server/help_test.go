@@ -6,6 +6,7 @@ package server
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"reflect"
 	"regexp"
@@ -210,8 +211,8 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	nav := regexp.MustCompile(`\{ id: "([a-z]+)", label: "[^"]+", icon: "[a-z]+", href: "[^"]+", help: "([a-z-]+)"(?:, badge: "[A-Za-z]+")? \}`).FindAllStringSubmatch(string(shell), -1)
-	if len(nav) != 7 {
-		t.Fatalf("expected 7 sidebar items in shell.js, found %d", len(nav))
+	if len(nav) != 11 { // 7 Code items, 4 Chat items
+		t.Fatalf("expected 11 sidebar items in shell.js, found %d", len(nav))
 	}
 	for _, n := range nav {
 		if !user[n[2]] {
@@ -220,8 +221,11 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 	}
 
 	files, _ := regexp.Compile(`helpLink\("([a-z-]+)"(, true)?\)`)
-	for _, f := range []string{"ui/shell.js", "ui/views/account.js", "ui/views/new.js", "ui/views/session.js", "ui/views/search.js",
-		"ui/views/projects.js", "ui/views/library.js", "ui/views/plugins.js", "ui/views/scheduled.js", "ui/views/explore.js"} {
+	views, err := fs.Glob(uiFiles, "ui/views/*.js")
+	if err != nil || len(views) < 13 {
+		t.Fatalf("found %d views: %v", len(views), err)
+	}
+	for _, f := range append([]string{"ui/shell.js", "ui/lib.js"}, views...) {
 		src, err := uiFiles.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -234,7 +238,8 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 			}
 		}
 	}
-	for _, must := range []string{"panels", "activity-panel", "side-panel", "share", "sidebar", "shortcuts", "cli", "roles"} {
+	for _, must := range []string{"panels", "activity-panel", "side-panel", "share", "sidebar", "shortcuts", "cli", "roles",
+		"chat", "chat-history", "chat-projects", "chat-memory"} {
 		if !user[must] {
 			t.Errorf("user help is missing section %q", must)
 		}
