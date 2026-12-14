@@ -61,6 +61,13 @@ jobs:
           test -n "$HARNESS_TEST_KUBE_API"
           go test -count=1 -v -run TestKubernetesE2E ./internal/sandbox/ | tee "$RUNNER_TEMP/e2e.log"
           ! grep -q -- '--- SKIP' "$RUNNER_TEMP/e2e.log"
+      - name: Cluster diagnostics
+        if: failure()
+        run: |
+          kubectl get nodes -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          kubectl get pods,pvc -A -o wide || true
+          docker exec olh-e2e-control-plane crictl images || true
       # Deploy deploy/kubernetes/harness into the same cluster (restricted
       # Pod Security, NetworkPolicies) with a test overlay: a local image,
       # SQLite, an RWO volume (kind has no RWX storage) and a dummy provider.
