@@ -13,10 +13,12 @@ function subject(name, input) {
   let v = input;
   if (typeof v === "string") { try { v = JSON.parse(v); } catch (_) { return ""; } }
   if (!v || typeof v !== "object") return "";
+  if (name === SUBAGENT_TOOL) return `${v.agent || "subagent"}: ${String(v.description || "").slice(0, 120)}`;
   return String(v.command || v.path || v.url || v.pattern || v.query || "").split("\n")[0].slice(0, 120);
 }
 
 const PLAN_TOOL = "update_plan";
+const SUBAGENT_TOOL = "run_subagent";
 
 // Tool kinds for grouped summaries ("Read 2 files, ran 3 commands").
 const KINDS = {
@@ -27,6 +29,7 @@ const KINDS = {
   list_dir: ["listed", "folder", "folders"],
   search_files: ["searched", "time", "times"],
   http_fetch: ["fetched", "page", "pages"],
+  run_subagent: ["ran", "subagent", "subagents"],
 };
 function groupLabel(calls) {
   const order = [];
@@ -62,6 +65,7 @@ function activityFor(name, input) {
     case "list_dir": case "search_files": return "Searching the workspace";
     case "http_fetch": return `Fetching ${s}`;
     case PLAN_TOOL: return "Updating the plan";
+    case SUBAGENT_TOOL: return `Subagent ${s}`;
     default: return `Using ${name}`;
   }
 }
@@ -200,16 +204,54 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   function toolChip(id, name, input) {
     const out = el("pre", { class: "tool-out", hidden: true });
     const st = el("span", { class: "tool-state running", title: "Running" });
-    const box = el("details", { class: "tool" },
-      el("summary", {}, st, el("code", { class: "tool-name", text: name }), el("span", { class: "tool-subj", text: subject(name, input) })),
-      el("div", { class: "tool-body" }, el("div", { class: "label sm", text: "Input" }), el("pre", { text: pretty(typeof input === "string" ? safeParse(input) : input) }), out));
+    const parsed = typeof input === "string" ? safeParse(input) : input;
+    // A subagent's own tool calls are listed inside its call.
+    const sub = name === SUBAGENT_TOOL ? el("div", { class: "sub-steps" }) : null;
+    const subInfo = name === SUBAGENT_TOOL ? el("span", { class: "muted sm sub-info" }) : null;
+    const inputView = name === SUBAGENT_TOOL && parsed && parsed.task
+      ? el("div", {}, el("div", { class: "label sm", text: "Task" }), el("pre", { text: String(parsed.task) }))
+      : el("div", {}, el("div", { class: "label sm", text: "Input" }), el("pre", { text: pretty(parsed) }));
+    const box = el("details", { class: `tool${sub ? " subagent" : ""}` },
+      el("summary", {}, st, el("code", { class: "tool-name", text: sub ? "subagent" : name }), el("span", { class: "tool-subj", text: subject(name, input) }), subInfo),
+      el("div", { class: "tool-body" }, inputView, sub ? el("div", { class: "label sm", text: "Steps" }) : null, sub, out));
     const g = currentGroup();
-    const chip = { box, out, st, group: g };
+    const chip = { box, out, st, group: g, sub, subInfo, steps: new Map() };
     g.calls.push({ name, subject: subject(name, input), chip });
     g.body.append(box);
     paintGroup(g);
     if (id) toolChips.set(id, chip);
     return chip;
+  }
+  // Subagent progress, from live or stored events (agent_id is the
+  // run_subagent call).
+  function subEvent(type, d) {
+    const c = toolChips.get(d.agent_id);
+    if (!c || !c.sub) return;
+    if (type === "subagent_started") {
+      c.subInfo.textContent = ` · ${d.model}${d.read_only ? " · read-only" : ""}`;
+      return;
+    }
+    if (type === "subagent_finished") {
+      c.subInfo.textContent += ` · ${d.status} · ${d.steps} step${d.steps === 1 ? "" : "s"} · ${fmtNum((d.input_tokens || 0) + (d.output_tokens || 0))} tokens`;
+      if (!c.sub.childElementCount) c.sub.append(el("p", { class: "muted sm", text: "No tool calls." }));
+      return;
+    }
+    let step = c.steps.get(d.tool_use_id);
+    if (!step) {
+      const st = el("span", { class: "tool-state running", title: "Running" });
+      const out = el("pre", { class: "tool-out", hidden: true });
+      const row = el("details", { class: "sub-step" }, el("summary", {}, st, el("code", { class: "tool-name", text: d.tool }), el("span", { class: "tool-subj", text: subject(d.tool, d.input) })),
+        el("div", { class: "tool-body" }, el("pre", { text: pretty(typeof d.input === "string" ? safeParse(d.input) : d.input || {}) }), out));
+      step = { st, out };
+      c.steps.set(d.tool_use_id, step);
+      c.sub.append(row);
+    }
+    if (type === "tool_result") {
+      step.st.className = `tool-state ${d.is_error ? "err" : "ok"}`;
+      step.st.title = d.is_error ? "Failed" : "Done";
+      step.out.hidden = false;
+      step.out.textContent = d.output || "(no output)";
+    }
   }
   function finishTool(id, output, isError, name) {
     if (planCalls.has(id)) return;
@@ -327,7 +369,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
       removeApproval(a.id);
     };
     const card = el("div", { class: "approval", role: "alert" },
-      el("div", { class: "approval-head" }, icon("shield"), el("strong", { text: `Approve ${a.tool}?` }), el("span", { class: "muted sm", text: subject(a.tool, a.input) })),
+      el("div", { class: "approval-head" }, icon("shield"), el("strong", { text: `Approve ${a.tool}${a.agent ? " (subagent)" : ""}?` }), el("span", { class: "muted sm", text: subject(a.tool, a.input) })),
       el("pre", { text: pretty(a.input) }),
       canRun ? el("div", { class: "approval-actions" }, reason,
         el("button", { type: "button", class: "btn danger-ghost", text: "Deny", onclick: () => decide("deny") }),
@@ -579,6 +621,11 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     let page;
     try { page = await api("GET", `${base}/events?after=${last}`); } catch (_) { break; }
     for (const e of page) {
+      if (e.type === "subagent_started" || e.type === "subagent_finished" || ((e.type === "tool_call" || e.type === "tool_result") && /"agent_id"/.test(typeof e.data === "string" ? e.data : JSON.stringify(e.data)))) {
+        let d = {};
+        try { d = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch (_) { /* skip */ }
+        if (d.agent_id) subEvent(e.type, d);
+      }
       if (e.type === "run_started") { runEvents = []; finished = null; runStart = new Date(e.created_at).getTime(); }
       if (e.type === "run_finished") finished = e;
       runEvents.push(e);
@@ -649,8 +696,14 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
       ctxCard.setUsage(d.usage);
     }
   });
-  on("tool_call", (d) => { setActivity(activityFor(d.tool, d.input)); if (d.tool !== PLAN_TOOL) outCard.toolCall(d); });
+  on("tool_call", (d) => {
+    if (d.agent_id) { setActivity(`Subagent: ${activityFor(d.tool, d.input)}`); stick(() => subEvent("tool_call", d)); outCard.toolCall(d); return; }
+    setActivity(activityFor(d.tool, d.input)); if (d.tool !== PLAN_TOOL) outCard.toolCall(d);
+  });
+  on("subagent_started", (d) => subEvent("subagent_started", d));
+  on("subagent_finished", (d) => subEvent("subagent_finished", d));
   on("tool_result", (d) => {
+    if (d.agent_id) { stick(() => subEvent("tool_result", d)); outCard.toolResult(d); refreshAfterTools(); return; }
     setActivity("Thinking");
     if (d.tool === PLAN_TOOL) return;
     stick(() => finishTool(d.tool_use_id, d.output, d.is_error, d.tool));
@@ -666,7 +719,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   });
   on("plan_updated", (d) => { plan = d.steps || []; stick(paintPlan); });
   on("queue_changed", () => loadQueue());
-  on("approval_requested", (d) => { setStatus("waiting_approval"); addApproval({ id: d.approval_id, tool: d.tool, input: d.input }); });
+  on("approval_requested", (d) => { setStatus("waiting_approval"); addApproval({ id: d.approval_id, tool: d.tool, input: d.input, agent: d.agent_id }); });
   on("approval_resolved", (d) => { removeApproval(d.approval_id); stick(() => note(`Approval ${d.status}`)); setStatus("running"); });
   on("context_compacted", (d) => { stick(() => note(`Earlier messages were summarized to free context (${d.messages_compacted} messages)`)); ctxCard.refresh(); });
   on("verification", (d) => {
@@ -961,6 +1014,11 @@ async function diffDialog(base, f, shared) {
   }, { wide: true });
 }
 
+// Outputs rows: a subagent's calls are keyed apart from the main agent's
+// (their ids come from different conversations) and marked.
+const outKey = (d) => (d.agent_id ? `${d.agent_id}/${d.tool_use_id}` : d.tool_use_id);
+const outName = (d) => (d.agent_id ? `↳ ${d.tool}` : d.tool);
+
 function outputsCard() {
   const c = railCard("outputs", "Outputs", "terminal");
   const items = new Map(); // tool_use_id -> row state
@@ -992,8 +1050,8 @@ function outputsCard() {
         const t = new Date(e.created_at).getTime();
         if ((e.type === "tool_call" || e.type === "tool_result") && d.tool === PLAN_TOOL) continue; // shown as the plan
         if (e.type === "run_started") { items.clear(); started = t; runInfo = `Last run started ${relTime(e.created_at)}${d.unattended ? " (scheduled)" : ""}`; }
-        if (e.type === "tool_call") items.set(d.tool_use_id, { tool: d.tool, subject: subject(d.tool, d.input), status: "running", start: t });
-        if (e.type === "tool_result") { const x = items.get(d.tool_use_id) || { tool: d.tool, subject: "", start: t }; Object.assign(x, { status: d.is_error ? "err" : "ok", output: d.output, end: t }); items.set(d.tool_use_id, x); }
+        if (e.type === "tool_call") items.set(outKey(d), { tool: outName(d), subject: subject(d.tool, d.input), status: "running", start: t });
+        if (e.type === "tool_result") { const x = items.get(outKey(d)) || { tool: outName(d), subject: "", start: t }; Object.assign(x, { status: d.is_error ? "err" : "ok", output: d.output, end: t }); items.set(outKey(d), x); }
         if (e.type === "verification") items.set(`v${e.seq}`, { tool: "verify", subject: d.command, status: d.passed ? "ok" : "err", output: d.output, start: t, end: t });
         if (e.type === "run_finished") runInfo = `Last run ${d.status} ${relTime(e.created_at)}`;
       }
@@ -1001,8 +1059,8 @@ function outputsCard() {
       paint();
     },
     runStarted(d) { items.clear(); runInfo = `Running now${d.unattended ? " (scheduled)" : ""}`; paint(); },
-    toolCall(d) { items.set(d.tool_use_id, { tool: d.tool, subject: subject(d.tool, d.input), status: "running", start: Date.now() }); paint(); },
-    toolResult(d) { const x = items.get(d.tool_use_id) || { tool: d.tool, subject: "", start: Date.now() }; Object.assign(x, { status: d.is_error ? "err" : "ok", output: d.output, end: Date.now() }); items.set(d.tool_use_id, x); paint(); },
+    toolCall(d) { items.set(outKey(d), { tool: outName(d), subject: subject(d.tool, d.input), status: "running", start: Date.now() }); paint(); },
+    toolResult(d) { const x = items.get(outKey(d)) || { tool: outName(d), subject: "", start: Date.now() }; Object.assign(x, { status: d.is_error ? "err" : "ok", output: d.output, end: Date.now() }); items.set(outKey(d), x); paint(); },
     verification(d) { items.set(`v${Date.now()}`, { tool: "verify", subject: d.command, status: d.passed ? "ok" : "err", output: d.output, start: Date.now(), end: Date.now() }); paint(); },
     runFinished(d) {
       for (const x of items.values()) if (x.status === "running") { x.status = "err"; x.output = x.output || "Interrupted"; }

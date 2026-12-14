@@ -6,6 +6,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -549,7 +551,67 @@ type Agent struct {
 	// default: queries leave the server even when the sandbox has no
 	// network, so a workspace's contents could reach the search service.
 	WebSearch bool `yaml:"web_search"`
+	// Subagents lets the agent hand a task to a helper agent that works in
+	// the same workspace and reports back.
+	Subagents Subagents `yaml:"subagents"`
 }
+
+// Subagents configures the run_subagent tool of coding sessions.
+type Subagents struct {
+	// Disabled turns subagents off.
+	Disabled bool `yaml:"disabled"`
+	// MaxParallel is how many read-only subagents run at once (default 4).
+	MaxParallel int `yaml:"max_parallel"`
+	// MaxPerRun is how many subagents one run may start (default 20).
+	MaxPerRun int `yaml:"max_per_run"`
+	// MaxIterations is a subagent's limit of model calls (default 30).
+	MaxIterations int `yaml:"max_iterations"`
+	// Timeout bounds one subagent (default 20m).
+	Timeout time.Duration `yaml:"timeout"`
+	// Definitions are subagents offered in every session, besides the
+	// built-in explore and general and the project's own.
+	Definitions []SubagentDef `yaml:"definitions"`
+}
+
+// SubagentDef describes a named subagent.
+type SubagentDef struct {
+	Name         string `yaml:"name" json:"name"`
+	Description  string `yaml:"description" json:"description"`
+	Instructions string `yaml:"instructions" json:"instructions"`
+	// Tools it may use; empty means the read-only tools.
+	Tools []string `yaml:"tools" json:"tools,omitempty"`
+	// Model is a model alias; empty uses the session's model.
+	Model string `yaml:"model" json:"model,omitempty"`
+}
+
+// SubagentNameRE is the shape of a subagent name.
+var SubagentNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// ValidateSubagent checks one definition; models are the known aliases.
+func ValidateSubagent(d SubagentDef, models func(string) bool) string {
+	switch {
+	case !SubagentNameRE.MatchString(d.Name):
+		return "subagent name must be 1-32 lowercase letters, digits, - or _, starting with a letter"
+	case d.Name == "explore" || d.Name == "general":
+		return "subagent name " + d.Name + " is built in"
+	case strings.TrimSpace(d.Description) == "" || len(d.Description) > 300 || !utf8.ValidString(d.Description):
+		return "subagent " + d.Name + ": description is required (max 300 bytes)"
+	case len(d.Instructions) > 20000 || !utf8.ValidString(d.Instructions):
+		return "subagent " + d.Name + ": instructions are too long (max 20000 bytes)"
+	case len(d.Tools) > 100:
+		return "subagent " + d.Name + ": too many tools"
+	case d.Model != "" && models != nil && !models(d.Model):
+		return "subagent " + d.Name + ": unknown model " + d.Model
+	}
+	for _, t := range d.Tools {
+		if !toolNameRE.MatchString(t) {
+			return "subagent " + d.Name + ": invalid tool name"
+		}
+	}
+	return ""
+}
+
+var toolNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 // ToolOutputHistory controls how earlier tool output is sent to the model.
 // Tool results from before the last KeepTurns model turns that are longer
@@ -750,6 +812,12 @@ func (c *Config) applyDefaults() {
 	if c.Agent.ApprovalTimeout == 0 {
 		c.Agent.ApprovalTimeout = 15 * time.Minute
 	}
+	def(&c.Agent.Subagents.MaxParallel, 4)
+	def(&c.Agent.Subagents.MaxPerRun, 20)
+	def(&c.Agent.Subagents.MaxIterations, 30)
+	if c.Agent.Subagents.Timeout == 0 {
+		c.Agent.Subagents.Timeout = 20 * time.Minute
+	}
 	if c.Agent.RunTimeout == 0 {
 		c.Agent.RunTimeout = time.Hour
 	}
@@ -922,6 +990,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateMetrics(); err != nil {
+		return err
+	}
+	if err := c.validateSubagents(); err != nil {
 		return err
 	}
 	if h := c.Agent.ToolOutputHistory; h.KeepTurns < 1 || h.MinBytes < 0 {
@@ -1412,6 +1483,41 @@ func (c *Config) validateChat() error {
 		if m := c.Models[i]; !slices.Contains(ModelAttachments(m, ptype[m.Provider]), "image") {
 			return fmt.Errorf("config: chat.vision.model %q doesn't take images; set attachments: [image] on it if it is a vision model", v.Model)
 		}
+	}
+	return nil
+}
+
+func (c *Config) validateSubagents() error {
+	sa := c.Agent.Subagents
+	switch {
+	case sa.MaxParallel < 1 || sa.MaxParallel > 16:
+		return errors.New("agent.subagents.max_parallel must be 1-16")
+	case sa.MaxPerRun < 1 || sa.MaxPerRun > 200:
+		return errors.New("agent.subagents.max_per_run must be 1-200")
+	case sa.MaxIterations < 1 || sa.MaxIterations > 500:
+		return errors.New("agent.subagents.max_iterations must be 1-500")
+	case sa.Timeout < 10*time.Second || sa.Timeout > 24*time.Hour:
+		return errors.New("agent.subagents.timeout must be 10s-24h")
+	case len(sa.Definitions) > 50:
+		return errors.New("agent.subagents.definitions: at most 50")
+	}
+	known := func(alias string) bool {
+		for _, m := range c.Models {
+			if m.Alias == alias {
+				return true
+			}
+		}
+		return false
+	}
+	seen := map[string]bool{}
+	for _, d := range sa.Definitions {
+		if msg := ValidateSubagent(d, known); msg != "" {
+			return errors.New("agent.subagents.definitions: " + msg)
+		}
+		if seen[d.Name] {
+			return errors.New("agent.subagents.definitions: duplicate name " + d.Name)
+		}
+		seen[d.Name] = true
 	}
 	return nil
 }

@@ -232,6 +232,9 @@
     },
     {
      "p": "Long sessions: when the context window fills past the threshold, the oldest messages are summarized automatically and a note appears in the transcript."
+    },
+    {
+     "p": "When the agent hands work to a subagent, the transcript shows a **subagent** entry with its task, its own tool calls and its report. See Subagents."
     }
    ]
   },
@@ -507,6 +510,52 @@
    ]
   },
   {
+   "id": "subagents",
+   "title": "Subagents",
+   "blocks": [
+    {
+     "p": "In a Code session the agent can hand a task to a **subagent** with the `run_subagent` tool: a helper agent that works in the same workspace with its own tools and sends back a report. It keeps long investigations out of the main conversation and lets several searches run at once."
+    },
+    {
+     "table": {
+      "head": [
+       "Subagent",
+       "What it can do"
+      ],
+      "rows": [
+       [
+        "explore",
+        "Read-only tools: reading, listing and searching files (and web search when the message was sent with Search on). When the agent starts several in one reply, they run at the same time."
+       ],
+       [
+        "general",
+        "All the session's tools, including running commands and editing files. Runs one at a time."
+       ],
+       [
+        "Project and server subagents",
+        "Named helpers with their own instructions, tools and model, set up in **Projects → Subagents** or by your administrator. One with only read-only tools runs alongside others."
+       ]
+      ]
+     }
+    },
+    {
+     "ul": [
+      "A subagent only sees the task the agent writes for it, not your conversation, and can't ask you questions. Subagents can't start subagents.",
+      "Every tool call a subagent makes follows the same policy and approvals as the agent's own: approval cards say **(subagent)**, and your session's auto-approve list applies.",
+      "The agent may pick another model for a subagent, e.g. a faster or local one, from the models your role may use that can call tools. Tokens count towards your usage as usual.",
+      "In the transcript, a subagent shows as one **subagent** entry; open it to see its task, each tool call it made with the output, the model, steps and tokens, then its report. The Outputs card marks its calls with ↳.",
+      "To stop the agent using subagents in a session, turn off `run_subagent` under Tools in the Activity panel, or for a whole project in its Settings."
+     ]
+    },
+    {
+     "h": "Project subagents"
+    },
+    {
+     "p": "In a project, open **Subagents** and click **New subagent**: a name (lowercase), a description the agent reads to decide when to use it, instructions, the tools it may use (none ticked: the read-only tools) and optionally a model. They are offered in every session of the project, next to the built-in ones."
+    }
+   ]
+  },
+  {
    "id": "search",
    "title": "Search",
    "blocks": [
@@ -544,6 +593,10 @@
        [
         "Settings",
         "Name, description, default model, default repository (when Git is on), verify commands, auto-approved tools, tools turned off for every session and, when the server allows sandbox network access, **Network access**: the server allowlist, only some of those hosts, or no network."
+       ],
+       [
+        "Subagents",
+        "Named helpers the agent can hand tasks to in this project's sessions: description, instructions, tools and model. See Subagents."
        ],
        [
         "Delete",
@@ -654,6 +707,9 @@
     },
     {
      "p": "Each tool shows the policy decision for your role: **Runs automatically**, **Asks for approval** or **Blocked**. Some rules depend on the input (for example a specific command), so a tool can be allowed for some calls and ask for others. Administrators configure tools and MCP servers. MCP servers your administrator offers in Chat are also listed for Chat, where a call that asks for approval waits for the chat's owner."
+    },
+    {
+     "p": "**Subagents** lists the built-in subagents (explore, general) and those your administrator added; projects add their own."
     }
    ]
   },
@@ -1614,6 +1670,50 @@
         "Offer coding sessions a `web_search` tool through the service in chat.web_search, for messages sent with Search on (and not disabled for the session or project). Default false: search queries leave the server even when the sandbox has no network, so a prompt injection could send workspace contents to the search service in a query. Results are marked untrusted; at most 10 searches per run."
        ],
        [
+        "agent.subagents.disabled",
+        "Turn off subagents (the `run_subagent` tool) in Code sessions (default false: on)."
+       ],
+       [
+        "agent.subagents.max_parallel",
+        "How many read-only subagents of one reply run at the same time (default 4; 1-16)."
+       ],
+       [
+        "agent.subagents.max_per_run",
+        "How many subagents one run may start (default 20; 1-200)."
+       ],
+       [
+        "agent.subagents.max_iterations",
+        "Most model calls one subagent makes; its last one must report without tools (default 30; 1-500)."
+       ],
+       [
+        "agent.subagents.timeout",
+        "Longest one subagent may take (default `20m`; 10s-24h)."
+       ],
+       [
+        "agent.subagents.definitions",
+        "Named subagents offered in every session (up to 50), next to explore, general and the project's own; a project's subagent of the same name wins."
+       ],
+       [
+        "agent.subagents.definitions[].name",
+        "Lowercase letters, digits, `-` and `_`, up to 32; not `explore` or `general`."
+       ],
+       [
+        "agent.subagents.definitions[].description",
+        "What it's for (required, up to 300 bytes); the agent reads it to decide when to use it."
+       ],
+       [
+        "agent.subagents.definitions[].instructions",
+        "Added to the subagent's system prompt."
+       ],
+       [
+        "agent.subagents.definitions[].tools",
+        "Tools it may use, from those the session has; empty means the read-only ones. Only read-only tools: it can run alongside others."
+       ],
+       [
+        "agent.subagents.definitions[].model",
+        "Model alias it runs on (must exist); empty: the session's model. Users still need the role for it, and it must call tools."
+       ],
+       [
         "sandbox.mode",
         "docker (default), kubernetes, firecracker, local (no isolation; development only) or none (no commands)."
        ],
@@ -2329,6 +2429,9 @@
     },
     {
      "p": "`git_push` and `create_pull_request` (see Git repositories) are guarded: only a rule with their exact name can allow them; a `*` rule or `policy.default: allow` makes them ask instead. Sessions and projects can still auto-approve them."
+    },
+    {
+     "p": "`run_subagent` counts as read-only (starting a subagent changes nothing by itself); every tool call the subagent makes is checked against the policy, with the session's role and auto-approve list, exactly like the main agent's. Deny it with a rule to turn subagents off for a role."
     }
    ]
   },
@@ -2541,7 +2644,8 @@
       "Deleting a user signs them out and disables them at once; their data is erased after the grace period, from the database and from disk (workspaces and library files). The data export holds only what the caller owns, file names in it are cleaned so they can't escape the folder they are unpacked into, and spreadsheet-formula cells in `usage.csv` are made inert.",
       "Team shares are read-only and give no more than a share by email. People can share only with teams they are in; other team ids are a 404, so teams can't be probed. Only administrators give skills to teams. Teams linked to an SSO group follow the groups in each sign-in, and a groups claim that Entra ID left out for size leaves memberships unchanged rather than guessing.",
       "SCIM (off by default) is authenticated with a separate bearer token of at least 32 characters from `scim.token_env`, compared in constant time; failed attempts are rate limited per IP. The token can create, change, disable and delete accounts, and with `scim.role_mapping` it decides roles, admin included: keep it as secret as an admin key, serve SCIM only over TLS, and map groups to admin only when the identity provider's group is as tightly held. Deactivation and every role change revoke the user's tokens at once.",
-      "Git (off by default): each user's Git token is sealed with `encryption.key_env` and used only by the server; it never enters the sandbox. Clones, fetches and pushes use a pure-Go client limited to https to the configured host, with byte and time budgets, and treat the workspace's `.git` as hostile: remotes, URL rewrites and alternates in it are ignored or refused. Pushes go only to new prefixed branches without force, and `git_push` and `create_pull_request` always need approval or a rule that names them. Sign-in uses PKCE and a single-use state bound to the user and the browser."
+      "Git (off by default): each user's Git token is sealed with `encryption.key_env` and used only by the server; it never enters the sandbox. Clones, fetches and pushes use a pure-Go client limited to https to the configured host, with byte and time budgets, and treat the workspace's `.git` as hostile: remotes, URL rewrites and alternates in it are ignored or refused. Pushes go only to new prefixed branches without force, and `git_push` and `create_pull_request` always need approval or a rule that names them. Sign-in uses PKCE and a single-use state bound to the user and the browser.",
+      "Subagents (`run_subagent`) run in the session's own sandbox and workspace with a subset of the session's tools; read-only ones get only read-only tools and no Git tools. Every tool call they make goes through the same policy, approvals and audit as the main agent's, they can't start subagents, they only use models the user's role may use, and their token use counts against the user's budget. Limits: `agent.subagents.max_per_run`, `max_iterations`, `timeout`."
      ]
     }
    ]

@@ -69,7 +69,7 @@ func (s *Store) DecideChatApproval(ctx context.Context, chatID, id, status strin
 
 // ListPendingChatApprovals lists a chat's approvals still waiting.
 func (s *Store) ListPendingChatApprovals(ctx context.Context, chatID string) ([]*ChatApproval, error) {
-	rows, err := s.query(ctx, `SELECT `+chatApprovalCols+` FROM chat_approvals WHERE chat_id=? AND status=? ORDER BY created_at LIMIT 50`, chatID, ApprovalPending)
+	rows, err := s.query(ctx, `SELECT `+chatApprovalCols+` FROM chat_approvals WHERE chat_id=? AND status=? ORDER BY created_at, id LIMIT 50`, chatID, ApprovalPending)
 	if err != nil {
 		return nil, err
 	}

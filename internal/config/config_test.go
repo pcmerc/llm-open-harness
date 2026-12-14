@@ -497,3 +497,31 @@ func TestSCIMConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestSubagentsConfig(t *testing.T) {
+	c, err := Parse([]byte("{}"))
+	sa := c.Agent.Subagents
+	if err != nil || sa.Disabled || sa.MaxParallel != 4 || sa.MaxPerRun != 20 || sa.MaxIterations != 30 || sa.Timeout != 20*time.Minute {
+		t.Fatalf("defaults: %+v %v", sa, err)
+	}
+	const models = "providers: [{name: p, type: openai, base_url: 'http://127.0.0.1:1/v1'}]\nmodels: [{alias: small, provider: p, model: m}]\n"
+	ok := models + "agent: {subagents: {max_parallel: 2, definitions: [{name: reviewer, description: Reviews, tools: [read_file], model: small}]}}"
+	if _, err := Parse([]byte(ok)); err != nil {
+		t.Fatalf("valid: %v", err)
+	}
+	for _, y := range []string{
+		"agent: {subagents: {max_parallel: -1}}",
+		"agent: {subagents: {max_parallel: 17}}",
+		"agent: {subagents: {timeout: 1s}}",
+		"agent: {subagents: {definitions: [{name: Reviewer, description: x}]}}",
+		"agent: {subagents: {definitions: [{name: general, description: x}]}}",
+		"agent: {subagents: {definitions: [{name: r, description: ''}]}}",
+		"agent: {subagents: {definitions: [{name: r, description: x, tools: ['bad tool']}]}}",
+		models + "agent: {subagents: {definitions: [{name: r, description: x, model: nope}]}}",
+		"agent: {subagents: {definitions: [{name: r, description: x}, {name: r, description: y}]}}",
+	} {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("accepted %q", y)
+		}
+	}
+}

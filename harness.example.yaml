@@ -147,6 +147,22 @@ agent:
     shorten: true               # false sends all earlier output in full
     keep_turns: 4               # output from at least the last 4 model turns is sent in full
     min_bytes: 2048             # output up to this size is always sent in full
+  # Subagents: the agent hands a task to a helper (run_subagent) that works
+  # in the same workspace. Built in: explore (read-only, several at once)
+  # and general (all tools, one at a time). Every tool call they make goes
+  # through the same policy and approvals. Projects add their own.
+  subagents:
+    disabled: false
+    max_parallel: 4             # read-only subagents of one reply running at once
+    max_per_run: 20
+    max_iterations: 30          # model calls per subagent
+    timeout: 20m
+    definitions: []
+    # - name: reviewer
+    #   description: Reviews changed files for bugs and security issues
+    #   instructions: Report each finding as file:line, severity and a fix.
+    #   tools: [read_file, search_files, list_dir]   # empty: the read-only tools
+    #   model: local-qwen          # empty: the session's model
 
 sandbox:
   mode: docker                  # docker | kubernetes | firecracker | local (NO isolation, dev only) | none
