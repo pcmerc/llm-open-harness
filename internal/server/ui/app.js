@@ -221,8 +221,9 @@
       el("textarea", { id: "text", name: "text", required: true, maxlength: 200000 }),
       el("div", { class: "form-error" }),
       el("div", { class: "row" }, el("button", { type: "submit", text: "Send" }), cancelBtn));
+    const files = filesPanel(id);
     setView(el("p", {}, el("a", { href: "#/sessions", text: "← Sessions" })),
-      el("div", { class: "row" }, title, status), approvals, transcript, composer);
+      el("div", { class: "row" }, title, status), files.node, approvals, transcript, composer);
 
     function setStatus(s) {
       status.textContent = s;
@@ -307,7 +308,95 @@
       if (!d.passed && d.output) transcript.append(el("pre", { text: d.output }));
     });
     on("error", (d) => { dropLive(); note(`Error: ${d.error}`, "error"); });
-    on("run_finished", (d) => { setStatus(d.status); note(`Run finished (${d.status})`); });
+    on("run_finished", (d) => { setStatus(d.status); note(`Run finished (${d.status})`); files.refresh(); });
+  }
+
+  // ---------- workspace files ----------
+
+  function fmtSize(n) {
+    if (n < 1024) return `${n} B`;
+    const u = ["KiB", "MiB", "GiB", "TiB"];
+    let i = -1;
+    do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+    return `${n.toFixed(1)} ${u[i]}`;
+  }
+
+  // filesPanel lists, downloads and uploads workspace files. Downloads are
+  // plain same-origin links: the server marks them as attachments with a
+  // sandboxing CSP, so workspace content never renders on this origin.
+  function filesPanel(id) {
+    const base = `/v1/sessions/${seg(id)}`;
+    let dir = ".";
+    const crumbs = el("div", { class: "crumbs" });
+    const body = el("tbody");
+    const msg = el("div", { class: "form-error" });
+    const allLink = el("a", { class: "button secondary", download: "", text: "Download all (.tar.gz)" });
+    const picker = el("input", { type: "file", multiple: true, "aria-label": "Files to upload" });
+    const uploadBtn = el("button", { type: "button", text: "Upload", onclick: () => upload() });
+    const panel = el("details", { class: "card files", ontoggle: () => { if (panel.open) refresh(); } },
+      el("summary", { text: "Workspace files" }),
+      crumbs,
+      el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Name" }), el("th", { text: "Size" }), el("th", { text: "Modified" }))), body),
+      el("div", { class: "row" }, el("div", { class: "grow" }, picker), uploadBtn, allLink),
+      msg);
+
+    const join = (a, b) => (a === "." ? b : `${a}/${b}`);
+    const q = (p) => `?path=${encodeURIComponent(p)}`;
+
+    function setDir(d) { dir = d; refresh(); }
+
+    async function refresh() {
+      if (!panel.open) return;
+      msg.replaceChildren();
+      allLink.setAttribute("href", `${base}/archive${dir === "." ? "" : q(dir)}`);
+      crumbs.replaceChildren(el("a", { href: "#", text: "workspace", onclick: (e) => { e.preventDefault(); setDir("."); } }));
+      if (dir !== ".") {
+        const parts = dir.split("/");
+        parts.forEach((p, i) => {
+          const target = parts.slice(0, i + 1).join("/");
+          crumbs.append(" / ", el("a", { href: "#", text: p, onclick: (e) => { e.preventDefault(); setDir(target); } }));
+        });
+      }
+      let data;
+      try { data = await api("GET", `${base}/files${q(dir)}`); }
+      catch (e) { body.replaceChildren(); msg.replaceChildren(errorBox(e)); return; }
+      const rows = data.entries.map((f) => {
+        let name;
+        if (f.type === "dir") name = el("a", { href: "#", text: `${f.name}/`, onclick: (e) => { e.preventDefault(); setDir(f.path); } });
+        else if (f.type === "file") name = el("a", { href: `${base}/files/content${q(f.path)}`, download: f.name, text: f.name });
+        else name = el("span", { class: "muted", text: `${f.name} (not a regular file)` });
+        return el("tr", {}, el("td", {}, name), el("td", { text: f.type === "file" ? fmtSize(f.size) : "—" }), el("td", { text: fmtTime(f.modified) }));
+      });
+      if (!rows.length) rows.push(el("tr", {}, el("td", { colspan: 3, class: "muted", text: "Empty directory" })));
+      if (data.truncated) rows.push(el("tr", {}, el("td", { colspan: 3, class: "muted", text: "Listing truncated" })));
+      body.replaceChildren(...rows);
+    }
+
+    async function upload() {
+      const list = Array.from(picker.files || []);
+      if (!list.length) return;
+      uploadBtn.disabled = true;
+      let err = null;
+      try {
+        for (const f of list) {
+          const res = await fetch(`${base}/files/content${q(join(dir, f.name))}`, {
+            method: "PUT", credentials: "same-origin", body: f,
+            headers: { "X-CSRF-Token": csrfToken(), "Content-Type": "application/octet-stream", "Accept": "application/json" },
+          });
+          if (!res.ok) {
+            let m = res.statusText;
+            try { m = (await res.json()).error || m; } catch (_) { /* non-JSON */ }
+            throw new APIError(res.status, `${f.name}: ${m}`);
+          }
+        }
+        picker.value = "";
+      } catch (e) { err = e; }
+      finally { uploadBtn.disabled = false; }
+      await refresh();
+      msg.replaceChildren(err ? errorBox(err) : el("p", { class: "muted", text: `Uploaded ${list.length} file(s).` }));
+    }
+
+    return { node: panel, refresh };
   }
 
   // ---------- API keys ----------

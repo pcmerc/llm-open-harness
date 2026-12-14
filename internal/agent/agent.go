@@ -134,6 +134,36 @@ func (r *Runner) Start(ctx context.Context, sessionID string) (*Lease, error) {
 	return l, nil
 }
 
+// Hold claims the session lease for non-run work (such as writing to the
+// workspace) so that no run can start until release is called. The lease is
+// renewed in the background while held.
+func (r *Runner) Hold(ctx context.Context, sessionID string) (release func(), err error) {
+	l, err := r.Start(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	hctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(r.leaseTTL() / 4)
+		defer t.Stop()
+		for {
+			select {
+			case <-hctx.Done():
+				return
+			case <-t.C:
+				_, _ = r.Store.AcquireLease(hctx, sessionID, l.token, r.leaseTTL())
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+		_ = r.Store.ReleaseLease(context.WithoutCancel(ctx), sessionID, l.token)
+	}, nil
+}
+
 func (r *Runner) leaseTTL() time.Duration {
 	if r.LeaseTTL > 0 {
 		return r.LeaseTTL

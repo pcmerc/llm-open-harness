@@ -55,3 +55,8 @@ pre { background: var(--code); padding: .6rem; border-radius: 6px; overflow-x: a
 .composer { position: sticky; bottom: 0; background: var(--bg); padding: .8rem 0; }
 .secret { padding: .6rem; background: var(--code); border-radius: 6px; word-break: break-all; user-select: all; }
 .login { max-width: 26rem; margin: 3rem auto; }
+a.button { display: inline-block; padding: .4rem .9rem; border-radius: 6px; border: 1px solid var(--accent); text-decoration: none; }
+.files summary { cursor: pointer; font-weight: 600; }
+.files .crumbs { margin: .6rem 0; font-size: .9rem; }
+.files table { margin-bottom: .6rem; }
+.files input[type=file] { padding: .3rem; }

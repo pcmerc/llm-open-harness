@@ -79,11 +79,13 @@ func toolUse(id, name, input string) llm.Message {
 }
 
 type env struct {
-	srv   *httptest.Server
-	st    *store.Store
-	model *scripted
-	ws    string
-	toks  map[string]string // role/name -> token
+	srv    *httptest.Server
+	st     *store.Store
+	model  *scripted
+	ws     string
+	toks   map[string]string // role/name -> token
+	srvCfg *config.Config
+	runner *agent.Runner
 }
 
 func setup(t *testing.T) *env {
@@ -113,7 +115,7 @@ func setup(t *testing.T) *env {
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 
-	e := &env{srv: srv, st: st, model: model, ws: cfg.Sandbox.WorkspaceRoot, toks: map[string]string{}}
+	e := &env{srv: srv, st: st, model: model, ws: cfg.Sandbox.WorkspaceRoot, toks: map[string]string{}, srvCfg: cfg, runner: runner}
 	for _, u := range []struct{ name, role string }{{"admin", "admin"}, {"alice", "operator"}, {"bob", "operator"}, {"viewer", "viewer"}} {
 		user := &store.User{Email: u.name + "@example.com", Role: u.role}
 		if err := st.CreateUser(ctx, user); err != nil {

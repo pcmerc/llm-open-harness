@@ -39,20 +39,21 @@
 
 | Package | Responsibility |
 |---|---|
-| `internal/llm` | Provider-neutral message/tool types, the `Provider` interface, retry with backoff and jitter, and bounded HTTP. |
+| `internal/llm` | Provider-neutral message/tool types, the `Provider` and `Streamer` interfaces, retry with backoff and jitter, and bounded HTTP and SSE/NDJSON stream reading. |
 | `internal/llm/{anthropic,openai,ollama,bedrock,vertex,langchain}` | Wire-format adapters. Bedrock does its own SigV4 signing, checked against AWS's test vector. Vertex uses Google ADC. |
 | `internal/llm/registry` | Builds providers from config and resolves model aliases plus per-role model access. |
 | `internal/agent` | The loop: compaction and summarization, history repair, approval waits, the verification loop, budgets, leases and events. |
 | `internal/tools` | Tool interface, role-scoped registry, and built-ins: `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `http_fetch`. |
 | `internal/mcp` | MCP client: connects to admin-configured servers (streamable HTTP, or stdio inside a hardened container) and exposes their tools as `mcp__<server>__<tool>`. |
 | `internal/sandbox` | Command execution: hardened Docker, Kubernetes pods, Firecracker microVMs, local (dev only), or disabled. |
-| `internal/sandbox/fcproto` | Host↔guest protocol for Firecracker (framed JSON + tar over vsock), with hostile-archive checks. |
+| `internal/archive` | Confined tar packing and extraction for workspaces (uploads, downloads, Firecracker transfers): no `..`, absolute paths, links or special files; size and entry limits. |
+| `internal/sandbox/fcproto` | Host↔guest protocol for Firecracker (framed JSON + tar over vsock). |
 | `cmd/fc-agent` | Guest init for the Firecracker rootfs: runs one command and powers off. |
 | `internal/policy` | Ordered allow/ask/deny rules scoped by tool, argument regex and role. |
 | `internal/auth` | RBAC, API keys and login sessions (hashed opaque tokens), and OIDC SSO (Okta, Entra, Google, any compliant IdP). |
 | `internal/store` | Portable SQL persistence and migrations, users, tokens, sessions, messages, events, approvals, usage and audit. |
 | `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
-| `internal/server` | HTTP API, SSE streaming, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection). |
+| `internal/server` | HTTP API, SSE streaming, workspace file transfer, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection). |
 | `bridges/langchain` | Python sidecar that exposes any LangChain chat model over the neutral protocol. |
 
 ## How each harness concern is handled
@@ -77,6 +78,26 @@ role per run and always pass through the same policy and approval path.
   next load injects synthetic error results. Every provider rejects dangling
   tool_use blocks, so without this the session would be stuck.
 * *Truncation:* tool outputs are capped per call (`max_tool_output_bytes`).
+
+**Streaming.** Providers that implement `llm.Streamer` deliver text deltas
+while the model generates. The runner coalesces them (up to 2 KiB, or every
+150 ms) into `assistant_delta` events, which go through the same event log
+and SSE path as everything else, so a client on any replica sees them. Once
+the complete `assistant_message` is stored, the deltas for that call are
+deleted: they exist only for live display. If a stream fails partway and the
+retry starts over, a `reset` delta tells clients to discard what they showed.
+
+**Prompt caching.** For Anthropic and Vertex Claude the request marks three
+cache breakpoints: the last tool definition, the system prompt and the final
+message. Each agent step reuses the previous step's prefix. Bedrock gets the
+equivalent `cachePoint` blocks when enabled. Usage is normalized so that
+`input_tokens` is always the whole prompt, with `cache_read_tokens` and
+`cache_write_tokens` reported separately.
+
+**Workspace files.** Each session's workspace can be listed, downloaded
+(single files, or a directory as `.tar.gz`) and uploaded through the API.
+Writes take the session lease for their duration, so a run can't start while
+files are changing, and are refused while a run or an approval is pending.
 
 **Guardrails.** RBAC (admin, operator, viewer) gates every endpoint. Policy
 rules gate every tool call. `ask` creates a durable approval that any replica

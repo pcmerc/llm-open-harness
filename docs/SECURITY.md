@@ -59,6 +59,32 @@ Firecracker executor if that last one matters to you.
 * Read and write size caps apply. Search uses RE2, which runs in linear time,
   so there's no ReDoS.
 
+### Workspace file transfer
+* Workspace files are written by the agent, so the transfer endpoints treat
+  them as untrusted. Paths are validated (no `..`, absolute paths, backslashes
+  or NUL) and then opened through `os.Root`, so a symlink the agent planted
+  can't be read or written through. Listings don't follow symlinks, and
+  archives skip them.
+* Downloads are only ever regular files, sent as `application/octet-stream`
+  attachments with `Content-Security-Policy: default-src 'none'; sandbox` and
+  nosniff. An `evil.html` in the workspace can't run as a page on the
+  harness origin.
+* Uploads write to a new temporary file and rename it into place. An existing
+  symlink or hard link at the target is replaced, not written through, and a
+  failed upload leaves the old file intact. setuid, setgid, sticky and
+  world-write bits are stripped.
+* Uploaded archives accept only regular files and directories (no symlinks,
+  hard links or devices), with byte (`max_workspace_bytes`) and entry limits.
+  The CLI uses the same extractor for `download-all`, into a directory that
+  must not exist yet, and `download` never overwrites a local file.
+* Upload size is capped by `max_upload_bytes`; other routes keep the smaller
+  `max_body_bytes`. Transfers get a 30-minute read/write window instead of the
+  normal server timeouts.
+* Reads need session read access; writes need run access (owners, or admins
+  for any session). Cookie-authenticated uploads pass the usual CSRF checks.
+  Writes are refused while a run or approval is pending, and hold the session
+  lease so a run can't start mid-upload. Every transfer is audited.
+
 ### Network egress
 * `http_fetch` is off by default. When it's enabled, it works only from an
   explicit host allowlist, and every connection is checked *at dial time*
@@ -153,6 +179,9 @@ Firecracker executor if that last one matters to you.
 * Browser SSO binds the OIDC `state` to the browser with a short-lived cookie,
   so a login started elsewhere can't be completed in a victim's browser.
 * Logging out revokes the session server-side, not just the cookie.
+* Streamed model text is appended with `textContent` like everything else.
+  The CLI strips control characters from model and tool output so a model
+  can't inject terminal escape sequences.
 
 ### API hardening
 * Strict JSON decoding (unknown fields are rejected), a body size limit, and
@@ -176,7 +205,7 @@ Firecracker executor if that last one matters to you.
 
 ### Audit
 Logins (including failures), API key create and revoke, session
-create/run/cancel/delete, approval decisions, policy denials and user changes
+create/run/cancel/delete, workspace uploads and downloads, approval decisions, policy denials and user changes
 all go to `audit_log` with actor, target, IP and timestamp.
 
 ## Known limitations / roadmap

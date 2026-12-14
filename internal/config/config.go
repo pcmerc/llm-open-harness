@@ -73,6 +73,10 @@ type Server struct {
 	TLSCertFile  string `yaml:"tls_cert_file"`
 	TLSKeyFile   string `yaml:"tls_key_file"`
 	MaxBodyBytes int64  `yaml:"max_body_bytes"`
+	// MaxUploadBytes bounds one workspace upload request (file or archive).
+	MaxUploadBytes int64 `yaml:"max_upload_bytes"`
+	// MaxWorkspaceBytes bounds archive downloads and extracted uploads.
+	MaxWorkspaceBytes int64 `yaml:"max_workspace_bytes"`
 	// TrustProxyHeaders enables X-Forwarded-For for client IPs. Only enable
 	// behind a reverse proxy that overwrites the header.
 	TrustProxyHeaders bool `yaml:"trust_proxy_headers"`
@@ -263,6 +267,12 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Server.MaxBodyBytes == 0 {
 		c.Server.MaxBodyBytes = 4 << 20
+	}
+	if c.Server.MaxUploadBytes == 0 {
+		c.Server.MaxUploadBytes = 100 << 20
+	}
+	if c.Server.MaxWorkspaceBytes == 0 {
+		c.Server.MaxWorkspaceBytes = 1 << 30
 	}
 	if c.Database.Driver == "" {
 		c.Database.Driver = "sqlite"

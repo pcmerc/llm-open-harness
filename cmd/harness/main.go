@@ -39,6 +39,12 @@ Agent:
   harness approve|deny APPROVAL_ID [reason]
   harness history SESSION_ID
 
+Workspace files:
+  harness files SESSION_ID [DIR]                 list a workspace directory
+  harness upload SESSION_ID LOCAL [REMOTE]       upload a file, or a directory (as tar.gz)
+  harness download SESSION_ID REMOTE [LOCAL]     download one file (never overwrites)
+  harness download-all [-path DIR] SESSION_ID [LOCAL_DIR]   download the workspace into a new directory
+
 Keys & admin:
   harness keys [create NAME [-ttl-days N] | revoke ID]
   harness users | harness user-add EMAIL ROLE | harness user-set ID [-role R] [-disabled true|false]
@@ -241,6 +247,14 @@ func dispatch(cl *client, cmd string, args []string) error {
 			return err
 		}
 		printJSON(v)
+	case "files":
+		return listFiles(cl, args)
+	case "upload":
+		return upload(cl, args)
+	case "download":
+		return download(cl, args)
+	case "download-all":
+		return downloadAll(cl, args)
 	case "keys":
 		return keys(cl, args)
 	case "users":
