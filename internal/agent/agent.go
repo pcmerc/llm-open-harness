@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
@@ -74,6 +75,18 @@ type Runner struct {
 	Budget   int    // tokens per user per day; 0 = unlimited
 	Owner    string // unique replica id for leases
 	LeaseTTL time.Duration
+	// Changes, when set, snapshots each workspace before its first run so
+	// the session's file changes can be reviewed.
+	Changes *changes.Tracker
+}
+
+// RunOptions adjust one run.
+type RunOptions struct {
+	// Unattended marks a run nobody is watching (a scheduled run).
+	Unattended bool
+	// DenyApprovals makes tool calls that need approval fail immediately
+	// instead of waiting for a person.
+	DenyApprovals bool
 }
 
 var ErrBusy = errors.New("session is already running")
@@ -173,7 +186,12 @@ func (r *Runner) leaseTTL() time.Duration {
 
 // Run executes one user turn to completion under a lease from Start, and
 // releases the lease when done.
-func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userText string) (err error) {
+func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userText string) error {
+	return r.RunWith(ctx, lease, user, userText, RunOptions{})
+}
+
+// RunWith is Run with options.
+func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, userText string, opts RunOptions) (err error) {
 	sessionID := lease.SessionID
 	defer r.Store.ReleaseLease(context.WithoutCancel(ctx), sessionID, lease.token)
 	ctx, cancel := context.WithTimeout(ctx, r.Cfg.RunTimeout)
@@ -187,7 +205,7 @@ func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userTe
 		return err
 	}
 	_ = r.Store.SetSessionStatus(ctx, sessionID, StatusRunning)
-	r.emit(ctx, sessionID, EvRunStarted, map[string]any{"user_id": user.ID})
+	r.emit(ctx, sessionID, EvRunStarted, map[string]any{"user_id": user.ID, "unattended": opts.Unattended})
 
 	finalStatus := StatusIdle
 	defer func() {
@@ -215,6 +233,11 @@ func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userTe
 		return err
 	}
 	defer root.Close()
+	if r.Changes != nil {
+		if err := r.Changes.Ensure(sessionID, root); err != nil {
+			slog.Warn("changes baseline", "session", sessionID, "err", err)
+		}
+	}
 	env := &tools.Env{Root: root, RootPath: rootPath, Exec: r.Exec, MaxOutput: r.Cfg.MaxToolOutputBytes}
 
 	if strings.TrimSpace(userText) != "" {
@@ -223,13 +246,15 @@ func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userTe
 		}
 	}
 
-	system := DefaultSystemPrompt
-	if r.Cfg.SystemPrompt != "" {
-		system = r.Cfg.SystemPrompt
+	var project *store.Project
+	if sess.ProjectID != "" {
+		if project, err = r.Store.GetProject(ctx, sess.ProjectID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
 	}
-	if sess.Config.SystemPrompt != "" {
-		system += "\n\nAdditional instructions for this session:\n" + sess.Config.SystemPrompt
-	}
+	system := r.SystemPrompt(project, sess).Text()
+	disabled := DisabledTools(project, sess)
+	toolSpecs := r.ToolSpecs(user.Role, disabled)
 
 	verifyAttempts := 0
 	for iter := 0; iter < r.Cfg.MaxIterations; iter++ {
@@ -257,7 +282,7 @@ func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userTe
 		}
 
 		resp, err := r.callModel(ctx, sessionID, model, llm.Request{
-			Model: model.Model, System: system, Messages: msgs, Tools: r.Tools.Specs(user.Role), MaxTokens: model.MaxTokens,
+			Model: model.Model, System: system, Messages: msgs, Tools: toolSpecs, MaxTokens: model.MaxTokens,
 			PromptCache: model.Cache,
 		})
 		if err != nil {
@@ -297,7 +322,7 @@ func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userTe
 
 		results := make([]llm.ContentBlock, 0, len(uses))
 		for _, u := range uses {
-			results = append(results, r.executeTool(ctx, sess, user, env, u))
+			results = append(results, r.executeTool(ctx, sess, user, env, u, disabled, opts))
 			if ctx.Err() != nil {
 				break
 			}
@@ -480,7 +505,7 @@ func (r *Runner) verify(ctx context.Context, sessionID string, env *tools.Env, c
 }
 
 // executeTool runs one tool call through policy, approvals and the tool itself.
-func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *store.User, env *tools.Env, u llm.ContentBlock) llm.ContentBlock {
+func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *store.User, env *tools.Env, u llm.ContentBlock, disabled map[string]bool, opts RunOptions) llm.ContentBlock {
 	result := llm.ContentBlock{Type: llm.BlockToolResult, ToolUseID: u.ToolUseID}
 	fail := func(msg string) llm.ContentBlock {
 		result.ToolOutput, result.IsError = msg, true
@@ -488,7 +513,7 @@ func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *sto
 		return result
 	}
 	tool, ok := r.Tools.Get(u.ToolName, user.Role)
-	if !ok {
+	if !ok || disabled[u.ToolName] {
 		return fail(fmt.Sprintf("unknown tool %q", u.ToolName))
 	}
 	subject := tool.Subject(u.ToolInput)
@@ -500,6 +525,10 @@ func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *sto
 		_ = r.Store.Audit(context.WithoutCancel(ctx), user.ID, "tool.denied", sess.ID, "", map[string]any{"tool": u.ToolName, "subject": subject, "reason": dec.Reason})
 		return fail("denied by policy (" + dec.Reason + "). Do not retry this action.")
 	case policy.Ask:
+		if opts.DenyApprovals {
+			_ = r.Store.Audit(context.WithoutCancel(ctx), user.ID, "tool.denied", sess.ID, "", map[string]any{"tool": u.ToolName, "subject": subject, "reason": "unattended run; approval required"})
+			return fail("this tool call needs approval, and this is an unattended scheduled run, so it was denied automatically. Do not retry it; finish what you can without it and say what needs a person.")
+		}
 		approved, reason, err := r.awaitApproval(ctx, sess.ID, u, subject)
 		if err != nil {
 			return fail("approval failed: " + err.Error())

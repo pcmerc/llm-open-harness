@@ -129,6 +129,62 @@ var migrations = []string{
 	// hashes can never match, so remove them; users sign in again and
 	// re-create API keys.
 	`DELETE FROM tokens`,
+	// 5: projects, library, schedules, per-user UI preferences
+	`ALTER TABLE sessions ADD COLUMN project_id {{ID}} NOT NULL DEFAULT '';
+	CREATE INDEX sessions_project ON sessions(project_id);
+	CREATE TABLE projects (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name {{STR}} NOT NULL,
+		description {{TEXT}} NOT NULL,
+		instructions {{TEXT}} NOT NULL,
+		memory {{TEXT}} NOT NULL,
+		default_model {{STR}} NOT NULL DEFAULT '',
+		config {{TEXT}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX projects_user ON projects(user_id, updated_at);
+	CREATE TABLE library_items (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		kind {{STR}} NOT NULL,
+		name {{STR}} NOT NULL,
+		description {{TEXT}} NOT NULL,
+		content {{TEXT}} NOT NULL,
+		size {{BIG}} NOT NULL DEFAULT 0,
+		sha256 {{STR}} NOT NULL DEFAULT '',
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX library_user ON library_items(user_id, kind, updated_at);
+	CREATE TABLE schedules (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name {{STR}} NOT NULL,
+		cron {{STR}} NOT NULL,
+		timezone {{STR}} NOT NULL,
+		prompt {{TEXT}} NOT NULL,
+		model {{STR}} NOT NULL DEFAULT '',
+		project_id {{ID}} NOT NULL DEFAULT '',
+		session_id {{ID}} NOT NULL DEFAULT '',
+		on_approval {{STR}} NOT NULL,
+		enabled {{BIG}} NOT NULL DEFAULT 1,
+		next_run_at {{BIG}} NOT NULL DEFAULT 0,
+		last_run_at {{BIG}} NOT NULL DEFAULT 0,
+		last_status {{STR}} NOT NULL DEFAULT '',
+		last_session_id {{ID}} NOT NULL DEFAULT '',
+		last_error {{TEXT}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX schedules_user ON schedules(user_id);
+	CREATE INDEX schedules_due ON schedules(enabled, next_run_at);
+	CREATE TABLE user_prefs (
+		user_id {{ID}} PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		prefs {{TEXT}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	)`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

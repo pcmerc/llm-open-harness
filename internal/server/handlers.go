@@ -233,42 +233,65 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Title  string              `json:"title"`
-		Model  string              `json:"model"`
-		Config store.SessionConfig `json:"config"`
+		Title     string              `json:"title"`
+		Model     string              `json:"model"`
+		ProjectID string              `json:"project_id"`
+		Config    store.SessionConfig `json:"config"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	p := principal(r)
-	m, ok := s.Models.Model(in.Model)
-	if !ok || !m.AllowedFor(p.User.Role) {
-		writeErr(w, 400, "unknown or unauthorized model")
-		return
-	}
-	if len(in.Title) > 200 || len(in.Config.SystemPrompt) > 20000 || len(in.Config.VerifyCommands) > 10 {
-		writeErr(w, 400, "title, system_prompt or verify_commands too large")
-		return
-	}
-	for _, c := range in.Config.VerifyCommands {
-		if len(c) > 4096 || strings.TrimSpace(c) == "" {
-			writeErr(w, 400, "invalid verify command")
-			return
+	sess, status, msg := s.newSession(r.Context(), p.User, in.Title, in.Model, in.ProjectID, in.Config)
+	if sess == nil {
+		if status == 500 {
+			s.internal(w, r, errors.New(msg))
+		} else {
+			writeErr(w, status, msg)
 		}
-	}
-	for _, t := range in.Config.AutoApprove {
-		if _, ok := s.Runner.Tools.Get(t, p.User.Role); !ok {
-			writeErr(w, 400, "auto_approve references unknown tool "+t)
-			return
-		}
-	}
-	sess := &store.Session{UserID: p.User.ID, Title: in.Title, Model: in.Model, Config: in.Config}
-	if err := s.Store.CreateSession(r.Context(), sess); err != nil {
-		s.internal(w, r, err)
 		return
 	}
-	s.audit(r, "session.create", sess.ID, map[string]any{"model": in.Model, "verify_commands": in.Config.VerifyCommands, "auto_approve": in.Config.AutoApprove})
+	s.audit(r, "session.create", sess.ID, map[string]any{"model": sess.Model, "project": sess.ProjectID,
+		"verify_commands": sess.Config.VerifyCommands, "auto_approve": sess.Config.AutoApprove})
 	writeJSON(w, 201, sess)
+}
+
+// newSession validates and creates a session for user. A project supplies
+// defaults for the model, verify commands and auto-approved tools.
+func (s *Server) newSession(ctx context.Context, user *store.User, title, model, projectID string, cfg store.SessionConfig) (*store.Session, int, string) {
+	proj, ok := s.ownedProjectFor(ctx, projectID, user.ID)
+	if !ok {
+		return nil, 400, "unknown project"
+	}
+	if proj != nil {
+		if model == "" {
+			model = proj.DefaultModel
+		}
+		if cfg.VerifyCommands == nil {
+			cfg.VerifyCommands = proj.Config.VerifyCommands
+		}
+		if cfg.AutoApprove == nil {
+			cfg.AutoApprove = proj.Config.AutoApprove
+		}
+	}
+	m, ok := s.Models.Model(model)
+	if !ok || !m.AllowedFor(user.Role) {
+		return nil, 400, "unknown or unauthorized model"
+	}
+	if !textOK(title, 200) || !textOK(cfg.SystemPrompt, 20000) {
+		return nil, 400, "title, system_prompt or verify_commands too large"
+	}
+	if msg := s.validateRunConfig(user.Role, cfg.VerifyCommands, cfg.AutoApprove, cfg.DisabledTools); msg != "" {
+		if strings.HasPrefix(msg, "unknown tool ") {
+			msg = "auto_approve references " + msg
+		}
+		return nil, 400, msg
+	}
+	sess := &store.Session{UserID: user.ID, Title: strings.TrimSpace(title), Model: model, ProjectID: projectID, Config: cfg}
+	if err := s.Store.CreateSession(ctx, sess); err != nil {
+		return nil, 500, err.Error()
+	}
+	return sess, 201, ""
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
@@ -300,6 +323,9 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
+	if s.Runner.Changes != nil {
+		_ = s.Runner.Changes.Remove(sess.ID)
+	}
 	s.audit(r, "session.delete", sess.ID, nil)
 	w.WriteHeader(204)
 }
@@ -324,35 +350,52 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	// Runs execute with the session owner's identity and budget.
+	if err := s.launchRun(sess, owner, in.Text, agent.RunOptions{}); err != nil {
+		switch {
+		case errors.Is(err, errTooManyRuns):
+			writeErr(w, 429, "too many concurrent runs")
+		case errors.Is(err, errLimiterDown):
+			writeErr(w, 503, "rate limiter unavailable")
+		case errors.Is(err, agent.ErrBusy):
+			writeErr(w, 409, "session is already running")
+		default:
+			s.internal(w, r, err)
+		}
+		return
+	}
+	s.audit(r, "session.run", sess.ID, map[string]any{"chars": len(in.Text)})
+	writeJSON(w, 202, map[string]string{"status": "accepted", "events": "/v1/sessions/" + sess.ID + "/events"})
+}
+
+var (
+	errTooManyRuns = errors.New("too many concurrent runs")
+	errLimiterDown = errors.New("rate limiter unavailable")
+)
+
+// launchRun starts a run in the background with the session owner's
+// identity, budget and concurrency slot. Both user messages and scheduled
+// runs come through here.
+func (s *Server) launchRun(sess *store.Session, owner *store.User, text string, opts agent.RunOptions) error {
+	ctx := context.Background()
 	// Slot TTL bounds how long a crashed replica can hold it.
-	release, ok, err := s.Limiter.Acquire(r.Context(), "runs:"+owner.ID, s.Cfg.Agent.RunTimeout+5*time.Minute)
+	release, ok, err := s.Limiter.Acquire(ctx, "runs:"+owner.ID, s.Cfg.Agent.RunTimeout+5*time.Minute)
 	if err != nil {
 		slog.Warn("concurrency limiter unavailable", "err", err)
 		if s.Cfg.RateLimit.FailClosed {
-			writeErr(w, 503, "rate limiter unavailable")
-			return
+			return errLimiterDown
 		}
 		release, ok = func() {}, true
 	}
 	if !ok {
-		writeErr(w, 429, "too many concurrent runs")
-		return
+		return errTooManyRuns
 	}
-	lease, err := s.Runner.Start(r.Context(), sess.ID)
+	lease, err := s.Runner.Start(ctx, sess.ID)
 	if err != nil {
 		release()
-		if errors.Is(err, agent.ErrBusy) {
-			writeErr(w, 409, "session is already running")
-			return
-		}
-		s.internal(w, r, err)
-		return
+		return err
 	}
-	s.audit(r, "session.run", sess.ID, map[string]any{"chars": len(in.Text)})
-
-	// The run outlives this request; it is bounded by agent.run_timeout.
-	ctx, cancel := context.WithCancel(context.Background())
+	// The run outlives the request; it is bounded by agent.run_timeout.
+	rctx, cancel := context.WithCancel(ctx)
 	s.trackRun(sess.ID, cancel)
 	s.runs.Add(1)
 	go func() {
@@ -360,11 +403,11 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		defer release()
 		defer s.untrackRun(sess.ID)
 		defer cancel()
-		if err := s.Runner.Run(ctx, lease, owner, in.Text); err != nil {
+		if err := s.Runner.RunWith(rctx, lease, owner, text, opts); err != nil {
 			slog.Warn("run ended with error", "session", sess.ID, "err", err)
 		}
 	}()
-	writeJSON(w, 202, map[string]string{"status": "accepted", "events": "/v1/sessions/" + sess.ID + "/events"})
+	return nil
 }
 
 func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {

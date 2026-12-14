@@ -15,12 +15,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // schedules use IANA time zones even on minimal images
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/mcp"
@@ -115,6 +118,9 @@ func run(cfgPath string, args []string) error {
 		Store: st, Models: models, Tools: toolReg,
 		Policy: policy.New(cfg.Policy), Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent,
 		Sandbox: cfg.Sandbox, Budget: cfg.RateLimit.TokensPerDay, Owner: host + "/" + store.NewID()[:8],
+		// Baselines live beside the session workspaces, never inside one, so
+		// sandboxed commands can't see or alter them.
+		Changes: &changes.Tracker{Dir: filepath.Join(cfg.Sandbox.WorkspaceRoot, ".baselines")},
 	}
 
 	var oidc *auth.OIDC
@@ -135,6 +141,7 @@ func run(cfgPath string, args []string) error {
 		Cfg: cfg, Store: st, Tokens: tokens, OIDC: oidc, Runner: runner, Models: models,
 		Limiter: limiter,
 	}
+	srv.StartScheduler(ctx)
 	hs := &http.Server{
 		Addr:              cfg.Server.Addr,
 		Handler:           srv.Handler(),

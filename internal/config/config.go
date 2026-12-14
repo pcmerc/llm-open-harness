@@ -31,6 +31,38 @@ type Config struct {
 	// MCPServers are Model Context Protocol servers whose tools are offered
 	// to the model. Only administrators (via this file) can add them.
 	MCPServers []MCPServer `yaml:"mcp_servers"`
+	Library    Library     `yaml:"library"`
+	Scheduler  Scheduler   `yaml:"scheduler"`
+	// Templates are starter tasks shown in Explore, in addition to the
+	// built-in ones.
+	Templates []Template `yaml:"templates"`
+}
+
+// Library stores users' saved prompts and files.
+type Library struct {
+	// Root holds saved files (one directory per user). Use shared storage
+	// when running several replicas. Default: ./library
+	Root         string `yaml:"root"`
+	MaxFileBytes int64  `yaml:"max_file_bytes"` // default 25 MiB
+	MaxItems     int    `yaml:"max_items"`      // per user, default 500
+}
+
+// Scheduler runs agent tasks on cron schedules.
+type Scheduler struct {
+	Disabled     bool          `yaml:"disabled"`
+	PollInterval time.Duration `yaml:"poll_interval"` // default 30s
+	MinInterval  time.Duration `yaml:"min_interval"`  // shortest gap between runs, default 15m
+	MaxPerUser   int           `yaml:"max_per_user"`  // default 20
+}
+
+// Template is a starter task offered in Explore.
+type Template struct {
+	Name           string   `yaml:"name" json:"name"`
+	Description    string   `yaml:"description" json:"description"`
+	Category       string   `yaml:"category" json:"category"`
+	Prompt         string   `yaml:"prompt" json:"prompt"`
+	SystemPrompt   string   `yaml:"system_prompt" json:"system_prompt,omitempty"`
+	VerifyCommands []string `yaml:"verify_commands" json:"verify_commands,omitempty"`
 }
 
 // MCPServer configures one MCP server. Its tools are exposed as
@@ -333,6 +365,20 @@ func (c *Config) applyDefaults() {
 	if c.Sandbox.Timeout == 0 {
 		c.Sandbox.Timeout = 2 * time.Minute
 	}
+	if c.Library.Root == "" {
+		c.Library.Root = "./library"
+	}
+	if c.Library.MaxFileBytes == 0 {
+		c.Library.MaxFileBytes = 25 << 20
+	}
+	def(&c.Library.MaxItems, 500)
+	if c.Scheduler.PollInterval == 0 {
+		c.Scheduler.PollInterval = 30 * time.Second
+	}
+	if c.Scheduler.MinInterval == 0 {
+		c.Scheduler.MinInterval = 15 * time.Minute
+	}
+	def(&c.Scheduler.MaxPerUser, 20)
 	if c.Sandbox.WorkspaceRoot == "" {
 		c.Sandbox.WorkspaceRoot = "./workspaces"
 	}
@@ -396,6 +442,17 @@ func (c *Config) Validate() error {
 	}
 	if c.Sandbox.Network != "none" && c.Sandbox.Network != "bridge" {
 		return fmt.Errorf("config: sandbox.network must be none|bridge")
+	}
+	if c.Scheduler.MinInterval < time.Minute || c.Scheduler.PollInterval < time.Second {
+		return fmt.Errorf("config: scheduler.min_interval must be >= 1m and poll_interval >= 1s")
+	}
+	if c.Library.MaxFileBytes < 0 || c.Library.MaxItems < 0 {
+		return fmt.Errorf("config: library limits must be positive")
+	}
+	for _, t := range c.Templates {
+		if t.Name == "" || t.Prompt == "" {
+			return fmt.Errorf("config: templates need a name and a prompt")
+		}
 	}
 	if (c.Server.TLSCertFile == "") != (c.Server.TLSKeyFile == "") {
 		return fmt.Errorf("config: tls_cert_file and tls_key_file must be set together")

@@ -16,6 +16,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
@@ -86,6 +87,7 @@ type env struct {
 	toks   map[string]string // role/name -> token
 	srvCfg *config.Config
 	runner *agent.Runner
+	server *Server
 }
 
 func setup(t *testing.T) *env {
@@ -110,12 +112,14 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	runner := &agent.Runner{Store: st, Models: reg, Tools: tools.NewRegistry(tools.Builtins(nil)...), Policy: policy.New(cfg.Policy),
-		Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent, Sandbox: cfg.Sandbox, Owner: "test"}
+		Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent, Sandbox: cfg.Sandbox, Owner: "test",
+		Changes: &changes.Tracker{Dir: filepath.Join(dir, "ws", ".baselines")}}
+	cfg.Library.Root = filepath.Join(dir, "library")
 	s := &Server{Cfg: cfg, Store: st, Tokens: tokens, Runner: runner, Models: reg, Limiter: ratelimit.NewMemory(ratelimit.Limits{RequestsPerMinute: 10000, Burst: 1000, MaxConcurrent: 4})}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 
-	e := &env{srv: srv, st: st, model: model, ws: cfg.Sandbox.WorkspaceRoot, toks: map[string]string{}, srvCfg: cfg, runner: runner}
+	e := &env{srv: srv, st: st, model: model, ws: cfg.Sandbox.WorkspaceRoot, toks: map[string]string{}, srvCfg: cfg, runner: runner, server: s}
 	for _, u := range []struct{ name, role string }{{"admin", "admin"}, {"alice", "operator"}, {"bob", "operator"}, {"viewer", "viewer"}} {
 		user := &store.User{Email: u.name + "@example.com", Role: u.role}
 		if err := st.CreateUser(ctx, user); err != nil {

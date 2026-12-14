@@ -220,6 +220,7 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 		fsError(w, err)
 		return
 	}
+	s.foldIntoBaseline(sess.ID, root, []string{name})
 	s.audit(r, "workspace.upload", sess.ID, map[string]any{"path": name, "bytes": n})
 	writeJSON(w, 201, map[string]any{"path": name, "size": n})
 }
@@ -313,6 +314,11 @@ func (s *Server) uploadArchive(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid archive: "+err.Error())
 		return
 	}
+	uploaded := make([]string, 0, len(files))
+	for f := range files {
+		uploaded = append(uploaded, path.Join(dir, f))
+	}
+	s.foldIntoBaseline(sess.ID, root, uploaded)
 	s.audit(r, "workspace.upload_archive", sess.ID, map[string]any{"path": dir, "files": len(files)})
 	writeJSON(w, 201, map[string]any{"path": dir, "files": len(files)})
 }
@@ -328,7 +334,8 @@ func (s *Server) bodyLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		limit := s.Cfg.Server.MaxBodyBytes
 		if (r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/files/content")) ||
-			(r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/archive")) {
+			(r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/archive")) ||
+			(r.Method == http.MethodPut && r.URL.Path == "/v1/library/files") {
 			limit = s.Cfg.Server.MaxUploadBytes
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)

@@ -1,0 +1,150 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/pcmerc/llm-open-harness/internal/llm"
+	"github.com/pcmerc/llm-open-harness/internal/store"
+)
+
+// Prompt is the system prompt, kept in parts so the UI can show what each
+// contributes to the context window.
+type Prompt struct {
+	Base                string
+	ProjectInstructions string
+	ProjectMemory       string
+	SessionInstructions string
+}
+
+// Text assembles the system prompt. Project memory is user-written notes;
+// it is framed as background so it can't silently override the user.
+func (p Prompt) Text() string {
+	var b strings.Builder
+	b.WriteString(p.Base)
+	if p.ProjectInstructions != "" {
+		b.WriteString("\n\nProject instructions (from the user):\n")
+		b.WriteString(p.ProjectInstructions)
+	}
+	if p.ProjectMemory != "" {
+		b.WriteString("\n\nProject memory (notes the user saved from earlier work; may be out of date):\n")
+		b.WriteString(p.ProjectMemory)
+	}
+	if p.SessionInstructions != "" {
+		b.WriteString("\n\nAdditional instructions for this session:\n")
+		b.WriteString(p.SessionInstructions)
+	}
+	return b.String()
+}
+
+// SystemPrompt builds the prompt for a session (project may be nil).
+func (r *Runner) SystemPrompt(project *store.Project, sess *store.Session) Prompt {
+	p := Prompt{Base: DefaultSystemPrompt, SessionInstructions: sess.Config.SystemPrompt}
+	if r.Cfg.SystemPrompt != "" {
+		p.Base = r.Cfg.SystemPrompt
+	}
+	if project != nil {
+		p.ProjectInstructions, p.ProjectMemory = project.Instructions, project.Memory
+	}
+	return p
+}
+
+// DisabledTools merges the session's and the project's disabled tools.
+func DisabledTools(project *store.Project, sess *store.Session) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range sess.Config.DisabledTools {
+		out[t] = true
+	}
+	if project != nil {
+		for _, t := range project.Config.DisabledTools {
+			out[t] = true
+		}
+	}
+	return out
+}
+
+// ToolSpecs returns the tools offered to the model for role, minus disabled.
+func (r *Runner) ToolSpecs(role string, disabled map[string]bool) []llm.ToolSpec {
+	return slices.DeleteFunc(r.Tools.Specs(role), func(s llm.ToolSpec) bool { return disabled[s.Name] })
+}
+
+// ContextCategory is one slice of the estimated context.
+type ContextCategory struct {
+	Name   string `json:"name"`
+	Tokens int    `json:"tokens"`
+}
+
+// ContextUsage estimates how full a session's context window is.
+type ContextUsage struct {
+	Window          int               `json:"window"`
+	Tokens          int               `json:"tokens"`
+	Percent         float64           `json:"percent"`
+	CompactAt       float64           `json:"compact_at"` // fraction of the window
+	Categories      []ContextCategory `json:"categories"`
+	CompactedBefore bool              `json:"compacted_before"`
+	Estimated       bool              `json:"estimated"`
+}
+
+func est(n int) int { return (n + 3) / 4 }
+
+// Context estimates the context a session's next model call would use.
+func (r *Runner) Context(ctx context.Context, sess *store.Session, role string) (*ContextUsage, error) {
+	model, ok := r.Models.Model(sess.Model)
+	if !ok {
+		return nil, errors.New("model is not configured")
+	}
+	var project *store.Project
+	if sess.ProjectID != "" {
+		p, err := r.Store.GetProject(ctx, sess.ProjectID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		project = p
+	}
+	prompt := r.SystemPrompt(project, sess)
+	conv, summary, err := loadConversation(ctx, r.Store, sess.ID)
+	if err != nil {
+		return nil, err
+	}
+	specs, _ := json.Marshal(r.ToolSpecs(role, DisabledTools(project, sess)))
+	var user, assistant, calls, results int
+	for _, m := range conv.msgs {
+		for _, b := range m.Content {
+			switch b.Type {
+			case llm.BlockToolUse:
+				calls += len(b.ToolName) + len(b.ToolInput) + 16
+			case llm.BlockToolResult:
+				results += len(b.ToolOutput) + 16
+			default:
+				if m.Role == llm.RoleUser {
+					user += len(b.Text) + 16
+				} else {
+					assistant += len(b.Text) + 16
+				}
+			}
+		}
+	}
+	cats := []ContextCategory{
+		{"System prompt", est(len(prompt.Base))},
+		{"Instructions", est(len(prompt.ProjectInstructions) + len(prompt.SessionInstructions))},
+		{"Memory", est(len(prompt.ProjectMemory))},
+		{"Tool definitions", est(len(specs))},
+		{"Summary of earlier turns", est(len(summary))},
+		{"Your messages", est(user)},
+		{"Agent replies", est(assistant)},
+		{"Tool calls", est(calls)},
+		{"Tool results", est(results)},
+	}
+	u := &ContextUsage{Window: model.ContextWindow, CompactAt: r.Cfg.CompactionRatio, Categories: cats,
+		CompactedBefore: summary != "", Estimated: true}
+	for _, c := range cats {
+		u.Tokens += c.Tokens
+	}
+	if u.Window > 0 {
+		u.Percent = float64(u.Tokens) * 100 / float64(u.Window)
+	}
+	return u, nil
+}
