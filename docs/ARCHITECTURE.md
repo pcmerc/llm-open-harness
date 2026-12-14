@@ -65,8 +65,10 @@ strictly (unknown fields are rejected). File tools go through `os.Root`, which
 blocks `..`, absolute paths and symlink escapes at the syscall level. `bash`
 runs only through a `sandbox.Executor` (Docker, Kubernetes or Firecracker).
 Output is capped, and timeouts kill the container, pod or VM rather than just
-the client process. MCP servers add tools at startup; they are filtered by
-role per run and always pass through the same policy and approval path.
+the client process. MCP servers add tools at startup (a server that is down then
+is retried in the background and adds its tools when it connects); they are
+filtered by role per run and always pass through the same policy and
+approval path.
 
 **Context management.**
 * *Persistence:* every message and event is written to the DB as it happens, so

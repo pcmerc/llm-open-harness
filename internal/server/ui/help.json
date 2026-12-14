@@ -365,7 +365,7 @@
    "title": "Plugins",
    "blocks": [
     {
-     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`."
+     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
     },
     {
      "p": "Each tool shows the policy decision for your role: **Runs automatically**, **Asks for approval** or **Blocked**. Some rules depend on the input (for example a specific command), so a tool can be allowed for some calls and ask for others. Administrators configure tools and MCP servers."
@@ -1127,7 +1127,7 @@
        ],
        [
         "mcp_servers[].required",
-        "Fail startup if the server can't be reached."
+        "Fail startup if the server can't be reached. Otherwise an unreachable server is retried in the background (15 s backoff, up to 5 min) and its tools appear once it connects."
        ],
        [
         "library.root",
@@ -1289,6 +1289,7 @@
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
       "`user.create`, `user.update`",
+      "`mcp.server_connected` (an MCP server that was down at startup connected; lists the tools added)",
       "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive` (and `_failed` variants)"
      ]
     }

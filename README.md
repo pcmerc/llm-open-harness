@@ -195,7 +195,9 @@ Administrators add MCP servers under `mcp_servers` (see
 `harness.example.yaml`). Their tools appear as `mcp__<server>__<tool>`, can be
 restricted with `allowed_roles`, and need approval unless a policy rule names
 them, for example `{tool: "mcp__github__get_*", decision: allow}`. stdio
-servers run in a locked-down container, never directly on the host.
+servers run in a locked-down container, never directly on the host. A server
+that is unreachable at startup is retried in the background and its tools
+appear once it connects (set `required: true` to refuse to start instead).
 
 ## SSO login
 

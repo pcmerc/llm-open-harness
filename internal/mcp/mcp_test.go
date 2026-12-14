@@ -225,6 +225,75 @@ func TestUnavailableServer(t *testing.T) {
 	}
 }
 
+func TestRetryDownServer(t *testing.T) {
+	oldMin, oldMax := retryMin, retryMax
+	retryMin, retryMax = 5*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { retryMin, retryMax = oldMin, oldMax })
+
+	var dials, fails atomic.Int32
+	up := memDialer(t, testServer(), &dials, nil)
+	flaky := func(ctx context.Context) (sdk.Transport, error) {
+		if fails.Add(1) <= 3 {
+			return nil, errors.New("refused")
+		}
+		return up(ctx)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m, err := start(ctx, []config.MCPServer{cfg("late")}, []Dialer{flaky})
+	if err != nil || len(m.Tools()) != 0 {
+		t.Fatalf("startup: %v, %d tools", err, len(m.Tools()))
+	}
+	defer m.Close()
+
+	got := make(chan []tools.Tool, 1)
+	done := make(chan struct{})
+	go func() {
+		m.RetryDown(ctx, func(server string, ts []tools.Tool) {
+			if server != "late" {
+				t.Errorf("server = %q", server)
+			}
+			got <- ts
+		})
+		close(done)
+	}()
+	select {
+	case ts := <-got:
+		if len(ts) == 0 || len(m.Tools()) != len(ts) {
+			t.Fatalf("tools after retry: %d, manager %d", len(ts), len(m.Tools()))
+		}
+		for _, tool := range ts {
+			if !strings.HasPrefix(tool.Spec().Name, "mcp__late__") {
+				t.Fatalf("unexpected tool name %q", tool.Spec().Name)
+			}
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server never came up")
+	}
+	<-done // RetryDown returns once every down server is connected
+	if fails.Load() < 4 {
+		t.Fatalf("expected retries, got %d dials", fails.Load())
+	}
+}
+
+func TestRetryDownStopsOnCancel(t *testing.T) {
+	oldMin := retryMin
+	retryMin = time.Millisecond
+	t.Cleanup(func() { retryMin = oldMin })
+	down := func(context.Context) (sdk.Transport, error) { return nil, errors.New("refused") }
+	ctx, cancel := context.WithCancel(context.Background())
+	m, _ := start(ctx, []config.MCPServer{cfg("never")}, []Dialer{down})
+	done := make(chan struct{})
+	go func() { m.RetryDown(ctx, func(string, []tools.Tool) { t.Error("must not come up") }); close(done) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RetryDown did not stop on cancel")
+	}
+}
+
 func TestWrapRejectsHostileTools(t *testing.T) {
 	s := &server{cfg: cfg("x")}
 	cases := map[string]*sdk.Tool{

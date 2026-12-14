@@ -108,11 +108,24 @@ func run(cfgPath string, args []string) error {
 		return err
 	}
 	defer mcpMgr.Close()
-	for _, t := range mcpMgr.Tools() {
-		if !toolReg.Add(t) {
-			slog.Warn("mcp tool name already registered; skipped", "tool", t.Spec().Name)
+	addMCP := func(ts []tools.Tool) []string {
+		var added []string
+		for _, t := range ts {
+			if !toolReg.Add(t) {
+				slog.Warn("mcp tool name already registered; skipped", "tool", t.Spec().Name)
+				continue
+			}
+			added = append(added, t.Spec().Name)
 		}
+		return added
 	}
+	addMCP(mcpMgr.Tools())
+	// Servers that were down at startup are retried in the background; their
+	// tools become available (and are audited) once they connect.
+	go mcpMgr.RetryDown(ctx, func(server string, ts []tools.Tool) {
+		added := addMCP(ts)
+		_ = st.Audit(context.WithoutCancel(ctx), "", "mcp.server_connected", server, "", map[string]any{"tools": added})
+	})
 	host, _ := os.Hostname()
 	runner := &agent.Runner{
 		Store: st, Models: models, Tools: toolReg,

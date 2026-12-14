@@ -105,6 +105,12 @@ Firecracker executor if that last one matters to you.
   approval by default. The policy engine never lets a `"*"` allow rule or a
   permissive `policy.default` auto-allow an MCP tool: an allow rule must name
   it (e.g. `mcp__github__get_*`).
+* Tool lists are read once per server. A server that is unreachable at startup
+  is retried in the background (backoff from 15 s up to 5 min); when it
+  connects, its tools are added and an `mcp.server_connected` audit event
+  lists them. A server that connected is never re-listed, so a compromised
+  server can't swap a tool's description or schema mid-session. Set
+  `required: true` to refuse to start without a server instead.
 * **stdio** servers run in a fresh container per connection: `--network none`
   unless `network: bridge`, read-only rootfs, all capabilities dropped,
   `no-new-privileges`, uid 65534, resource limits, no workspace mount. Secrets
@@ -301,8 +307,6 @@ actor, target, IP and timestamp. The full list is in the admin help.
   backend; `memory` is per replica. If Redis or the database is unreachable,
   requests are rejected (HTTP 503) by default; set `rate_limit.fail_closed:
   false` to allow them instead, favouring availability over enforcement.
-* MCP tool lists are discovered at startup. A server that is down then stays
-  disabled until restart (set `required: true` to refuse to start instead).
 * SQLite is for a single node. Use Postgres or MySQL for multiple replicas.
 * MySQL ignores inline `REFERENCES`. The store deletes child rows explicitly
   when a session is deleted.

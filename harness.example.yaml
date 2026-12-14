@@ -154,7 +154,7 @@ mcp_servers: []
 #    env_from: {}                          # {VAR_IN_CONTAINER: HOST_ENV_VAR}
 #    memory: 256m
 #    trust_annotations: false              # true = honour the server's readOnlyHint
-#    required: false                       # true = refuse to start if unreachable
+#    required: false                       # true = refuse to start if unreachable (false: retry in the background)
 
 # Your library: private saved prompts and files per user.
 library:
