@@ -84,10 +84,13 @@ type toolResult struct {
 }
 
 type block struct {
-	Text       *string     `json:"text,omitempty"`
-	ToolUse    *toolUse    `json:"toolUse,omitempty"`
-	ToolResult *toolResult `json:"toolResult,omitempty"`
-	CachePoint *cachePoint `json:"cachePoint,omitempty"`
+	// ReasoningContent is Converse's reasoning block ({"reasoningText":
+	// {"text","signature"}} or {"redactedContent": "..."}), kept verbatim.
+	ReasoningContent json.RawMessage `json:"reasoningContent,omitempty"`
+	Text             *string         `json:"text,omitempty"`
+	ToolUse          *toolUse        `json:"toolUse,omitempty"`
+	ToolResult       *toolResult     `json:"toolResult,omitempty"`
+	CachePoint       *cachePoint     `json:"cachePoint,omitempty"`
 }
 
 type message struct {
@@ -129,6 +132,26 @@ type response struct {
 }
 
 func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
+	return llm.RecoverReasoning(p.name, req, func(req llm.Request) (*llm.Response, error) { return p.complete(ctx, req) })
+}
+
+// replayable reports whether a reasoningContent value must go back to the
+// model: Claude's signed reasoning or redacted content. Unsigned reasoning
+// (other model families) isn't bound to anything and isn't sent back.
+func replayable(raw json.RawMessage) bool {
+	var rc struct {
+		ReasoningText *struct {
+			Signature string `json:"signature"`
+		} `json:"reasoningText"`
+		RedactedContent string `json:"redactedContent"`
+	}
+	if json.Unmarshal(raw, &rc) != nil {
+		return false
+	}
+	return rc.RedactedContent != "" || (rc.ReasoningText != nil && rc.ReasoningText.Signature != "")
+}
+
+func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
 	r := request{InferenceConfig: map[string]any{}}
 	if req.System != "" {
 		r.System = []systemBlock{{Text: req.System}}
@@ -166,6 +189,11 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 		wm := message{Role: string(m.Role)}
 		for _, b := range m.Content {
 			switch b.Type {
+			case llm.BlockReasoning:
+				// Only Converse's own blocks, only in assistant turns, unchanged.
+				if m.Role == llm.RoleAssistant && b.ReasoningFormat == llm.ReasoningBedrock && json.Valid(b.ReasoningRaw) {
+					wm.Content = append(wm.Content, block{ReasoningContent: b.ReasoningRaw})
+				}
 			case llm.BlockText:
 				if b.Text != "" {
 					t := b.Text
@@ -205,6 +233,11 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 	out := &llm.Response{Message: llm.Message{Role: llm.RoleAssistant}}
 	for _, b := range resp.Output.Message.Content {
 		switch {
+		case len(b.ReasoningContent) > 0:
+			if replayable(b.ReasoningContent) {
+				out.Message.Content = append(out.Message.Content, llm.ContentBlock{Type: llm.BlockReasoning,
+					ReasoningFormat: llm.ReasoningBedrock, ReasoningRaw: append(json.RawMessage(nil), b.ReasoningContent...)})
+			}
 		case b.Text != nil:
 			out.Message.Content = append(out.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: *b.Text})
 		case b.ToolUse != nil:

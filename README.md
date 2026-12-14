@@ -165,8 +165,9 @@ providers; set `prompt_cache: true` on a Bedrock model to enable it there, or
 automatically; the harness reports cached token counts for every provider
 that returns them.
 
-Claude's reasoning (`thinking` and `redacted_thinking` blocks) is stored with
-the session and sent back unchanged on later turns, as Claude requires. The
+Claude's reasoning (`thinking` and `redacted_thinking` blocks, or
+`reasoningContent` on Bedrock) is stored with the session and sent back
+unchanged on later turns, as Claude requires. The
 blocks are bound to the conversation, so after a change to the system prompt,
 the tool set, the provider or the compaction summary the stale ones are
 dropped (oldest first). If Claude still rejects one, the request is retried

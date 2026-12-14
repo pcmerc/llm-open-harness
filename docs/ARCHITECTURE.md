@@ -164,9 +164,13 @@ prompt, tool set (as a sorted set) and compaction summary, and replays only
 the newest run that matches the current fingerprint: stale blocks are dropped
 as a leading run, which Claude accepts, never from the middle. Keep-tail
 compaction and edited instructions, memory or tools therefore don't send
-invalid blocks. As a safety net, a 400 rejecting a thinking block is retried
-once with all reasoning removed. Other adapters ignore reasoning blocks, and
-the message API and event stream omit them.
+invalid blocks. The Bedrock adapter does the same with Converse
+`reasoningContent` values, keeping only signed or redacted reasoning
+(Claude's); unsigned reasoning from other model families isn't sent back.
+As a safety net, a 400 rejecting a replayed reasoning block is retried once
+with all reasoning removed. Each block records its format, so it only goes
+back to the API that produced it; other adapters ignore it, and the message
+API and event stream omit it.
 
 **Guardrails.** RBAC (admin, operator, viewer) gates every endpoint. Policy
 rules gate every tool call. `ask` creates a durable approval that any replica

@@ -4,9 +4,7 @@ package anthropic
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 
@@ -275,30 +273,9 @@ func (p *Provider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc
 	})
 }
 
-// ThinkingRejected reports the API refusing a replayed thinking block, e.g.
-// "Invalid `signature` in `thinking` block": the history it was bound to
-// changed, or it came from another account. The 400 comes before any output.
-func ThinkingRejected(err error) bool {
-	var ae *llm.APIError
-	if !errors.As(err, &ae) || ae.StatusCode != http.StatusBadRequest {
-		return false
-	}
-	m := strings.ToLower(ae.Message)
-	return strings.Contains(m, "thinking") && strings.Contains(m, "signature")
-}
-
-// RecoverThinking runs call, and if the API rejects a replayed thinking
-// block, retries once without any reasoning blocks. That is the documented
-// recovery: the turn proceeds without the earlier reasoning. The agent avoids
-// the edits that cause it, so this is a safety net, not the normal path.
+// RecoverThinking is llm.RecoverReasoning; kept for the Claude adapters.
 func RecoverThinking(provider string, req llm.Request, call func(llm.Request) (*llm.Response, error)) (*llm.Response, error) {
-	resp, err := call(req)
-	if err == nil || !ThinkingRejected(err) || !llm.HasReasoning(req.Messages) {
-		return resp, err
-	}
-	slog.Warn("provider rejected replayed thinking blocks; retrying without them", "provider", provider)
-	req.Messages = llm.StripReasoning(req.Messages)
-	return call(req)
+	return llm.RecoverReasoning(provider, req, call)
 }
 
 // StreamParser accumulates a Messages API event stream into a response.
