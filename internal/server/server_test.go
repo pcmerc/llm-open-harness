@@ -79,7 +79,10 @@ func setup(t *testing.T) *env {
 	model := &scripted{}
 	reg := registry.New([]registry.Model{{ModelConfig: config.ModelConfig{Alias: "fake", Provider: "fake", Model: "m", MaxTokens: 100, ContextWindow: 100000}, Provider: model}})
 	exec, _ := sandbox.New(context.Background(), cfg.Sandbox)
-	tokens := &auth.Tokens{Store: st, SessionTTL: time.Hour}
+	tokens, err := auth.NewTokens(st, time.Hour, []byte("test-pepper-0123456789abcdef0123456789"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	runner := &agent.Runner{Store: st, Models: reg, Tools: tools.NewRegistry(tools.Builtins(nil)...), Policy: policy.New(cfg.Policy),
 		Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent, Sandbox: cfg.Sandbox, Owner: "test"}
 	s := &Server{Cfg: cfg, Store: st, Tokens: tokens, Runner: runner, Models: reg, Limiter: ratelimit.NewMemory(ratelimit.Limits{RequestsPerMinute: 10000, Burst: 1000, MaxConcurrent: 4})}

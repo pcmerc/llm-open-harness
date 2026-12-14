@@ -21,6 +21,10 @@ database:
 auth:
   session_ttl: 12h
   bootstrap_admin_emails: [admin@example.com]
+  # Env var with the secret (>= 32 bytes) used to HMAC tokens before they are
+  # stored. Required. Use the same value on every replica; changing it
+  # invalidates all API keys and sessions. Generate: openssl rand -hex 32
+  token_pepper_env: HARNESS_TOKEN_PEPPER
   oidc:
     - name: okta
       issuer: https://example.okta.com/oauth2/default

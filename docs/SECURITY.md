@@ -124,7 +124,13 @@ Firecracker executor if that last one matters to you.
   login code valid for 2 minutes travels in the URL, and the CLI exchanges it
   over a POST. Session tokens never appear in URLs or browser history.
 * **Tokens:** 256-bit random values with an identifiable prefix (`olh_k_` /
-  `olh_s_`) so secret scanners can spot them. Only the SHA-256 hash is stored.
+  `olh_s_`) so secret scanners can spot them. Only
+  HMAC-SHA256(pepper, token) is stored. The pepper is a server-side secret
+  (`auth.token_pepper_env`, at least 32 bytes) that never touches the
+  database, so a leaked database can't be used to test guessed or stolen
+  tokens offline. A slow password KDF isn't used: tokens already carry 256
+  bits of entropy, and every request would pay for it. Rotating the pepper
+  invalidates every token.
   API keys expire (90 days by default, 365 at most). Disabling a user or
   changing their role revokes all of their tokens immediately.
 * **RBAC:** permissions are checked for every route. A resource owned by

@@ -46,6 +46,10 @@ export ANTHROPIC_API_KEY=...            # whichever providers you configured
 ```
 
 ```bash
+export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)   # keep it: changing it invalidates all tokens
+```
+
+```bash
 ./bin/harness-server -config harness.yaml bootstrap -email you@example.com   # prints an admin API key
 ```
 

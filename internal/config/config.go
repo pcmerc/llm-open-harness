@@ -100,6 +100,10 @@ type Auth struct {
 	SessionTTL time.Duration  `yaml:"session_ttl"`
 	// BootstrapAdminEmails are promoted to admin on first login.
 	BootstrapAdminEmails []string `yaml:"bootstrap_admin_emails"`
+	// TokenPepperEnv names the env var holding the secret (>= 32 bytes) used
+	// to HMAC tokens before storage. Default HARNESS_TOKEN_PEPPER. Changing
+	// it invalidates all API keys and sessions.
+	TokenPepperEnv string `yaml:"token_pepper_env"`
 }
 
 type ProviderConfig struct {
@@ -258,6 +262,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Database.DSN == "" && c.Database.Driver == "sqlite" {
 		c.Database.DSN = "file:harness.db"
+	}
+	if c.Auth.TokenPepperEnv == "" {
+		c.Auth.TokenPepperEnv = "HARNESS_TOKEN_PEPPER"
 	}
 	if c.Auth.SessionTTL == 0 {
 		c.Auth.SessionTTL = 12 * time.Hour

@@ -220,7 +220,7 @@ func (o *OIDC) Callback(ctx context.Context, state, code string) (*CallbackResul
 	}
 
 	codeTok := randomToken("olh_c_")
-	if err := o.store.CreateToken(ctx, &store.Token{Hash: HashToken(codeTok), UserID: u.ID, Kind: "login_code",
+	if err := o.store.CreateToken(ctx, &store.Token{Hash: o.tokens.Hash(codeTok), UserID: u.ID, Kind: "login_code",
 		Prefix: codeTok[:10], ExpiresAt: time.Now().Add(2 * time.Minute)}); err != nil {
 		return nil, err
 	}
@@ -244,7 +244,7 @@ func (o *OIDC) ExchangeCode(ctx context.Context, code string) (string, time.Time
 	if !strings.HasPrefix(code, "olh_c_") || len(code) > 128 {
 		return "", time.Time{}, ErrUnauthenticated
 	}
-	h := HashToken(code)
+	h := o.tokens.Hash(code)
 	rec, err := o.store.GetTokenByHash(ctx, h)
 	if err != nil || rec.Kind != "login_code" {
 		return "", time.Time{}, ErrUnauthenticated

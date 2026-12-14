@@ -125,6 +125,10 @@ var migrations = []string{
 		expires_at {{BIG}} NOT NULL
 	);
 	CREATE INDEX rate_slots_key ON rate_slots(rkey, expires_at);`,
+	// 4: tokens are now stored as HMAC-SHA256(pepper, token). Old SHA-256
+	// hashes can never match, so remove them; users sign in again and
+	// re-create API keys.
+	`DELETE FROM tokens`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

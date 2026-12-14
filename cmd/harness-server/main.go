@@ -57,20 +57,31 @@ func run(cfgPath string, args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	migrateOnly := len(args) > 0 && args[0] == "migrate"
+	pepper := []byte(os.Getenv(cfg.Auth.TokenPepperEnv))
+	if !migrateOnly && len(pepper) < auth.MinPepperBytes {
+		// Checked before opening the store so a misconfigured start changes nothing.
+		return fmt.Errorf("%s must hold a secret of at least %d bytes (generate one with: openssl rand -hex 32)",
+			cfg.Auth.TokenPepperEnv, auth.MinPepperBytes)
+	}
 	st, err := store.Open(ctx, cfg.Database.Driver, cfg.Database.DSN)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	tokens := &auth.Tokens{Store: st, SessionTTL: cfg.Auth.SessionTTL}
+	if migrateOnly {
+		slog.Info("migrations applied")
+		return nil
+	}
+	tokens, err := auth.NewTokens(st, cfg.Auth.SessionTTL, pepper)
+	if err != nil {
+		return err
+	}
 
 	if len(args) > 0 {
 		switch args[0] {
 		case "bootstrap":
 			return bootstrap(ctx, st, tokens, args[1:])
-		case "migrate":
-			slog.Info("migrations applied")
-			return nil
 		default:
 			return fmt.Errorf("unknown subcommand %q (bootstrap|migrate)", args[0])
 		}
