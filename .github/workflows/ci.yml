@@ -52,9 +52,15 @@ jobs:
           sudo curl -sSLo /usr/local/bin/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
           sudo chmod +x /usr/local/bin/kind
       - name: Create cluster and run sandbox e2e
+        shell: bash   # -eo pipefail, so a failing go test fails the step
         run: |
-          eval "$(deploy/kubernetes/e2e-setup.sh)"
-          go test -count=1 -v -run TestKubernetesE2E ./internal/sandbox/
+          # Not eval "$(...)": that would hide a failed setup, and the test
+          # would then skip.
+          deploy/kubernetes/e2e-setup.sh > "$RUNNER_TEMP/e2e.env"
+          . "$RUNNER_TEMP/e2e.env"
+          test -n "$HARNESS_TEST_KUBE_API"
+          go test -count=1 -v -run TestKubernetesE2E ./internal/sandbox/ | tee "$RUNNER_TEMP/e2e.log"
+          ! grep -q -- '--- SKIP' "$RUNNER_TEMP/e2e.log"
       # Deploy deploy/kubernetes/harness into the same cluster (restricted
       # Pod Security, NetworkPolicies) with a test overlay: a local image,
       # SQLite, an RWO volume (kind has no RWX storage) and a dummy provider.

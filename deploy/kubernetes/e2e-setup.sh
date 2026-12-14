@@ -21,7 +21,10 @@ nodes:
         containerPath: /ws
 EOF
 kind create cluster --name "$CLUSTER" --config "$OUT/kind.yaml" --wait 180s >&2
-docker pull -q alpine:3.25 >&2 && kind load docker-image alpine:3.25 --name "$CLUSTER" >&2
+# A pulled multi-platform image can't be loaded into kind (ctr imports every
+# platform the index names); a local build is single-platform.
+printf 'FROM public.ecr.aws/docker/library/alpine:3.25\n' | docker build -q -t alpine:3.25 - >&2
+kind load docker-image alpine:3.25 --name "$CLUSTER" >&2
 
 # Static RWX volume backed by the shared host directory.
 kubectl apply -f - >&2 <<EOF

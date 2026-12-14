@@ -1,0 +1,26 @@
+# Configuration for deploy/quickstart/compose.yaml. See harness.example.yaml
+# and the admin help (#/help/admin) for every option.
+server:
+  addr: 0.0.0.0:8080          # inside the container; compose publishes it on 127.0.0.1 only
+  # public_url: https://harness.example.com   # set when you put TLS in front
+database:
+  driver: sqlite
+  dsn: file:/data/harness.db
+sandbox:
+  mode: docker
+  image: ghcr.io/pcmerc/llm-open-harness/sandbox:latest   # pin the version you pulled
+  network: none
+  workspace_root: /var/lib/llm-open-harness/workspaces    # same path as the bind mount in compose.yaml
+providers:
+  # Local model servers on the compose network (docker compose --profile ollama
+  # or --profile llamacpp). A model only answers while its service is running.
+  - {name: ollama, type: ollama, base_url: "http://ollama:11434", allow_insecure_http: true}
+  - {name: llamacpp, type: llamacpp, base_url: "http://llm:8080/v1", allow_insecure_http: true}
+  # Cloud providers: set the key in the environment before docker compose up.
+  # - {name: anthropic, type: anthropic, api_key_env: ANTHROPIC_API_KEY}
+  # - {name: openai, type: openai, api_key_env: OPENAI_API_KEY}
+models:
+  # Pull more Ollama models, then list them in Admin -> Models to add them here.
+  - {alias: qwen3, provider: ollama, model: "qwen3:8b", context_window: 32768}
+  - {alias: qwen3-llamacpp, provider: llamacpp, model: qwen3, context_window: 32768}   # llama.cpp serves one model; the id is ignored
+  # - {alias: claude, provider: anthropic, model: claude-sonnet-5-5, max_tokens: 8192, context_window: 200000}
