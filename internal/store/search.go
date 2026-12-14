@@ -27,16 +27,15 @@ func likePattern(q string) string {
 	return "%" + r.Replace(strings.ToLower(q)) + "%"
 }
 
-// MaxEncryptedSearchScan is how many of the newest messages a search
-// decrypts and scans when encryption at rest is on.
-const MaxEncryptedSearchScan = 2000
-
 // Search finds sessions, message text, projects and library items owned by
 // userID ("" = all users) that contain q, case-insensitively. Substring
 // search scans rows; per-kind limits keep it bounded.
 func (s *Store) Search(ctx context.Context, userID, q string, perKind int) ([]SearchHit, error) {
 	if perKind <= 0 || perKind > 100 {
 		perKind = 20
+	}
+	if s.Keys != nil {
+		return s.searchSealed(ctx, userID, q, perKind)
 	}
 	pat := likePattern(q)
 	owner := func(col string) (string, []any) {
@@ -66,16 +65,9 @@ func (s *Store) Search(ctx context.Context, userID, q string, perKind int) ([]Se
 	rows.Close()
 
 	cond, args = owner("s.user_id")
-	if s.Keys != nil {
-		// Encrypted content can't be matched in SQL: decrypt and scan the
-		// newest messages instead.
-		rows, err = s.query(ctx, `SELECT m.session_id, m.seq, m.content, s.title, m.created_at FROM messages m JOIN sessions s ON s.id=m.session_id
-			WHERE 1=1`+cond+` ORDER BY m.created_at DESC LIMIT ?`, append(args, MaxEncryptedSearchScan)...)
-	} else {
-		rows, err = s.query(ctx, `SELECT m.session_id, m.seq, m.content, s.title, m.created_at FROM messages m JOIN sessions s ON s.id=m.session_id
-			WHERE LOWER(m.content) LIKE ? ESCAPE '!'`+cond+` ORDER BY m.created_at DESC LIMIT ?`,
-			append(append([]any{pat}, args...), perKind*3)...)
-	}
+	rows, err = s.query(ctx, `SELECT m.session_id, m.seq, m.content, s.title, m.created_at FROM messages m JOIN sessions s ON s.id=m.session_id
+		WHERE LOWER(m.content) LIKE ? ESCAPE '!'`+cond+` ORDER BY m.created_at DESC LIMIT ?`,
+		append(append([]any{pat}, args...), perKind*3)...)
 	if err != nil {
 		return nil, err
 	}
@@ -86,9 +78,6 @@ func (s *Store) Search(ctx context.Context, userID, q string, perKind int) ([]Se
 		if err := rows.Scan(&sid, &seq, &content, &title, &c); err != nil {
 			rows.Close()
 			return nil, err
-		}
-		if content, err = s.Keys.OpenString(aadMessage(sid, seq), content); err != nil {
-			continue // unreadable (e.g. a retired key): skip rather than fail the search
 		}
 		// The LIKE ran over the stored JSON; match against the text itself
 		// so JSON keys and escapes don't produce false hits.

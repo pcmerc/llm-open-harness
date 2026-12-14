@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -174,6 +175,191 @@ func TestEncryptionAtRest(t *testing.T) {
 			s.Keys = nil
 			if _, err := s.ListMessages(ctx, sess.ID, false); !errors.Is(err, seal.ErrNoKey) {
 				t.Fatalf("no key: %v", err)
+			}
+		})
+	}
+}
+
+// rawTables reports whether any column of the given tables holds needle.
+func rawTables(t *testing.T, s *Store, needle string, tables ...string) bool {
+	t.Helper()
+	for _, tb := range tables {
+		rows, err := s.db.Query(`SELECT * FROM ` + tb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols, _ := rows.Columns()
+		for rows.Next() {
+			vals := make([]sql.NullString, len(cols))
+			dst := make([]any, len(cols))
+			for i := range vals {
+				dst[i] = &vals[i]
+			}
+			if err := rows.Scan(dst...); err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range vals {
+				if strings.Contains(v.String, needle) {
+					rows.Close()
+					return true
+				}
+			}
+		}
+		rows.Close()
+	}
+	return false
+}
+
+var userTables = []string{"sessions", "projects", "library_items", "schedules", "approvals", "audit_log"}
+
+func TestEncryptedEntities(t *testing.T) {
+	for driver, dsn := range dialects(t) {
+		t.Run(driver, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := Open(ctx, driver, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			u := &User{Email: NewID() + "@example.com", Role: "operator"}
+			if err := s.CreateUser(ctx, u); err != nil {
+				t.Fatal(err)
+			}
+			secret := "HUSH-" + NewID()[:10]
+			// A legacy project written before encryption.
+			old := &Project{UserID: u.ID, Name: "old " + secret, Instructions: "old instr"}
+			if err := s.CreateProject(ctx, old); err != nil {
+				t.Fatal(err)
+			}
+
+			s.Keys = keyring(t, 1)
+			long := strings.Repeat("é", 200) + secret // a 200-character title is ~400 bytes
+			sess := &Session{UserID: u.ID, Model: "m", Title: long, Config: SessionConfig{SystemPrompt: "sys " + secret}}
+			if err := s.CreateSession(ctx, sess); err != nil {
+				t.Fatal(err)
+			}
+			p := &Project{UserID: u.ID, Name: "proj " + secret, Description: "desc " + secret, Instructions: "instr " + secret, Memory: "mem " + secret,
+				Config: ProjectConfig{VerifyCommands: []string{"make " + secret}}}
+			if err := s.CreateProject(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+			it := &LibraryItem{UserID: u.ID, Kind: LibraryPrompt, Name: "lib " + secret, Description: "libdesc " + secret, Content: "prompt " + secret, SHA256: "abc"}
+			if err := s.CreateLibraryItem(ctx, it); err != nil {
+				t.Fatal(err)
+			}
+			x := &Schedule{UserID: u.ID, Name: "sched " + secret, Cron: "@daily", Timezone: "UTC", Prompt: "run " + secret, OnApproval: "deny", Enabled: true}
+			if err := s.CreateSchedule(ctx, x); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.RecordScheduleRun(ctx, x.ID, "failed", "", "err "+secret); err != nil {
+				t.Fatal(err)
+			}
+			a := &Approval{SessionID: sess.ID, ToolName: "bash", ToolInput: json.RawMessage(`{}`), Subject: "x"}
+			if err := s.CreateApproval(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DecideApproval(ctx, a.ID, "denied", u.ID, "no "+secret); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Audit(ctx, u.ID, "project.create", p.ID, "", map[string]string{"name": p.Name}); err != nil {
+				t.Fatal(err)
+			}
+			// Updates seal too.
+			sess.Title = "renamed " + secret
+			if err := s.UpdateSession(ctx, sess); err != nil {
+				t.Fatal(err)
+			}
+
+			// Nothing new is readable in the database; the legacy row is.
+			if !rawTables(t, s, "old "+secret, "projects") {
+				t.Fatal("legacy row should still be plaintext")
+			}
+			for _, leak := range []string{"renamed", "sys ", "proj ", "desc ", "instr ", "mem ", "make ", "lib ", "libdesc ", "prompt ", "abc", "sched ", "run ", "err ", "no " + secret, `"name"`} {
+				if rawTables(t, s, leak, userTables...) {
+					t.Fatalf("%q stored in clear", leak)
+				}
+			}
+
+			// Everything reads back.
+			gs, err := s.GetSession(ctx, sess.ID)
+			if err != nil || gs.Title != "renamed "+secret || gs.Config.SystemPrompt != "sys "+secret {
+				t.Fatalf("session: %+v %v", gs, err)
+			}
+			if ps, err := s.ListProjects(ctx, u.ID); err != nil || len(ps) != 2 {
+				t.Fatalf("projects: %v", err)
+			}
+			gp, err := s.GetProject(ctx, p.ID)
+			if err != nil || gp.Name != p.Name || gp.Memory != p.Memory || gp.Instructions != p.Instructions || gp.Config.VerifyCommands[0] != "make "+secret {
+				t.Fatalf("project: %+v %v", gp, err)
+			}
+			gi, err := s.GetLibraryItem(ctx, it.ID)
+			if err != nil || gi.Name != it.Name || gi.Content != it.Content || gi.SHA256 != "abc" {
+				t.Fatalf("library: %+v %v", gi, err)
+			}
+			gx, err := s.GetSchedule(ctx, x.ID)
+			if err != nil || gx.Name != x.Name || gx.Prompt != x.Prompt || gx.LastError != "err "+secret {
+				t.Fatalf("schedule: %+v %v", gx, err)
+			}
+			if ga, err := s.GetApproval(ctx, a.ID); err != nil || ga.Reason != "no "+secret {
+				t.Fatalf("approval reason: %v", err)
+			}
+			au, err := s.ListAudit(ctx, 10)
+			if err != nil || len(au) != 1 || !strings.Contains(string(au[0].Detail), secret) {
+				t.Fatalf("audit: %v", err)
+			}
+
+			// Search matches titles, projects (legacy included) and prompts.
+			kinds := map[string]int{}
+			hits, err := s.Search(ctx, u.ID, secret, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, h := range hits {
+				kinds[h.Kind]++
+			}
+			if kinds["session"] != 1 || kinds["project"] != 2 || kinds["prompt"] != 1 {
+				t.Fatalf("search: %v %+v", kinds, hits)
+			}
+
+			// A sealed name moved to another column fails.
+			var sealedName string
+			if err := s.db.QueryRow(s.rebind(`SELECT name FROM projects WHERE id=?`), p.ID).Scan(&sealedName); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec(s.rebind(`UPDATE projects SET description=? WHERE id=?`), sealedName, p.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.GetProject(ctx, p.ID); !errors.Is(err, seal.ErrCorrupt) {
+				t.Fatalf("moved ciphertext: %v", err)
+			}
+			_ = s.UpdateProject(ctx, gp)
+
+			// Rotate and reencrypt: the legacy row is sealed too.
+			s.Keys = keyring(t, 2, 1)
+			st, err := s.Reencrypt(ctx, nil)
+			if err != nil || st.Rows == 0 || st.Rewritten == 0 {
+				t.Fatalf("reencrypt: %+v %v", st, err)
+			}
+			if rawTables(t, s, secret, userTables...) {
+				t.Fatal("plaintext left after reencrypt")
+			}
+			s.Keys = keyring(t, 2)
+			if st, err := s.Reencrypt(ctx, nil); err != nil || st.Rewritten != 0 {
+				t.Fatalf("second reencrypt: %+v %v", st, err)
+			}
+			if _, err := s.GetProject(ctx, old.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			// Without the key, rows fail closed; audit entries stay listed
+			// with their details withheld.
+			s.Keys = keyring(t, 3)
+			if _, err := s.GetSession(ctx, sess.ID); !errors.Is(err, seal.ErrNoKey) {
+				t.Fatalf("no key: %v", err)
+			}
+			au, err = s.ListAudit(ctx, 10)
+			if err != nil || len(au) != 1 || strings.Contains(string(au[0].Detail), secret) {
+				t.Fatalf("audit without key: %+v %v", au, err)
 			}
 		})
 	}

@@ -296,7 +296,7 @@
    "title": "Search",
    "blocks": [
     {
-     "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts and library files, newest first. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**. If your administrator turned on encryption at rest, message text is searched in your newest 2,000 messages only."
+     "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts and library files, newest first. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**. If your administrator turned on encryption at rest, only your newest 2,000 sessions, messages, projects and library items are searched."
     }
    ]
   },
@@ -666,7 +666,7 @@
       "`-config` (default harness.yaml) and `-json-logs`.",
       "`egress-relay -listen :3128 -to <server>:3128` runs the TCP relay for `sandbox.network: proxy` on Docker; it needs no config file or secrets.",
       "`migrate` applies database migrations and exits. Migrations also run at start-up.",
-      "`reencrypt` re-seals stored conversation data and change baselines with the current encryption key: plaintext written before encryption was on, and data sealed with a previous key. Stop the servers first. It is safe to re-run, reports values no configured key can read, and is audited as `data.reencrypted`.",
+      "`reencrypt` re-seals stored data (database, library files and change baselines) with the current encryption key: plaintext written before encryption was on, and data sealed with a previous key. Stop the servers first. It is safe to re-run, reports data no configured key can read, and is audited as `data.reencrypted`.",
       "`bootstrap` creates the first admin (or reuses an existing admin) and prints a 30-day API key. It refuses to promote an existing non-admin.",
       "`HARNESS_TOKEN_PEPPER` (or the variable named in `auth.token_pepper_env`) is required: tokens are stored as HMAC-SHA256 with this secret. Keep it stable; changing it invalidates every token."
      ]
@@ -678,13 +678,13 @@
      "h": "Encryption at rest"
     },
     {
-     "p": "With `encryption.key_env` set, message content (including tool calls and output), session events, approval inputs, queued messages, compaction summaries and the change-tracking baselines (copies and file names) are stored with AES-256-GCM. Each value is bound to its row or path, so a ciphertext moved elsewhere is rejected. Data written earlier stays readable. Workspace files, the library, project instructions and memory, session titles, schedules and the audit log are not encrypted: keep those volumes and the database on encrypted storage. Losing the key loses the encrypted data, so back it up separately."
+     "p": "With `encryption.key_env` set, these are stored with AES-256-GCM: message content (including tool calls and output), session events, approvals (input, subject, reason), queued messages, compaction summaries, session titles and settings, projects (name, description, instructions, memory, settings), library items and library files, schedules (name, prompt, last error), audit log details, and the change-tracking baselines (copies and file names). Each value is bound to its row, owner or path, so a ciphertext moved elsewhere is rejected; library files are sealed in authenticated 64 KiB chunks and checked in full before they are served. Data written earlier stays readable. Workspace files, user emails and names, and structural fields (ids, models, cron and time zone, timestamps, sizes, and the audit log's action, actor, target and IP) are not encrypted: keep the workspace volume and the database on encrypted storage. Losing the key loses the encrypted data, so back it up separately."
     },
     {
      "p": "To rotate: add the current variable to `encryption.previous_key_envs`, put the new key in `encryption.key_env`, stop the servers, run `reencrypt`, then remove the old key. Old values can linger in free database pages and in backups: vacuum the database afterwards (`VACUUM` on SQLite and Postgres, `OPTIMIZE TABLE` on MySQL) and expire backups taken before encryption."
     },
     {
-     "p": "With encryption on, search decrypts each user's newest 2,000 messages on the server; older messages are not searched."
+     "p": "With encryption on, search decrypts and matches on the server over each user's newest 2,000 sessions, messages, projects and library items; older ones are not searched."
     },
     {
      "h": "Sandbox network access"
@@ -983,7 +983,7 @@
        ],
        [
         "encryption.key_env",
-        "Environment variable with the 32-byte data key (64 hex characters or base64; `openssl rand -hex 32`). When set, conversation data and change baselines are encrypted at rest, and the server refuses to start if the variable is empty or invalid. Off when empty."
+        "Environment variable with the 32-byte data key (64 hex characters or base64; `openssl rand -hex 32`). When set, user data in the database, library files and change baselines are encrypted at rest, and the server refuses to start if the variable is empty or invalid. Off when empty."
        ],
        [
         "encryption.previous_key_envs",
@@ -1331,7 +1331,7 @@
       "Queued messages run as the session owner, with the owner's role, budget and concurrency limit, exactly like a message sent directly. A failed or stopped turn pauses the queue instead of continuing unattended.",
       "The plan is model output: it is validated (at most 50 steps of 300 bytes), shown as plain text, and never executed.",
       "With `sandbox.network: proxy`, sandboxes have no route out except the egress proxy, which accepts only signed per-command grants, never connects to private, loopback or metadata addresses, and lets projects narrow but never widen the host list. Allowed hosts are fully usable (uploads included), so allow only hosts you'd trust with workspace data.",
-      "With `encryption.key_env` set, conversation data and change baselines are encrypted at rest and bound to their row or path; startup fails rather than writing plaintext when the key is missing. Workspace files are not encrypted.",
+      "With `encryption.key_env` set, user data in the database, library files and change baselines are encrypted at rest and bound to their row, owner or path; startup fails rather than writing plaintext when the key is missing, and unreadable data is never shown. Workspace files are not encrypted.",
       "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value."
      ]
     }

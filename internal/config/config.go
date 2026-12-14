@@ -40,8 +40,8 @@ type Config struct {
 	// Templates are starter tasks shown in Explore, in addition to the
 	// built-in ones.
 	Templates []Template `yaml:"templates"`
-	// Encryption encrypts conversation data and workspace baselines at
-	// rest. Off unless key_env is set.
+	// Encryption encrypts user data in the database, library files and
+	// workspace baselines at rest. Off unless key_env is set.
 	Encryption Encryption `yaml:"encryption"`
 }
 

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/archive"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/seal"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -198,11 +200,19 @@ func (s *Server) storeLibraryFile(r *http.Request, uid, name, desc string, body 
 	defer dir.Close()
 	it := &store.LibraryItem{ID: store.NewID(), UserID: uid, Kind: store.LibraryFile, Name: name, Description: desc}
 	h := sha256.New()
-	n, err := archive.WriteFile(dir, it.ID, io.TeeReader(body, h), 0o600, s.Cfg.Library.MaxFileBytes)
-	if err != nil {
+	// The size limit and hash apply to the plaintext; with encryption on,
+	// the file is sealed as it is written.
+	keys := s.Store.Keys
+	plain := &countingReader{r: io.TeeReader(io.LimitReader(body, s.Cfg.Library.MaxFileBytes+1), h)}
+	if _, err := archive.WriteFile(dir, it.ID, keys.EncryptReader(libraryAAD(uid, it.ID), plain), 0o600,
+		keys.SealedStreamSize(s.Cfg.Library.MaxFileBytes)); err != nil {
 		return nil, err
 	}
-	it.Size, it.SHA256 = n, hex.EncodeToString(h.Sum(nil))
+	if plain.n > s.Cfg.Library.MaxFileBytes {
+		_ = dir.Remove(it.ID)
+		return nil, archive.ErrTooLarge
+	}
+	it.Size, it.SHA256 = plain.n, hex.EncodeToString(h.Sum(nil))
 	if err := s.Store.CreateLibraryItem(r.Context(), it); err != nil {
 		_ = dir.Remove(it.ID)
 		return nil, err
@@ -250,21 +260,20 @@ func (s *Server) downloadLibraryFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer dir.Close()
-	f, err := dir.Open(it.ID)
+	f, info, st, err := s.openLibraryFile(dir, it)
 	if err != nil {
-		fsError(w, err)
-		return
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			fsError(w, err)
+			return
+		}
 		s.internal(w, r, err)
 		return
 	}
+	defer f.Close()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(transferWindow))
 	s.audit(r, "library.download", it.ID, nil)
 	attachmentHeaders(w, it.Name, "application/octet-stream")
-	http.ServeContent(w, r, "", info.ModTime(), f)
+	http.ServeContent(w, r, "", info.ModTime(), st)
 }
 
 // saveToLibrary copies a workspace file into the caller's library.
@@ -377,9 +386,13 @@ func (s *Server) copyToSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer lib.Close()
-	f, err := lib.Open(it.ID)
+	f, _, st, err := s.openLibraryFile(lib, it)
 	if err != nil {
-		fsError(w, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			fsError(w, err)
+			return
+		}
+		s.internal(w, r, err)
 		return
 	}
 	defer f.Close()
@@ -389,7 +402,7 @@ func (s *Server) copyToSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer root.Close()
-	n, err := archive.WriteFile(root, dst, f, 0o644, s.Cfg.Library.MaxFileBytes)
+	n, err := archive.WriteFile(root, dst, st, 0o644, s.Cfg.Library.MaxFileBytes)
 	if err != nil {
 		fsError(w, err)
 		return
@@ -405,4 +418,48 @@ func (s *Server) foldIntoBaseline(sid string, root *os.Root, paths []string) {
 	if s.Runner.Changes != nil {
 		_ = s.Runner.Changes.Update(sid, root, paths)
 	}
+}
+
+// libraryAAD binds a sealed library file to its owner and item.
+func libraryAAD(uid, id string) string { return "library|" + uid + "|" + id }
+
+// openLibraryFile opens a library item's bytes, decrypting them when they
+// are sealed. A sealed file that fails authentication is an error, never
+// served.
+func (s *Server) openLibraryFile(dir *os.Root, it *store.LibraryItem) (*os.File, fs.FileInfo, seal.Stream, error) {
+	f, err := dir.Open(it.ID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errors.New("library: not a regular file")
+	}
+	var st seal.Stream
+	if err == nil {
+		st, err = s.Store.Keys.OpenStream(libraryAAD(it.UserID, it.ID), f, info.Size())
+	}
+	if err == nil && seal.IsSealedStream(f) {
+		// Authenticate every chunk before anything is sent, so a damaged
+		// file is an error rather than a cut-off 200 response.
+		if _, err = io.Copy(io.Discard, st); err == nil {
+			_, err = st.Seek(0, io.SeekStart)
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, nil, err
+	}
+	return f, info, st, nil
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }

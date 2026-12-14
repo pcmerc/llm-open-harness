@@ -28,11 +28,15 @@ type LibraryItem struct {
 
 const libraryCols = `id, user_id, kind, name, description, content, size, sha256, created_at, updated_at`
 
-func scanLibraryItem(sc interface{ Scan(...any) error }) (*LibraryItem, error) {
+func (s *Store) scanLibraryItem(sc interface{ Scan(...any) error }) (*LibraryItem, error) {
 	var it LibraryItem
 	var c, u int64
 	if err := sc.Scan(&it.ID, &it.UserID, &it.Kind, &it.Name, &it.Description, &it.Content, &it.Size, &it.SHA256, &c, &u); err != nil {
 		return nil, notFound(err)
+	}
+	if err := s.openCols("library_items", it.ID, field{"name", &it.Name}, field{"description", &it.Description},
+		field{"content", &it.Content}, field{"sha256", &it.SHA256}); err != nil {
+		return nil, err
 	}
 	it.CreatedAt, it.UpdatedAt = fromMS(c), fromMS(u)
 	return &it, nil
@@ -45,12 +49,14 @@ func (s *Store) CreateLibraryItem(ctx context.Context, it *LibraryItem) error {
 	it.CreatedAt = time.Now().UTC()
 	it.UpdatedAt = it.CreatedAt
 	_, err := s.exec(ctx, `INSERT INTO library_items (`+libraryCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		it.ID, it.UserID, it.Kind, it.Name, it.Description, it.Content, it.Size, it.SHA256, ms(it.CreatedAt), ms(it.UpdatedAt))
+		it.ID, it.UserID, it.Kind, s.sealCol("library_items", "name", it.ID, it.Name),
+		s.sealCol("library_items", "description", it.ID, it.Description), s.sealCol("library_items", "content", it.ID, it.Content),
+		it.Size, s.sealCol("library_items", "sha256", it.ID, it.SHA256), ms(it.CreatedAt), ms(it.UpdatedAt))
 	return err
 }
 
 func (s *Store) GetLibraryItem(ctx context.Context, id string) (*LibraryItem, error) {
-	return scanLibraryItem(s.queryRow(ctx, `SELECT `+libraryCols+` FROM library_items WHERE id=?`, id))
+	return s.scanLibraryItem(s.queryRow(ctx, `SELECT `+libraryCols+` FROM library_items WHERE id=?`, id))
 }
 
 // ListLibrary lists a user's items, optionally of one kind.
@@ -67,7 +73,7 @@ func (s *Store) ListLibrary(ctx context.Context, userID, kind string) ([]*Librar
 	defer rows.Close()
 	out := []*LibraryItem{}
 	for rows.Next() {
-		it, err := scanLibraryItem(rows)
+		it, err := s.scanLibraryItem(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +91,8 @@ func (s *Store) CountLibrary(ctx context.Context, userID string) (int, error) {
 func (s *Store) UpdateLibraryItem(ctx context.Context, it *LibraryItem) error {
 	it.UpdatedAt = time.Now().UTC()
 	return affected(s.exec(ctx, `UPDATE library_items SET name=?, description=?, content=?, updated_at=? WHERE id=?`,
-		it.Name, it.Description, it.Content, ms(it.UpdatedAt), it.ID))
+		s.sealCol("library_items", "name", it.ID, it.Name), s.sealCol("library_items", "description", it.ID, it.Description),
+		s.sealCol("library_items", "content", it.ID, it.Content), ms(it.UpdatedAt), it.ID))
 }
 
 func (s *Store) DeleteLibraryItem(ctx context.Context, id string) error {

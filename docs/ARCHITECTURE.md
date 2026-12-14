@@ -53,7 +53,7 @@
 | `internal/policy` | Ordered allow/ask/deny rules scoped by tool, argument regex and role. |
 | `internal/auth` | RBAC, API keys and login sessions (hashed opaque tokens), and OIDC SSO (Okta, Entra, Google, any compliant IdP). |
 | `internal/store` | Portable SQL persistence and migrations, users, tokens, sessions, messages, events, approvals, usage and audit. |
-| `internal/seal` | AES-256-GCM encryption at rest with key ids for rotation; values are bound to their table, column and row (or session and path). Used by `store` and `changes` when `encryption.key_env` is set. |
+| `internal/seal` | AES-256-GCM encryption at rest with key ids for rotation; values are bound to their table, column and row (or session and path); large files are sealed as chunked streams. Used by `store`, `changes` and the library when `encryption.key_env` is set. |
 | `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
 | `internal/server` | HTTP API, SSE streaming, workspace file transfer, projects, library, search, schedules, session-rail endpoints, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection) with its help (`ui/help.json`). |
 | `internal/changes` | Per-session change tracking: a bounded baseline snapshot outside the workspace, summaries with line counts, and line diffs. |

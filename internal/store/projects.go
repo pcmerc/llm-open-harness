@@ -34,12 +34,16 @@ type Project struct {
 
 const projectCols = `id, user_id, name, description, instructions, memory, default_model, config, created_at, updated_at`
 
-func scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
+func (s *Store) scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
 	var cfg string
 	var c, u int64
 	if err := sc.Scan(&p.ID, &p.UserID, &p.Name, &p.Description, &p.Instructions, &p.Memory, &p.DefaultModel, &cfg, &c, &u); err != nil {
 		return nil, notFound(err)
+	}
+	if err := s.openCols("projects", p.ID, field{"name", &p.Name}, field{"description", &p.Description},
+		field{"instructions", &p.Instructions}, field{"memory", &p.Memory}, field{"config", &cfg}); err != nil {
+		return nil, err
 	}
 	_ = json.Unmarshal([]byte(cfg), &p.Config)
 	p.CreatedAt, p.UpdatedAt = fromMS(c), fromMS(u)
@@ -52,12 +56,14 @@ func (s *Store) CreateProject(ctx context.Context, p *Project) error {
 	p.UpdatedAt = p.CreatedAt
 	cfg, _ := json.Marshal(p.Config)
 	_, err := s.exec(ctx, `INSERT INTO projects (`+projectCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		p.ID, p.UserID, p.Name, p.Description, p.Instructions, p.Memory, p.DefaultModel, string(cfg), ms(p.CreatedAt), ms(p.UpdatedAt))
+		p.ID, p.UserID, s.sealCol("projects", "name", p.ID, p.Name), s.sealCol("projects", "description", p.ID, p.Description),
+		s.sealCol("projects", "instructions", p.ID, p.Instructions), s.sealCol("projects", "memory", p.ID, p.Memory),
+		p.DefaultModel, s.sealCol("projects", "config", p.ID, string(cfg)), ms(p.CreatedAt), ms(p.UpdatedAt))
 	return err
 }
 
 func (s *Store) GetProject(ctx context.Context, id string) (*Project, error) {
-	return scanProject(s.queryRow(ctx, `SELECT `+projectCols+` FROM projects WHERE id=?`, id))
+	return s.scanProject(s.queryRow(ctx, `SELECT `+projectCols+` FROM projects WHERE id=?`, id))
 }
 
 // ListProjects lists a user's projects ("" = all users), most recent first.
@@ -74,7 +80,7 @@ func (s *Store) ListProjects(ctx context.Context, userID string) ([]*Project, er
 	defer rows.Close()
 	out := []*Project{}
 	for rows.Next() {
-		p, err := scanProject(rows)
+		p, err := s.scanProject(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +99,9 @@ func (s *Store) UpdateProject(ctx context.Context, p *Project) error {
 	p.UpdatedAt = time.Now().UTC()
 	cfg, _ := json.Marshal(p.Config)
 	return affected(s.exec(ctx, `UPDATE projects SET name=?, description=?, instructions=?, memory=?, default_model=?, config=?, updated_at=? WHERE id=?`,
-		p.Name, p.Description, p.Instructions, p.Memory, p.DefaultModel, string(cfg), ms(p.UpdatedAt), p.ID))
+		s.sealCol("projects", "name", p.ID, p.Name), s.sealCol("projects", "description", p.ID, p.Description),
+		s.sealCol("projects", "instructions", p.ID, p.Instructions), s.sealCol("projects", "memory", p.ID, p.Memory),
+		p.DefaultModel, s.sealCol("projects", "config", p.ID, string(cfg)), ms(p.UpdatedAt), p.ID))
 }
 
 // DeleteProject removes a project. Its sessions are kept and become

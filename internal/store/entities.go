@@ -233,12 +233,15 @@ type Session struct {
 
 const sessionCols = `id, user_id, title, project_id, model, status, config, tokens_in, tokens_out, lease_owner, lease_expires, created_at, updated_at`
 
-func scanSession(sc interface{ Scan(...any) error }) (*Session, error) {
+func (s *Store) scanSession(sc interface{ Scan(...any) error }) (*Session, error) {
 	var x Session
 	var cfg string
 	var le, c, u int64
 	if err := sc.Scan(&x.ID, &x.UserID, &x.Title, &x.ProjectID, &x.Model, &x.Status, &cfg, &x.TokensIn, &x.TokensOut, &x.LeaseOwner, &le, &c, &u); err != nil {
 		return nil, notFound(err)
+	}
+	if err := s.openCols("sessions", x.ID, field{"title", &x.Title}, field{"config", &cfg}); err != nil {
+		return nil, err
 	}
 	_ = json.Unmarshal([]byte(cfg), &x.Config)
 	x.LeaseExpires, x.CreatedAt, x.UpdatedAt = fromMS(le), fromMS(c), fromMS(u)
@@ -256,12 +259,13 @@ func (s *Store) CreateSession(ctx context.Context, x *Session) error {
 	}
 	cfg, _ := json.Marshal(x.Config)
 	_, err := s.exec(ctx, `INSERT INTO sessions (`+sessionCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		x.ID, x.UserID, x.Title, x.ProjectID, x.Model, x.Status, string(cfg), 0, 0, "", 0, ms(x.CreatedAt), ms(x.UpdatedAt))
+		x.ID, x.UserID, s.sealCol("sessions", "title", x.ID, x.Title), x.ProjectID, x.Model, x.Status,
+		s.sealCol("sessions", "config", x.ID, string(cfg)), 0, 0, "", 0, ms(x.CreatedAt), ms(x.UpdatedAt))
 	return err
 }
 
 func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
-	return scanSession(s.queryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id=?`, id))
+	return s.scanSession(s.queryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id=?`, id))
 }
 
 // ListSessions lists a user's sessions ("" = all users).
@@ -293,7 +297,7 @@ func (s *Store) ListSessionsIn(ctx context.Context, userID, projectID string, li
 	defer rows.Close()
 	out := []*Session{}
 	for rows.Next() {
-		x, err := scanSession(rows)
+		x, err := s.scanSession(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -307,7 +311,7 @@ func (s *Store) UpdateSession(ctx context.Context, x *Session) error {
 	cfg, _ := json.Marshal(x.Config)
 	x.UpdatedAt = time.Now().UTC()
 	return affected(s.exec(ctx, `UPDATE sessions SET title=?, project_id=?, model=?, config=?, updated_at=? WHERE id=?`,
-		x.Title, x.ProjectID, x.Model, string(cfg), ms(x.UpdatedAt), x.ID))
+		s.sealCol("sessions", "title", x.ID, x.Title), x.ProjectID, x.Model, s.sealCol("sessions", "config", x.ID, string(cfg)), ms(x.UpdatedAt), x.ID))
 }
 
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
@@ -517,6 +521,9 @@ func (s *Store) scanApproval(sc interface{ Scan(...any) error }) (*Approval, err
 	if a.Subject, err = s.Keys.OpenString(aadApproval("subject", a.ID), subj); err != nil {
 		return nil, fmt.Errorf("approval %s: %w", a.ID, err)
 	}
+	if err := s.openCols("approvals", a.ID, field{"reason", &a.Reason}); err != nil {
+		return nil, err
+	}
 	a.ToolInput, a.CreatedAt, a.DecidedAt = json.RawMessage(in), fromMS(c), fromMS(d)
 	return &a, nil
 }
@@ -565,7 +572,7 @@ func (s *Store) DecideApproval(ctx context.Context, id, status, decidedBy, reaso
 		return errors.New("invalid approval status")
 	}
 	res, err := s.exec(ctx, `UPDATE approvals SET status=?, decided_by=?, reason=?, decided_at=? WHERE id=? AND status='pending'`,
-		status, decidedBy, reason, now(), id)
+		status, decidedBy, s.sealCol("approvals", "reason", id, reason), now(), id)
 	if err := affected(res, err); err == ErrNotFound {
 		return ErrConflict
 	} else if err != nil {
@@ -620,8 +627,9 @@ func (s *Store) Audit(ctx context.Context, actorID, action, target, ip string, d
 	if detail == nil {
 		raw = []byte("{}")
 	}
+	id := NewID()
 	_, err := s.exec(ctx, `INSERT INTO audit_log (id, actor_id, action, target, detail, ip, created_at) VALUES (?,?,?,?,?,?,?)`,
-		NewID(), actorID, action, target, string(raw), ip, now())
+		id, actorID, action, target, s.sealCol("audit_log", "detail", id, string(raw)), ip, now())
 	return err
 }
 
@@ -641,6 +649,11 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) 
 		var c int64
 		if err := rows.Scan(&a.ID, &a.ActorID, &a.Action, &a.Target, &d, &a.IP, &c); err != nil {
 			return nil, err
+		}
+		if err := s.openCols("audit_log", a.ID, field{"detail", &d}); err != nil {
+			// Keep the entry visible (who did what, when) even if its
+			// details can't be read, e.g. after a key was retired.
+			d = `{"error":"details are encrypted with a key that is not configured"}`
 		}
 		a.Detail, a.CreatedAt = json.RawMessage(d), fromMS(c)
 		out = append(out, a)

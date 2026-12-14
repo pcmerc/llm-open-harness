@@ -94,7 +94,7 @@ func (s *Store) ListSharedWith(ctx context.Context, userID string, limit int) ([
 	defer rows.Close()
 	out := []*Session{}
 	for rows.Next() {
-		x, err := scanSession(rows)
+		x, err := s.scanSession(rows)
 		if err != nil {
 			return nil, err
 		}

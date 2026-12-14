@@ -102,7 +102,7 @@ func run(cfgPath string, args []string) error {
 	// sandboxed commands can't see or alter them.
 	tracker := &changes.Tracker{Dir: filepath.Join(cfg.Sandbox.WorkspaceRoot, ".baselines"), Keys: keys}
 	if reencrypt {
-		return reencryptAll(ctx, st, tracker)
+		return reencryptAll(ctx, st, tracker, cfg.Library.Root)
 	}
 	tokens, err := auth.NewTokens(st, cfg.Auth.SessionTTL, pepper)
 	if err != nil {
@@ -340,32 +340,38 @@ func bootstrap(ctx context.Context, st *store.Store, tokens *auth.Tokens, args [
 	return nil
 }
 
-// reencryptAll seals stored conversation data and workspace baselines with
-// the current key: plaintext written before encryption was turned on, and
+// reencryptAll seals stored data (database, library files and workspace
+// baselines) with the current key: plaintext written before encryption was turned on, and
 // data sealed with a previous key. Stop the servers first: baselines are
 // rewritten in place.
-func reencryptAll(ctx context.Context, st *store.Store, tr *changes.Tracker) error {
+func reencryptAll(ctx context.Context, st *store.Store, tr *changes.Tracker, libraryRoot string) error {
 	if st.Keys == nil {
 		return errors.New("reencrypt needs encryption.key_env to be set")
 	}
 	ds, err := st.Reencrypt(ctx, func(s store.ReencryptStats) {
-		slog.Info("reencrypting database", "sessions", s.Sessions, "rewritten", s.Rewritten)
+		slog.Info("reencrypting database", "sessions", s.Sessions, "rows", s.Rows, "rewritten", s.Rewritten)
 	})
 	if err != nil {
 		return err
 	}
-	slog.Info("database reencrypted", "sessions", ds.Sessions, "rewritten", ds.Rewritten, "unreadable", ds.Skipped)
+	slog.Info("database reencrypted", "sessions", ds.Sessions, "rows", ds.Rows, "rewritten", ds.Rewritten, "changed_concurrently", ds.Skipped)
 	bs, err := tr.Reencrypt(ctx)
 	if err != nil {
 		return err
 	}
 	slog.Info("baselines reencrypted", "baselines", bs.Baselines, "rewritten", bs.Rewritten, "unreadable", bs.Skipped)
-	if ds.Skipped > 0 || bs.Skipped > 0 {
-		return fmt.Errorf("%d values could not be read with the configured keys; keep the previous keys configured until they are resolved", ds.Skipped+bs.Skipped)
+	ls, err := server.ReencryptLibrary(ctx, libraryRoot, st.Keys)
+	if err != nil {
+		return err
+	}
+	slog.Info("library files reencrypted", "files", ls.Files, "rewritten", ls.Rewritten, "unreadable", ls.Skipped)
+	if bs.Skipped > 0 || ls.Skipped > 0 {
+		return fmt.Errorf("%d files could not be read with the configured keys; keep the previous keys configured until they are resolved", bs.Skipped+ls.Skipped)
 	}
 	slog.Info("done; vacuum the database to clear old values from free pages, and expire older backups")
 	_ = st.Audit(ctx, "", "data.reencrypted", "", "", map[string]any{
 		"key_id": st.Keys.KeyID(), "db_rewritten": ds.Rewritten, "baseline_files_rewritten": bs.Rewritten,
+		"library_files_rewritten": ls.Rewritten,
 	})
 	return nil
 }

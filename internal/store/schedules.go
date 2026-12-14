@@ -31,12 +31,15 @@ type Schedule struct {
 
 const scheduleCols = `id, user_id, name, cron, timezone, prompt, model, project_id, session_id, on_approval, enabled, next_run_at, last_run_at, last_status, last_session_id, last_error, created_at, updated_at`
 
-func scanSchedule(sc interface{ Scan(...any) error }) (*Schedule, error) {
+func (s *Store) scanSchedule(sc interface{ Scan(...any) error }) (*Schedule, error) {
 	var x Schedule
 	var en, nr, lr, c, u int64
 	if err := sc.Scan(&x.ID, &x.UserID, &x.Name, &x.Cron, &x.Timezone, &x.Prompt, &x.Model, &x.ProjectID, &x.SessionID,
 		&x.OnApproval, &en, &nr, &lr, &x.LastStatus, &x.LastSessionID, &x.LastError, &c, &u); err != nil {
 		return nil, notFound(err)
+	}
+	if err := s.openCols("schedules", x.ID, field{"name", &x.Name}, field{"prompt", &x.Prompt}, field{"last_error", &x.LastError}); err != nil {
+		return nil, err
 	}
 	x.Enabled = en == 1
 	x.NextRunAt, x.LastRunAt, x.CreatedAt, x.UpdatedAt = fromMS(nr), fromMS(lr), fromMS(c), fromMS(u)
@@ -48,13 +51,14 @@ func (s *Store) CreateSchedule(ctx context.Context, x *Schedule) error {
 	x.CreatedAt = time.Now().UTC()
 	x.UpdatedAt = x.CreatedAt
 	_, err := s.exec(ctx, `INSERT INTO schedules (`+scheduleCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		x.ID, x.UserID, x.Name, x.Cron, x.Timezone, x.Prompt, x.Model, x.ProjectID, x.SessionID, x.OnApproval, b2i(x.Enabled),
-		ms(x.NextRunAt), ms(x.LastRunAt), x.LastStatus, x.LastSessionID, x.LastError, ms(x.CreatedAt), ms(x.UpdatedAt))
+		x.ID, x.UserID, s.sealCol("schedules", "name", x.ID, x.Name), x.Cron, x.Timezone, s.sealCol("schedules", "prompt", x.ID, x.Prompt),
+		x.Model, x.ProjectID, x.SessionID, x.OnApproval, b2i(x.Enabled), ms(x.NextRunAt), ms(x.LastRunAt), x.LastStatus, x.LastSessionID,
+		s.sealCol("schedules", "last_error", x.ID, x.LastError), ms(x.CreatedAt), ms(x.UpdatedAt))
 	return err
 }
 
 func (s *Store) GetSchedule(ctx context.Context, id string) (*Schedule, error) {
-	return scanSchedule(s.queryRow(ctx, `SELECT `+scheduleCols+` FROM schedules WHERE id=?`, id))
+	return s.scanSchedule(s.queryRow(ctx, `SELECT `+scheduleCols+` FROM schedules WHERE id=?`, id))
 }
 
 // ListSchedules lists a user's schedules ("" = all users).
@@ -75,7 +79,7 @@ func (s *Store) schedules(ctx context.Context, q string, args ...any) ([]*Schedu
 	defer rows.Close()
 	out := []*Schedule{}
 	for rows.Next() {
-		x, err := scanSchedule(rows)
+		x, err := s.scanSchedule(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -94,7 +98,7 @@ func (s *Store) CountSchedules(ctx context.Context, userID string) (int, error) 
 func (s *Store) UpdateSchedule(ctx context.Context, x *Schedule) error {
 	x.UpdatedAt = time.Now().UTC()
 	return affected(s.exec(ctx, `UPDATE schedules SET name=?, cron=?, timezone=?, prompt=?, model=?, project_id=?, session_id=?, on_approval=?, enabled=?, next_run_at=?, updated_at=? WHERE id=?`,
-		x.Name, x.Cron, x.Timezone, x.Prompt, x.Model, x.ProjectID, x.SessionID, x.OnApproval, b2i(x.Enabled), ms(x.NextRunAt), ms(x.UpdatedAt), x.ID))
+		s.sealCol("schedules", "name", x.ID, x.Name), x.Cron, x.Timezone, s.sealCol("schedules", "prompt", x.ID, x.Prompt), x.Model, x.ProjectID, x.SessionID, x.OnApproval, b2i(x.Enabled), ms(x.NextRunAt), ms(x.UpdatedAt), x.ID))
 }
 
 func (s *Store) DeleteSchedule(ctx context.Context, id string) error {
@@ -123,12 +127,12 @@ func (s *Store) RecordScheduleRun(ctx context.Context, id, status, sessionID, er
 	if len(errMsg) > 2000 {
 		errMsg = errMsg[:2000]
 	}
-	_, err := s.exec(ctx, `UPDATE schedules SET last_status=?, last_session_id=?, last_error=? WHERE id=?`, status, sessionID, errMsg, id)
+	_, err := s.exec(ctx, `UPDATE schedules SET last_status=?, last_session_id=?, last_error=? WHERE id=?`, status, sessionID, s.sealCol("schedules", "last_error", id, errMsg), id)
 	return err
 }
 
 // DisableSchedule turns a schedule off and records why.
 func (s *Store) DisableSchedule(ctx context.Context, id, reason string) error {
-	_, err := s.exec(ctx, `UPDATE schedules SET enabled=0, last_status='disabled', last_error=?, updated_at=? WHERE id=?`, reason, now(), id)
+	_, err := s.exec(ctx, `UPDATE schedules SET enabled=0, last_status='disabled', last_error=?, updated_at=? WHERE id=?`, s.sealCol("schedules", "last_error", id, reason), now(), id)
 	return err
 }

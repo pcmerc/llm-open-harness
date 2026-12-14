@@ -264,34 +264,49 @@ access. `proxy` (Docker and Kubernetes) lets commands reach only
   with mode `0600`, and refuses non-HTTPS servers except on localhost.
 
 ### Encryption at rest
-* Set `encryption.key_env` to encrypt conversation data in the database and
-  the change-tracking baselines on disk with AES-256-GCM. Generate a key with
-  `openssl rand -hex 32`. Encryption is off unless `key_env` is set.
-* Encrypted: message content (prompts, replies, tool calls and tool output),
-  session events, approval inputs and subjects, queued messages, compaction
-  summaries, and the baseline copies and manifests (which include file
-  names). Each value is bound to its table, column and row (each baseline
-  file to its session and path), so a ciphertext copied elsewhere fails
-  authentication instead of being shown.
-* **Not encrypted:** the files in session workspaces (the agent works on them
-  directly), the library, project instructions and memory, session titles and
-  system prompts, schedules, and the audit log. Keep workspace and library
-  volumes on encrypted storage, and use database encryption at rest as well.
+* Set `encryption.key_env` to encrypt user data in the database, library
+  files and the change-tracking baselines on disk with AES-256-GCM. Generate
+  a key with `openssl rand -hex 32`. Encryption is off unless `key_env` is
+  set.
+* Encrypted in the database: message content (prompts, replies, tool calls
+  and tool output), session events, approvals (input, subject and the
+  decision reason), queued messages, compaction summaries, session titles
+  and settings (system prompt, verify commands), projects (name,
+  description, instructions, memory, settings), library items (name,
+  description, prompt text, file hash), schedules (name, prompt, last error)
+  and audit log details. Each value is bound to its table, column and row,
+  so a ciphertext copied elsewhere fails authentication instead of being
+  shown.
+* Encrypted on disk: library files, in 64 KiB chunks with a per-file key and
+  each chunk bound to its position, so chunks can't be reordered, dropped or
+  cut off; a file is authenticated in full before it is served, and is bound
+  to its owner and item. Baseline copies and manifests (which include file
+  names) are bound to their session and path.
+* **Not encrypted:** files in session workspaces (the agent works on them
+  directly); user emails and names (needed to sign in); API key names;
+  preferences; and structural fields such as ids, models, cron expressions,
+  time zones, statuses, sizes and timestamps, plus the audit log's action,
+  actor, target and IP. Keep the workspace volume on encrypted storage, and
+  use database encryption at rest as well.
 * If `key_env` is set but the variable is empty or not a valid key, the
   server refuses to start, without printing the value; it never falls back
   to writing plaintext. Logs show only an 8-character key id.
 * Data written before encryption was enabled stays readable. To rotate, put
   the new key in `key_env` and the old one in `previous_key_envs`, then run
   `harness-server reencrypt` with the servers stopped. It re-seals plaintext
-  and old-key values with the current key, is safe to re-run, and reports
-  values no configured key can read (they stay as they are). Remove the old
-  key only after it completes without errors.
+  and old-key data in the database, library files and baselines with the
+  current key, and is safe to re-run. It fails, naming the row or counting
+  the files, if any data can't be read with the configured keys; that data
+  is left as it is. Remove the old key only after it completes without
+  errors.
 * Re-sealing replaces values in place: earlier plaintext or old-key
   ciphertext can remain in free database pages, the WAL and backups. Run
   `VACUUM` (SQLite, Postgres) or `OPTIMIZE TABLE` (MySQL) afterwards, and
   rotate or expire backups taken before encryption was enabled.
-* Search works on encrypted messages by decrypting each user's newest 2,000
-  messages on the server; older messages are not searched.
+* Search decrypts and matches on the server: each user's newest 2,000
+  sessions, messages, projects and library items are searched; older ones
+  are not. A value no configured key can open is never shown: reading it is
+  an error (audit entries stay listed with their details withheld).
 * Losing the key loses the encrypted data. Back it up separately from the
   database.
 
@@ -389,9 +404,10 @@ actor, target, IP and timestamp. The full list is in the admin help.
 * MySQL ignores inline `REFERENCES`. The store deletes child rows explicitly
   when a session is deleted.
 * Encryption at rest (`encryption.key_env`) does not cover workspace files,
-  the library, project instructions and memory, session titles or the audit
-  log. Use encrypted volumes and database encryption for those. With
-  encryption on, search covers only each user's newest 2,000 messages.
+  user emails and names, or structural fields (ids, models, schedules' cron
+  and time zone, timestamps, sizes). Use encrypted volumes and database
+  encryption for those. With encryption on, search covers only each user's
+  newest 2,000 sessions, messages, projects and library items.
 * Sandbox network access (`network: proxy`) filters by host name and port,
   not by URL path or content: an allowed host is fully usable, including for
   uploads. Allow only hosts you'd let the agent send workspace data to.

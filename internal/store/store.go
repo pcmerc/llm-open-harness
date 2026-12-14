@@ -33,9 +33,10 @@ var ErrLimit = errors.New("limit reached")
 type Store struct {
 	db      *sql.DB
 	dialect string
-	// Keys, when set, encrypts message content, events, approval inputs,
-	// queued messages and compaction summaries at rest. Set it right after
-	// Open, before the store is used.
+	// Keys, when set, encrypts user-written data at rest: message content,
+	// events, approvals, queued messages, compaction summaries, session
+	// titles and settings, projects, library items, schedules and audit
+	// details. Set it right after Open, before the store is used.
 	Keys *seal.Keyring
 }
 
@@ -46,9 +47,36 @@ func aadMessage(sid string, seq int64) string {
 func aadEvent(sid string, seq int64) string {
 	return "events|" + sid + "|" + strconv.FormatInt(seq, 10)
 }
-func aadApproval(col, id string) string { return "approvals|" + col + "|" + id }
+func aadApproval(col, id string) string { return aadCol("approvals", col, id) }
 func aadQueued(id string) string        { return "queued_messages|" + id }
-func aadSummary(sid string) string      { return "sessions|summary|" + sid }
+func aadSummary(sid string) string      { return aadCol("sessions", "summary", sid) }
+
+// aadCol binds a sealed value to its table, column and row id.
+func aadCol(table, col, id string) string { return table + "|" + col + "|" + id }
+
+// sealCol seals v for table.col of row id (v unchanged without a key).
+func (s *Store) sealCol(table, col, id, v string) string {
+	return s.Keys.SealString(aadCol(table, col, id), v)
+}
+
+// field is one column value scanned from a row, opened in place.
+type field struct {
+	col string
+	p   *string
+}
+
+// openCols opens the sealed columns of one row of table in place. A value
+// that can't be opened is an error: data is never shown half-decrypted.
+func (s *Store) openCols(table, id string, fs ...field) error {
+	for _, f := range fs {
+		v, err := s.Keys.OpenString(aadCol(table, f.col, id), *f.p)
+		if err != nil {
+			return fmt.Errorf("%s %s %s: %w", table, f.col, id, err)
+		}
+		*f.p = v
+	}
+	return nil
+}
 
 // Open connects and runs migrations.
 func Open(ctx context.Context, driver, dsn string) (*Store, error) {
