@@ -78,7 +78,7 @@ func setup(t *testing.T) *env {
 	cfg.Agent.ApprovalTimeout = 20 * time.Second
 	model := &scripted{}
 	reg := registry.New([]registry.Model{{ModelConfig: config.ModelConfig{Alias: "fake", Provider: "fake", Model: "m", MaxTokens: 100, ContextWindow: 100000}, Provider: model}})
-	exec, _ := sandbox.New(cfg.Sandbox)
+	exec, _ := sandbox.New(context.Background(), cfg.Sandbox)
 	tokens := &auth.Tokens{Store: st, SessionTTL: time.Hour}
 	runner := &agent.Runner{Store: st, Models: reg, Tools: tools.NewRegistry(tools.Builtins(nil)...), Policy: policy.New(cfg.Policy),
 		Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent, Sandbox: cfg.Sandbox, Owner: "test"}

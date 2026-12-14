@@ -97,7 +97,7 @@ type Agent struct {
 }
 
 type Sandbox struct {
-	Mode          string        `yaml:"mode"` // docker | local | none
+	Mode          string        `yaml:"mode"` // docker | kubernetes | firecracker | local | none
 	Image         string        `yaml:"image"`
 	Memory        string        `yaml:"memory"`
 	CPUs          string        `yaml:"cpus"`
@@ -105,7 +105,38 @@ type Sandbox struct {
 	Network       string        `yaml:"network"` // none (default) | bridge
 	Timeout       time.Duration `yaml:"timeout"`
 	WorkspaceRoot string        `yaml:"workspace_root"`
-	Runtime       string        `yaml:"runtime"` // e.g. runsc (gVisor)
+	Runtime       string        `yaml:"runtime"` // docker --runtime / k8s RuntimeClass, e.g. runsc (gVisor)
+
+	Kubernetes  KubernetesSandbox  `yaml:"kubernetes"`
+	Firecracker FirecrackerSandbox `yaml:"firecracker"`
+}
+
+// KubernetesSandbox runs commands as pods. Workspaces must live on an RWX
+// PersistentVolumeClaim mounted at workspace_root in the server and
+// available to sandbox pods in the same namespace.
+type KubernetesSandbox struct {
+	Namespace      string            `yaml:"namespace"`
+	APIServer      string            `yaml:"api_server"` // default: in-cluster
+	TokenEnv       string            `yaml:"token_env"`  // default: in-cluster service account token
+	TokenFile      string            `yaml:"token_file"`
+	CAFile         string            `yaml:"ca_file"`
+	WorkspacePVC   string            `yaml:"workspace_pvc"`
+	ServiceAccount string            `yaml:"service_account"`
+	NodeSelector   map[string]string `yaml:"node_selector"`
+	RunAsUser      int64             `yaml:"run_as_user"` // default: server uid (65534 if root)
+}
+
+// FirecrackerSandbox runs each command in a microVM. The rootfs image must
+// contain the harness guest agent (cmd/fc-agent) as /sbin/init.
+type FirecrackerSandbox struct {
+	Binary     string `yaml:"binary"`
+	Jailer     string `yaml:"jailer"` // strongly recommended in production
+	Kernel     string `yaml:"kernel"`
+	Rootfs     string `yaml:"rootfs"`
+	ChrootBase string `yaml:"chroot_base"`
+	UID        int    `yaml:"uid"` // jailer uid/gid for the VMM process
+	GID        int    `yaml:"gid"`
+	StateDir   string `yaml:"state_dir"` // sockets and per-VM files (no jailer)
 }
 
 type Tools struct {
@@ -269,8 +300,21 @@ func (c *Config) Validate() error {
 	}
 	switch c.Sandbox.Mode {
 	case "docker", "local", "none":
+	case "kubernetes":
+		k := c.Sandbox.Kubernetes
+		if k.Namespace == "" || k.WorkspacePVC == "" {
+			return fmt.Errorf("config: sandbox.kubernetes needs namespace and workspace_pvc")
+		}
+	case "firecracker":
+		f := c.Sandbox.Firecracker
+		if f.Kernel == "" || f.Rootfs == "" {
+			return fmt.Errorf("config: sandbox.firecracker needs kernel and rootfs")
+		}
+		if f.Jailer != "" && (f.UID <= 0 || f.GID <= 0) {
+			return fmt.Errorf("config: sandbox.firecracker.jailer requires a non-root uid and gid")
+		}
 	default:
-		return fmt.Errorf("config: sandbox.mode must be docker|local|none")
+		return fmt.Errorf("config: sandbox.mode must be docker|kubernetes|firecracker|local|none")
 	}
 	if c.Sandbox.Network != "none" && c.Sandbox.Network != "bridge" {
 		return fmt.Errorf("config: sandbox.network must be none|bridge")

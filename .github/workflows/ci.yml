@@ -33,3 +33,18 @@ jobs:
       - run: make lint
       - run: make test
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  kubernetes-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Install kind
+        run: |
+          sudo curl -sSLo /usr/local/bin/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64
+          sudo chmod +x /usr/local/bin/kind
+      - name: Create cluster and run sandbox e2e
+        run: |
+          eval "$(deploy/kubernetes/e2e-setup.sh)"
+          go test -count=1 -v -run TestKubernetesE2E ./internal/sandbox/

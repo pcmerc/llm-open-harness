@@ -79,7 +79,7 @@ func run(cfgPath string, args []string) error {
 	if err != nil {
 		return err
 	}
-	exec, err := sandbox.New(cfg.Sandbox)
+	exec, err := sandbox.New(ctx, cfg.Sandbox)
 	if err != nil {
 		return err
 	}
