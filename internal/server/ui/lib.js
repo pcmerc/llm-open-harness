@@ -92,6 +92,16 @@ const ICONS = {
   queue: "M4 6h16M4 12h10M4 18h7M17 15v6M14 18h6",
   gauge: "M4 16a8 8 0 1 1 16 0M12 16l4-5M12 16h.01",
   users: "M9 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a6 6 0 0 1 4 7",
+  code: "M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16",
+  left: "M15 6l-6 6 6 6",
+  right: "M9 6l6 6-6 6",
+  clip: "M20 11.5l-8.5 8.5a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8",
+  globe: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+  eye: "M2 12s4-7 10-7s10 7 10 7s-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z",
+  brain: "M9 4a3 3 0 0 0-3 3a3 3 0 0 0-2 5a3 3 0 0 0 2 5a3 3 0 0 0 6 1V5a2 2 0 0 0-3-1zM15 4a3 3 0 0 1 3 3a3 3 0 0 1 2 5a3 3 0 0 1-2 5a3 3 0 0 1-6 1",
+  refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",
+  send: "M12 19V5M5 12l7-7 7 7",
+  wand: "M4 20 15 9M13 7l4 4M17 3v3M15.5 4.5h3M20 8v2M19 9h2M9 3v2M8 4h2",
 };
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -205,6 +215,239 @@ export function richText(text) {
     }
   });
   return out;
+}
+
+// ---------- links and Markdown from models ----------
+
+// safeURL returns an absolute http(s) or mailto URL, or null. Relative
+// URLs and every other scheme are refused.
+export function safeURL(raw) {
+  let u;
+  try { u = new URL(String(raw)); } catch (_) { return null; }
+  if (u.protocol !== "http:" && u.protocol !== "https:" && u.protocol !== "mailto:") return null;
+  if (u.username || u.password) return null;
+  return u;
+}
+
+// extLink links to an external page in a new tab, without referrer or
+// opener. The title shows the real destination, whatever the text says.
+// An unsafe URL renders as plain text.
+export function extLink(raw, text) {
+  const u = safeURL(raw);
+  if (!u) return document.createTextNode(text === undefined ? String(raw) : text);
+  const a = document.createElement("a");
+  a.href = u.href;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer nofollow";
+  a.referrerPolicy = "no-referrer";
+  a.title = u.href;
+  a.className = "ext";
+  a.textContent = text === undefined || text === "" ? u.href : text;
+  return a;
+}
+
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (_) { toast("Couldn't copy", "error"); }
+}
+
+// Inline Markdown: code, images (shown as links, never loaded, so a reply
+// can't make the browser request a URL carrying chat data), links,
+// autolinks, bold, italic, strikethrough and line breaks.
+const INLINE = new RegExp([
+  "(?<code>(`+)([^`]|[^`][\\s\\S]*?[^`])\\2(?!`))",
+  "(?<img>!\\[(?<ialt>[^\\]\\n]*)\\]\\((?<isrc>[^()\\s]+)(?:\\s+\"[^\"\\n]*\")?\\))",
+  "(?<link>\\[(?<ltext>[^\\]\\n]+)\\]\\((?<lhref>[^()\\s]+(?:\\([^()\\s]*\\)[^()\\s]*)?)(?:\\s+\"[^\"\\n]*\")?\\))",
+  "(?<auto>https?:\\/\\/[^\\s<>\"'`]+)",
+  "(?<bold>\\*\\*(?<b1>[^\\n]+?)\\*\\*|__(?<b2>[^\\n]+?)__)",
+  "(?<em>\\*(?<e1>[^*\\s](?:[^*\\n]*?[^*\\s])?)\\*|(?<![\\w])_(?<e2>[^_\\s](?:[^_\\n]*?[^_\\s])?)_(?![\\w]))",
+  "(?<del>~~(?<d1>[^\\n]+?)~~)",
+  "(?<br>\\n)",
+].join("|"), "g");
+
+export function inline(text, depth = 0) {
+  const out = [];
+  const s = String(text);
+  if (depth > 6) return [s];
+  const re = new RegExp(INLINE.source, "g");
+  let pos = 0;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (m.index > pos) out.push(s.slice(pos, m.index));
+    const g = m.groups;
+    if (g.code !== undefined) {
+      out.push(el("code", { text: m[3].replace(/^ (.+) $/, "$1") }));
+    } else if (g.img !== undefined) {
+      const u = safeURL(g.isrc);
+      out.push(u ? el("span", { class: "md-img" }, icon("file"), extLink(u.href, g.ialt ? `Image: ${g.ialt}` : "Image")) : `[${g.ialt}]`);
+    } else if (g.link !== undefined) {
+      const u = safeURL(g.lhref);
+      if (u) {
+        const a = extLink(u.href, "");
+        a.replaceChildren(...inline(g.ltext, depth + 1).map((c) => (c instanceof Node ? c : document.createTextNode(c))));
+        out.push(a);
+      } else out.push(...inline(g.ltext, depth + 1));
+    } else if (g.auto !== undefined) {
+      let url = g.auto;
+      let tail = "";
+      while (/[.,;:!?)\]'"*_]$/.test(url)) {
+        if (url.endsWith(")") && (url.match(/\(/g) || []).length >= (url.match(/\)/g) || []).length) break;
+        tail = url.slice(-1) + tail;
+        url = url.slice(0, -1);
+      }
+      out.push(extLink(url));
+      if (tail) out.push(tail);
+    } else if (g.bold !== undefined) {
+      out.push(el("strong", {}, inline(g.b1 ?? g.b2, depth + 1)));
+    } else if (g.em !== undefined) {
+      out.push(el("em", {}, inline(g.e1 ?? g.e2, depth + 1)));
+    } else if (g.del !== undefined) {
+      out.push(el("del", {}, inline(g.d1, depth + 1)));
+    } else if (g.br !== undefined) {
+      out.push(el("br"));
+    }
+    pos = re.lastIndex;
+  }
+  if (pos < s.length) out.push(s.slice(pos));
+  return out;
+}
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
+const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HR = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
+const QUOTE = /^ {0,3}> ?/;
+const LIST = /^( *)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const isBlank = (l) => /^\s*$/.test(l);
+const startsBlock = (l, next) => FENCE.test(l) || HEADING.test(l) || HR.test(l) || QUOTE.test(l) || LIST.test(l) || (l.includes("|") && next !== undefined && TABLE_SEP.test(next));
+
+function cells(line) {
+  let t = line.trim();
+  if (t.startsWith("|")) t = t.slice(1);
+  if (t.endsWith("|") && !t.endsWith("\\|")) t = t.slice(0, -1);
+  return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+}
+
+function codeBlock(lang, code) {
+  return el("div", { class: "md-code" },
+    el("div", { class: "md-code-head" }, el("span", { text: lang || "text" }),
+      el("button", { type: "button", class: "link sm", title: "Copy code", onclick: () => copyText(code) }, icon("copy"), el("span", { text: "Copy" }))),
+    el("pre", {}, el("code", { text: code })));
+}
+
+// markdown renders Markdown written by a model. Every node is built with
+// el(): no HTML from the text is ever parsed, and only http(s) and mailto
+// links are made (opened in a new tab, without referrer).
+export function markdown(src, depth = 0) {
+  const root = el("div", { class: depth ? "" : "md" });
+  const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (isBlank(line)) { i++; continue; }
+    let m;
+    if ((m = FENCE.exec(line))) {
+      const fence = m[1];
+      const body = [];
+      i++;
+      while (i < lines.length && !new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}\\s*$`).test(lines[i])) body.push(lines[i++]);
+      i++;
+      root.append(codeBlock(m[2], body.join("\n")));
+      continue;
+    }
+    if ((m = HEADING.exec(line))) {
+      root.append(el(`h${Math.min(6, m[1].length + 1)}`, { class: "md-h" }, inline(m[2])));
+      i++;
+      continue;
+    }
+    if (HR.test(line)) { root.append(el("hr")); i++; continue; }
+    if (QUOTE.test(line)) {
+      const body = [];
+      while (i < lines.length && !isBlank(lines[i]) && QUOTE.test(lines[i])) body.push(lines[i++].replace(QUOTE, ""));
+      root.append(el("blockquote", {}, depth < 8 ? markdown(body.join("\n"), depth + 1) : body.join("\n")));
+      continue;
+    }
+    if (line.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
+      const head = cells(line);
+      const align = cells(lines[i + 1]).map((c) => (c.startsWith(":") && c.endsWith(":") ? "al-center" : c.endsWith(":") ? "al-right" : ""));
+      i += 2;
+      const rows = [];
+      while (i < lines.length && !isBlank(lines[i]) && lines[i].includes("|")) rows.push(cells(lines[i++]));
+      root.append(el("div", { class: "md-table-wrap" }, el("table", { class: "md-table" },
+        el("thead", {}, el("tr", {}, head.map((c, k) => el("th", { class: align[k] || null }, inline(c))))),
+        el("tbody", {}, rows.map((r) => el("tr", {}, head.map((_, k) => el("td", { class: align[k] || null }, inline(r[k] || "")))))))));
+      continue;
+    }
+    if ((m = LIST.exec(line))) {
+      const indent = m[1].length;
+      const ordered = /\d/.test(m[2]);
+      const list = el(ordered ? "ol" : "ul", { start: ordered && parseInt(m[2], 10) !== 1 ? parseInt(m[2], 10) : null });
+      while (i < lines.length) {
+        const im = LIST.exec(lines[i]);
+        if (!im || im[1].length !== indent || /\d/.test(im[2]) !== ordered) break;
+        const content = [im[3]];
+        const pad = im[1].length + im[2].length + 1;
+        i++;
+        while (i < lines.length) {
+          const l = lines[i];
+          if (isBlank(l)) {
+            if (i + 1 < lines.length && /^\s+/.test(lines[i + 1]) && (lines[i + 1].match(/^ */)[0].length >= pad)) { content.push(""); i++; continue; }
+            break;
+          }
+          const lm = LIST.exec(l);
+          if (lm && lm[1].length <= indent) break;
+          if (!lm && !/^\s/.test(l) && startsBlock(l, lines[i + 1])) break;
+          content.push(l.replace(new RegExp(`^ {0,${Math.max(pad, indent + 2)}}`), ""));
+          i++;
+        }
+        const body = depth < 8 ? markdown(content.join("\n"), depth + 1) : el("div", { text: content.join("\n") });
+        // A tight item is one paragraph: show its text without the <p>.
+        if (body.childNodes.length === 1 && body.firstChild.tagName === "P") list.append(el("li", {}, [...body.firstChild.childNodes]));
+        else list.append(el("li", {}, [...body.childNodes]));
+      }
+      root.append(list);
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && !isBlank(lines[i]) && (para.length === 0 || !startsBlock(lines[i], lines[i + 1]))) para.push(lines[i++]);
+    root.append(el("p", {}, inline(para.join("\n"))));
+  }
+  return root;
+}
+
+// streamPost POSTs JSON and calls on(event, data) for each server-sent
+// event of the response. It rejects with APIError when the request fails.
+export async function streamPost(path, body, on) {
+  const res = await fetch(path, { method: "POST", credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "Accept": "text/event-stream", "X-CSRF-Token": csrfToken() },
+    body: JSON.stringify(body) });
+  if (!res.ok) {
+    let data = null;
+    try { data = await res.json(); } catch (_) { /* non-JSON */ }
+    if (res.status === 401) onUnauthorized();
+    throw new APIError(res.status, (data && data.error) || res.statusText);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let k;
+    while ((k = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, k);
+      buf = buf.slice(k + 2);
+      let ev = "message";
+      let data = "";
+      for (const l of chunk.split("\n")) {
+        if (l.startsWith("event: ")) ev = l.slice(7);
+        else if (l.startsWith("data: ")) data += l.slice(6);
+      }
+      let parsed;
+      try { parsed = JSON.parse(data); } catch (_) { continue; }
+      on(ev, parsed);
+    }
+  }
 }
 
 // ---------- toasts, dialogs, menus ----------

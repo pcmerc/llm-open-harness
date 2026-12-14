@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -110,6 +111,33 @@ func TestModelEfforts(t *testing.T) {
 		"default not listed":   "models: [{alias: a, provider: c, model: m, efforts: [low], default_effort: high}]\n",
 		"default without list": "models: [{alias: a, provider: c, model: m, default_effort: high}]\n",
 		"provider without one": "models: [{alias: a, provider: b, model: m, efforts: [low]}]\n",
+	}
+	for name, y := range bad {
+		if _, err := Parse([]byte(prov + y)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+func TestModelAttachments(t *testing.T) {
+	prov := "providers: [{name: c, type: anthropic, api_key_env: K}, {name: l, type: ollama}, {name: v, type: vllm}, {name: x, type: langchain, base_url: \"http://127.0.0.1:8001\"}]\n"
+	cfg, err := Parse([]byte(prov + "models: [{alias: a, provider: c, model: m}, {alias: off, provider: c, model: m, attachments: []}, {alias: o, provider: l, model: m}, {alias: ov, provider: l, model: m, attachments: [image]}, {alias: vv, provider: v, model: m, attachments: [image]}]\n"))
+	if err != nil {
+		t.Fatalf("valid attachments rejected: %v", err)
+	}
+	ptype := map[string]string{"c": "anthropic", "l": "ollama", "v": "vllm"}
+	want := map[string]string{"a": "image,pdf", "off": "", "o": "", "ov": "image", "vv": "image"}
+	for _, m := range cfg.Models {
+		if got := strings.Join(ModelAttachments(m, ptype[m.Provider]), ","); got != want[m.Alias] {
+			t.Errorf("%s: attachments %q, want %q", m.Alias, got, want[m.Alias])
+		}
+	}
+	bad := map[string]string{
+		"unknown kind":     "models: [{alias: a, provider: c, model: m, attachments: [video]}]\n",
+		"duplicate":        "models: [{alias: a, provider: c, model: m, attachments: [pdf, pdf]}]\n",
+		"ollama pdf":       "models: [{alias: a, provider: l, model: m, attachments: [pdf]}]\n",
+		"local preset pdf": "models: [{alias: a, provider: v, model: m, attachments: [pdf]}]\n",
+		"langchain":        "models: [{alias: a, provider: x, model: m, attachments: [image]}]\n",
 	}
 	for name, y := range bad {
 		if _, err := Parse([]byte(prov + y)); err == nil {
@@ -294,5 +322,111 @@ func TestDeployConfigs(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "x")
 	if _, err := Parse([]byte(cm.Data["harness.yaml"])); err != nil {
 		t.Fatalf("kubernetes configmap: %v", err)
+	}
+}
+
+func TestProviderLocal(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		p    ProviderConfig
+		want bool
+	}{
+		{ProviderConfig{Type: "ollama"}, true},
+		{ProviderConfig{Type: "vllm"}, true},
+		{ProviderConfig{Type: "openai", BaseURL: "https://gpu-box.internal/v1"}, true},
+		{ProviderConfig{Type: "openai", BaseURL: "https://gpu-box/v1"}, true},
+		{ProviderConfig{Type: "openai", BaseURL: "http://192.168.1.20:8000/v1"}, true},
+		{ProviderConfig{Type: "openai", BaseURL: "http://[fd00::5]:8000/v1"}, true},
+		{ProviderConfig{Type: "openai"}, false},
+		{ProviderConfig{Type: "openai", BaseURL: "https://api.together.xyz/v1"}, false},
+		{ProviderConfig{Type: "ollama", BaseURL: "https://ollama.com"}, false},
+		{ProviderConfig{Type: "openai", BaseURL: "https://8.8.8.8/v1"}, false},
+		{ProviderConfig{Type: "anthropic"}, false},
+		{ProviderConfig{Type: "bedrock", Local: &yes}, true},
+		{ProviderConfig{Type: "ollama", Local: &no}, false},
+	} {
+		if got := tc.p.IsLocal(); got != tc.want {
+			t.Errorf("%+v: local %v, want %v", tc.p, got, tc.want)
+		}
+	}
+}
+
+func TestChatVisionConfig(t *testing.T) {
+	base := "providers: [{name: o, type: ollama}]\nmodels: [{alias: eyes, provider: o, model: gemma3, attachments: [image]}, {alias: text, provider: o, model: qwen}]\n"
+	c, err := Parse([]byte(base + "chat: {vision: {model: eyes}}"))
+	if err != nil || c.Chat.Vision.MaxPages != 20 || c.Chat.Vision.Timeout != 2*time.Minute || !c.Chat.Vision.ScannedPDFs() {
+		t.Fatalf("defaults: %+v %v", c.Chat.Vision, err)
+	}
+	for name, y := range map[string]string{
+		"unknown model": "chat: {vision: {model: nope}}",
+		"blind model":   "chat: {vision: {model: text}}",
+		"too many":      "chat: {vision: {model: eyes, max_pages: 500}}",
+	} {
+		if _, err := Parse([]byte(base + y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestChatWebSearchConfig(t *testing.T) {
+	c, err := Parse([]byte("chat: {web_search: {provider: brave, api_key_env: BRAVE_KEY}}"))
+	if err != nil || c.Chat.WebSearch.MaxResults != 5 || c.Chat.WebSearch.PagesToRead() != 2 || c.Chat.WebSearch.Timeout != 15*time.Second {
+		t.Fatalf("defaults: %+v %v", c.Chat.WebSearch, err)
+	}
+	for _, y := range []string{
+		"chat: {web_search: {provider: searxng, url: 'https://search.example.org'}}",
+		"chat: {web_search: {provider: searxng, url: 'http://127.0.0.1:8888'}}",
+		"chat: {web_search: {provider: searxng, url: 'http://searx.lan:8080', allow_insecure_http: true}}",
+		"chat: {web_search: {provider: tavily, api_key_env: T, read_pages: 0}}",
+	} {
+		if _, err := Parse([]byte(y)); err != nil {
+			t.Errorf("%s: %v", y, err)
+		}
+	}
+	for name, y := range map[string]string{
+		"unknown provider": "chat: {web_search: {provider: google}}",
+		"searxng no url":   "chat: {web_search: {provider: searxng}}",
+		"plain http":       "chat: {web_search: {provider: searxng, url: 'http://searx.lan:8080'}}",
+		"key in url":       "chat: {web_search: {provider: searxng, url: 'https://u:p@searx.example.org'}}",
+		"query in url":     "chat: {web_search: {provider: searxng, url: 'https://searx.example.org/?token=x'}}",
+		"brave no key":     "chat: {web_search: {provider: brave}}",
+		"brave with url":   "chat: {web_search: {provider: brave, api_key_env: K, url: 'https://evil.example'}}",
+		"too many pages":   "chat: {web_search: {provider: brave, api_key_env: K, read_pages: 9}}",
+		"too many results": "chat: {web_search: {provider: brave, api_key_env: K, max_results: 50}}",
+	} {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestSkillsConfig(t *testing.T) {
+	c, err := Parse([]byte("{}"))
+	if err != nil || c.Skills.MaxPerUser != 100 || c.Skills.MaxBytes != 2<<20 || c.Skills.MaxFiles != 200 ||
+		c.Skills.GitHub.MaxArchiveBytes != 50<<20 || c.Skills.Scripts.Enabled || c.Skills.Scripts.Timeout != time.Minute {
+		t.Fatalf("defaults: %+v %v", c.Skills, err)
+	}
+	for _, y := range []string{
+		"skills: {disabled: true}",
+		"skills: {github: {token_env: GH_TOKEN}}",
+		"sandbox: {mode: docker}\nskills: {scripts: {enabled: true}}",
+		"sandbox: {mode: docker, network: none}\nskills: {scripts: {enabled: true, timeout: 30s}}",
+	} {
+		if _, err := Parse([]byte(y)); err != nil {
+			t.Errorf("%s: %v", y, err)
+		}
+	}
+	for name, y := range map[string]string{
+		"scripts without a sandbox": "sandbox: {mode: none}\nskills: {scripts: {enabled: true}}",
+		"scripts in local mode":     "sandbox: {mode: local}\nskills: {scripts: {enabled: true}}",
+		"scripts with network":      "sandbox: {mode: docker, network: bridge}\nskills: {scripts: {enabled: true}}",
+		"timeout over sandbox":      "sandbox: {mode: docker, timeout: 1m}\nskills: {scripts: {enabled: true, timeout: 5m}}",
+		"token in token_env":        "skills: {github: {token_env: 'ghp_abc-123'}}",
+		"huge skills":               "skills: {max_bytes: 1073741824}",
+		"zero archive":              "skills: {github: {max_archive_bytes: 10}}",
+	} {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

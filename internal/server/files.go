@@ -338,6 +338,16 @@ func (s *Server) bodyLimit(next http.Handler) http.Handler {
 			(r.Method == http.MethodPut && r.URL.Path == "/v1/library/files") {
 			limit = s.Cfg.Server.MaxUploadBytes
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/skills/import" {
+			// A zip of text is smaller than its files; allow some overhead.
+			limit = s.Cfg.Skills.MaxBytes + 1<<20
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/chat/attachments" {
+			limit = s.Cfg.Chat.Attachments.MaxBytes
+		}
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/chat/projects/") && strings.HasSuffix(r.URL.Path, "/files") {
+			limit = s.Cfg.Chat.Projects.MaxTotalBytes
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})

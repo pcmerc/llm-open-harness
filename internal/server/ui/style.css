@@ -605,3 +605,111 @@ a.card:hover { border-color: var(--accent); text-decoration: none; }
 /* Admin → Models */
 .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 pre.snippet { margin-top: 12px; }
+
+/* ---------- Chat / Code switcher (sidebar top) ---------- */
+.side-top .mode-title { flex: 1; margin-left: 6px; }
+.mode-switch { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--border); }
+.mode-btn { display: inline-grid; place-items: center; width: 30px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; }
+.mode-btn:hover { color: var(--text); }
+.mode-btn[aria-pressed="true"] { background: var(--panel); color: var(--accent); box-shadow: var(--shadow); }
+.mode-btn .icon { width: 16px; height: 16px; }
+
+/* ---------- Markdown (model answers) ---------- */
+.md { overflow-wrap: anywhere; line-height: 1.6; }
+.md > :first-child { margin-top: 0; }
+.md p { margin: 0 0 12px; }
+.md ul, .md ol { margin: 0 0 12px; padding-left: 24px; }
+.md li { margin: 2px 0; }
+.md li > ul, .md li > ol { margin: 2px 0; }
+.md .md-h { margin: 18px 0 8px; line-height: 1.3; }
+.md h2.md-h { font-size: 20px; } .md h3.md-h { font-size: 17px; } .md h4.md-h, .md h5.md-h, .md h6.md-h { font-size: 15px; }
+.md blockquote { margin: 0 0 12px; padding: 2px 14px; border-left: 3px solid var(--border-strong); color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+.md code { font-family: var(--mono); font-size: .9em; background: var(--code-bg); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; }
+.md-code { margin: 0 0 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: var(--code-bg); }
+.md-code-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.md-code pre { margin: 0; border: 0; border-radius: 0; background: transparent; max-height: 600px; overflow: auto; }
+.md-code pre code { background: none; border: 0; padding: 0; font-size: 12.5px; }
+.md-table-wrap { overflow-x: auto; margin: 0 0 14px; }
+.md-table { border-collapse: collapse; font-size: 13.5px; }
+.md-table th, .md-table td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
+.md-table th { background: var(--panel-2); font-weight: 600; }
+.md-table .al-center { text-align: center; } .md-table .al-right { text-align: right; }
+.md-img { display: inline-flex; align-items: center; gap: 4px; }
+.md-img .icon { width: 14px; height: 14px; color: var(--muted); }
+
+/* ---------- Chat ---------- */
+.app[data-view="chat"] .main { overflow: hidden; }
+.chat-page { grid-template-columns: minmax(0, 1fr) !important; height: 100%; }
+.chat-thread { max-width: 780px; margin: 0 auto; padding: 24px 24px 8px; }
+.chat-thread .msg { margin-bottom: 22px; }
+.chat-thread .msg.user .bubble { background: var(--accent-soft); border-radius: 16px 16px 4px 16px; padding: 10px 14px; max-width: 85%; }
+.chat-thread .msg.user .text { background: none; padding: 0; max-width: none; border-radius: 0; white-space: pre-wrap; word-break: break-word; }
+.msg-actions { display: flex; align-items: center; gap: 2px; margin-top: 4px; color: var(--muted); opacity: .85; }
+.msg.user .msg-actions { justify-content: flex-end; }
+.msg-meta { font-size: 12px; color: var(--muted); margin-left: 8px; }
+.versions { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; }
+.msg-atts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; justify-content: flex-end; }
+.att-img { display: block; max-width: 220px; max-height: 180px; border-radius: 10px; border: 1px solid var(--border); object-fit: cover; }
+.att-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 0; }
+.att-row:empty { display: none; }
+.att-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 4px 6px 4px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2); color: var(--text); font-size: 12.5px; }
+.att-chip:hover { text-decoration: none; }
+.att-chip .icon { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.att-chip.uploading { opacity: .6; }
+.att-chip.bad { border-color: var(--danger); background: var(--danger-soft); }
+.att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.chat-composer.drop .composer-box { border-color: var(--accent); border-style: dashed; }
+.chip-select { height: 28px; width: auto; max-width: 200px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; box-shadow: none !important; cursor: pointer; }
+.chip-select:hover { background: var(--hover); color: var(--text); }
+.chip-toggle { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.chip-toggle:hover { background: var(--hover); color: var(--text); }
+.chip-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.chip-toggle .icon { width: 15px; height: 15px; }
+.chip.static .chip-select { height: 24px; }
+.send-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-text); cursor: pointer; }
+.send-btn:hover { background: var(--accent-hover); }
+.send-btn.stop { background: var(--text); color: var(--bg); }
+.send-btn .icon { width: 16px; height: 16px; }
+.answer .thinking { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.answer .thinking summary { cursor: pointer; }
+.thinking-text { white-space: pre-wrap; margin-top: 6px; padding-left: 12px; border-left: 2px solid var(--border); max-height: 320px; overflow: auto; }
+.tool-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.tool-line .icon { width: 14px; height: 14px; }
+.tool-line.running .icon { color: var(--info); animation: pulse 1.2s infinite; }
+.tool-line.error .icon { color: var(--danger); }
+.tool-card { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); }
+.tool-card > .icon { color: var(--warn); flex: none; }
+.tool-card .tool-body { flex: 1; min-width: 0; padding: 0; }
+.typing { display: inline-flex; gap: 4px; padding: 6px 0; }
+.typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: pulse 1.2s infinite; }
+.typing span:nth-child(2) { animation-delay: .2s; } .typing span:nth-child(3) { animation-delay: .4s; }
+.edit-form { width: 100%; max-width: 85%; }
+.edit-input { width: 100%; resize: vertical; }
+.chat-hero { max-width: 760px; margin: 12vh auto 0; display: flex; flex-direction: column; gap: 14px; }
+.chat-greeting { display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 30px; font-weight: 500; text-align: center; }
+.chat-greeting .logo .icon { width: 28px; height: 28px; color: var(--accent); }
+.chat-hero .composer { width: 100%; }
+.chat-project { display: inline-flex; align-items: baseline; gap: 6px; }
+.search-input { margin: 0 0 12px; }
+.row-title.wrap { white-space: pre-wrap; overflow: visible; }
+.switch-row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 18px; cursor: pointer; }
+.switch-row input { margin-top: 3px; width: auto; }
+.section-head { display: flex; align-items: center; gap: 10px; margin: 22px 0 10px; }
+.section-head h3 { margin: 0; flex: 1; }
+.page-title-inline { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; }
+.pre-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.center { text-align: center; }
+.muted.sm, .sm.muted { font-size: 12px; }
+
+/* Skills */
+.skill-card .card-foot .grow { text-align: right; }
+.skill-found { align-items: flex-start; border-bottom: 1px solid var(--border); padding: 10px 0; }
+.skill-found .badge { margin-left: 6px; }
+.file-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.file-list li { padding: 3px 0; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font: inherit; }
+.link-btn:hover { text-decoration: underline; }
+.skill-file pre { max-height: 480px; overflow: auto; }
+.title-back { display: flex; align-items: center; gap: 8px; flex: 1; }
+.title-back h1 { margin: 0; }

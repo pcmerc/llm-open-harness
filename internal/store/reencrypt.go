@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // ReencryptStats counts rows rewritten by Reencrypt.
@@ -54,7 +55,7 @@ func (s *Store) Reencrypt(ctx context.Context, progress func(ReencryptStats)) (R
 		}
 	}
 	for _, t := range sealedTables {
-		if err := s.reencryptTable(ctx, t.table, t.cols, &st); err != nil {
+		if err := s.reencryptTable(ctx, t.table, t.cols, t.batch, &st); err != nil {
 			return st, fmt.Errorf("%s: %w", t.table, err)
 		}
 		if progress != nil {
@@ -65,27 +66,39 @@ func (s *Store) Reencrypt(ctx context.Context, progress func(ReencryptStats)) (R
 }
 
 // sealedTables lists the columns sealed with aadCol(table, column, id),
-// keyed by the table's id column.
+// keyed by the table's id column. batch is the rows read at a time (0 =
+// 200); tables with large values read fewer.
 var sealedTables = []struct {
 	table string
 	cols  []string
+	batch int
 }{
-	{"sessions", []string{"title", "config", "summary"}},
-	{"approvals", []string{"reason"}},
-	{"projects", []string{"name", "description", "instructions", "memory", "config"}},
-	{"library_items", []string{"name", "description", "content", "sha256"}},
-	{"schedules", []string{"name", "prompt", "last_error"}},
-	{"audit_log", []string{"detail"}},
+	{"sessions", []string{"title", "config", "summary"}, 0},
+	{"approvals", []string{"reason"}, 0},
+	{"projects", []string{"name", "description", "instructions", "memory", "config"}, 0},
+	{"library_items", []string{"name", "description", "content", "sha256"}, 0},
+	{"schedules", []string{"name", "prompt", "last_error"}, 0},
+	{"audit_log", []string{"detail"}, 0},
+	{"chats", []string{"title"}, 0},
+	{"chat_messages", []string{"content", "error"}, 50},
+	{"chat_attachments", []string{"name", "data", "extracted"}, 4},
+	{"chat_projects", []string{"name", "description", "instructions"}, 0},
+	{"chat_project_files", []string{"name", "content"}, 20},
+	{"chat_memories", []string{"content"}, 0},
+	{"skills", []string{"name", "description", "files", "origin"}, 10},
 }
 
-// reencryptTable re-seals cols of every row of table, 200 rows at a time.
+// reencryptTable re-seals cols of every row of table, batch rows at a time.
 // Each update applies only if the value is still the one that was read.
-func (s *Store) reencryptTable(ctx context.Context, table string, cols []string, st *ReencryptStats) error {
+func (s *Store) reencryptTable(ctx context.Context, table string, cols []string, batch int, st *ReencryptStats) error {
+	if batch <= 0 {
+		batch = 200
+	}
 	sel := "SELECT id"
 	for _, c := range cols {
 		sel += ", COALESCE(" + c + ", '')"
 	}
-	sel += " FROM " + table + " WHERE id>? ORDER BY id LIMIT 200"
+	sel += " FROM " + table + " WHERE id>? ORDER BY id LIMIT " + strconv.Itoa(batch)
 	last := ""
 	for {
 		rows, err := s.query(ctx, sel, last)

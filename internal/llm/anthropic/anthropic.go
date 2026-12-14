@@ -3,6 +3,7 @@ package anthropic
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -41,6 +42,25 @@ type cacheControl struct {
 
 var ephemeral = &cacheControl{Type: "ephemeral"}
 
+type mediaSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+// mediaBlock converts an attached image or PDF; anything else becomes a
+// text placeholder.
+func mediaBlock(b llm.ContentBlock) block {
+	src := &mediaSource{Type: "base64", MediaType: b.MediaType, Data: base64.StdEncoding.EncodeToString(b.MediaData)}
+	switch llm.MediaKind(b.MediaType) {
+	case llm.MediaImage:
+		return block{Type: "image", Source: src}
+	case llm.MediaPDF:
+		return block{Type: "document", Source: src, Title: b.MediaName}
+	}
+	return block{Type: "text", Text: llm.MediaPlaceholder(b)}
+}
+
 type block struct {
 	Type         string          `json:"type"`
 	Text         string          `json:"text,omitempty"`
@@ -55,6 +75,9 @@ type block struct {
 	Thinking  string `json:"thinking,omitempty"`
 	Signature string `json:"signature,omitempty"`
 	Data      string `json:"data,omitempty"`
+	// image / document
+	Source *mediaSource `json:"source,omitempty"`
+	Title  string       `json:"title,omitempty"`
 
 	// raw holds a thinking or redacted_thinking block exactly as received;
 	// it is sent back verbatim because its signature binds it.
@@ -172,6 +195,10 @@ func BuildRequest(req llm.Request) any {
 				wm.Content = append(wm.Content, block{Type: "tool_use", ID: b.ToolUseID, Name: b.ToolName, Input: in})
 			case llm.BlockToolResult:
 				wm.Content = append(wm.Content, block{Type: "tool_result", ToolUseID: b.ToolUseID, Content: b.ToolOutput, IsError: b.IsError})
+			case llm.BlockMedia:
+				if m.Role == llm.RoleUser {
+					wm.Content = append(wm.Content, mediaBlock(b))
+				}
 			}
 		}
 		if len(wm.Content) > 0 {

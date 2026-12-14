@@ -45,6 +45,120 @@ type Config struct {
 	Encryption Encryption `yaml:"encryption"`
 	// Mail sends notification emails over SMTP. Off unless smtp_host is set.
 	Mail Mail `yaml:"mail"`
+	// Chat is the chat harness: conversations with a model in the web UI,
+	// separate from coding sessions.
+	Chat Chat `yaml:"chat"`
+	// Skills are reusable instructions that models load when a task
+	// calls for them, in Chat and in coding sessions.
+	Skills Skills `yaml:"skills"`
+}
+
+// Chat configures the chat harness.
+type Chat struct {
+	// Disabled hides Chat and refuses its API.
+	Disabled bool `yaml:"disabled"`
+	// SystemPrompt replaces the built-in chat system prompt.
+	SystemPrompt string `yaml:"system_prompt"`
+	// MaxToolRounds bounds the tool calls (web fetch, memory) in one
+	// answer. Default 5.
+	MaxToolRounds int `yaml:"max_tool_rounds"`
+	// MaxMessageChars bounds one user message. Default 100000.
+	MaxMessageChars int `yaml:"max_message_chars"`
+	// RunTimeout bounds one answer. Default 10m.
+	RunTimeout  time.Duration   `yaml:"run_timeout"`
+	Attachments ChatAttachments `yaml:"attachments"`
+	WebFetch    ChatWebFetch    `yaml:"web_fetch"`
+	WebSearch   ChatWebSearch   `yaml:"web_search"`
+	Memory      ChatMemory      `yaml:"memory"`
+	Projects    ChatProjects    `yaml:"projects"`
+	Vision      ChatVision      `yaml:"vision"`
+}
+
+// ChatVision names a model that reads pictures and scanned PDF pages for
+// chat models that can't, so that text-only models (often local ones) can
+// use them too. What it reads is stored with the file and reused.
+type ChatVision struct {
+	// Model is the alias of a configured model that takes images
+	// (models[].attachments includes image). Empty turns this off.
+	Model string `yaml:"model"`
+	// CloudForLocal lets a cloud vision model read files from chats with a
+	// local model. Off by default, so files sent to a local model stay on
+	// your own hardware (see providers[].local).
+	CloudForLocal bool `yaml:"cloud_for_local"`
+	// MaxPages bounds how many pages of a scanned PDF are read. Default 20,
+	// at most 200. Pages are rendered with pdftoppm (poppler-utils); without
+	// it, or with read_scanned_pdfs: false, only pictures are read.
+	MaxPages        int   `yaml:"max_pages"`
+	ReadScannedPDFs *bool `yaml:"read_scanned_pdfs"`
+	// Timeout bounds the reading of one picture or page. Default 2m.
+	Timeout time.Duration `yaml:"timeout"`
+}
+
+// ScannedPDFs reports whether scanned PDF pages may be read. Default on.
+func (v ChatVision) ScannedPDFs() bool { return v.ReadScannedPDFs == nil || *v.ReadScannedPDFs }
+
+// ChatAttachments limits files attached to chat messages.
+type ChatAttachments struct {
+	MaxBytes      int64 `yaml:"max_bytes"`       // per file, default 10 MiB
+	MaxPerMessage int   `yaml:"max_per_message"` // default 5
+	// LibreOffice reads Word, Excel and PowerPoint 97-2003 files (.doc,
+	// .xls, .ppt) by converting them with headless LibreOffice (soffice on
+	// PATH), for better fidelity than the built-in readers, which are used
+	// when it is off, missing or fails. Off by default: LibreOffice then
+	// parses uploaded files.
+	LibreOffice bool `yaml:"libreoffice"`
+}
+
+// ChatWebFetch lets the model read web pages. It may only fetch URLs that
+// appear in the user's own messages, or any URL on allowed_hosts.
+type ChatWebFetch struct {
+	Disabled     bool          `yaml:"disabled"`
+	AllowedHosts []string      `yaml:"allowed_hosts"` // fetched without the user giving the URL
+	MaxBytes     int64         `yaml:"max_bytes"`     // downloaded per page, default 2 MiB
+	MaxChars     int           `yaml:"max_chars"`     // page text given to the model, default 40000
+	Timeout      time.Duration `yaml:"timeout"`       // per fetch, default 20s
+}
+
+// ChatWebSearch lets Chat search the web when the user turns search on for
+// a message. Models that call tools get a web_search tool; for the others
+// one short extra call decides whether to search and what for.
+type ChatWebSearch struct {
+	// Provider is searxng, brave or tavily; empty turns search off.
+	Provider string `yaml:"provider"`
+	// URL is the SearXNG base URL (https, or http on loopback or with
+	// allow_insecure_http). Brave and Tavily use their own endpoints.
+	URL               string `yaml:"url"`
+	AllowInsecureHTTP bool   `yaml:"allow_insecure_http"`
+	// APIKeyEnv names the env var holding the API key (required for brave
+	// and tavily; optional for searxng, sent as a bearer token).
+	APIKeyEnv  string `yaml:"api_key_env"`
+	MaxResults int    `yaml:"max_results"` // per search, default 5, at most 20
+	// ReadPages is how many top result pages are read for models without
+	// tools. Default 2, at most 5; 0 gives them the result list only.
+	ReadPages *int          `yaml:"read_pages"`
+	Timeout   time.Duration `yaml:"timeout"` // per search, default 15s
+}
+
+// PagesToRead is read_pages with its default.
+func (w ChatWebSearch) PagesToRead() int {
+	if w.ReadPages == nil {
+		return 2
+	}
+	return *w.ReadPages
+}
+
+// ChatMemory lets the model save short memories about a user.
+type ChatMemory struct {
+	Disabled bool `yaml:"disabled"`
+	MaxItems int  `yaml:"max_items"` // per user, default 100
+	MaxChars int  `yaml:"max_chars"` // per memory, default 500
+}
+
+// ChatProjects limits chat projects and their knowledge files.
+type ChatProjects struct {
+	MaxProjects   int   `yaml:"max_projects"`    // per user, default 100
+	MaxFiles      int   `yaml:"max_files"`       // per project, default 20
+	MaxTotalBytes int64 `yaml:"max_total_bytes"` // text per project, default 2 MiB
 }
 
 // Encryption names the env vars holding data-encryption keys (32 bytes,
@@ -215,6 +329,14 @@ type ProviderConfig struct {
 	// loopback (e.g. a GPU box on a private network). Off by default:
 	// prompts, code and API keys would cross the network unencrypted.
 	AllowInsecureHTTP bool `yaml:"allow_insecure_http"`
+	// Local marks a provider that runs on your own hardware or network.
+	// Unset, it is worked out from the type and address: hosted APIs
+	// (anthropic, bedrock, vertex, vertex-claude, langchain) are cloud;
+	// others are local when base_url is on a loopback or private address,
+	// or a name like localhost, *.local, *.internal, *.lan or a bare host
+	// name. Chat uses it to keep files from local chats off cloud models
+	// (chat.vision.cloud_for_local).
+	Local *bool `yaml:"local"`
 }
 
 type ModelConfig struct {
@@ -239,6 +361,69 @@ type ModelConfig struct {
 	// for a model or server without tool calling: it can then only answer
 	// in text (no commands, no file edits).
 	Tools *bool `yaml:"tools"`
+	// Attachments lists the file kinds chat users may attach for this model
+	// ("image", "pdf"). Unset uses the provider type's default
+	// (DefaultAttachments); an empty list turns attachments off.
+	Attachments *[]string `yaml:"attachments"`
+}
+
+// attachmentKinds lists, per provider type, the file kinds its adapter can
+// send. Local OpenAI-compatible servers take images (vision models) only.
+var attachmentKinds = map[string][]string{
+	"anthropic":     {"image", "pdf"},
+	"vertex-claude": {"image", "pdf"},
+	"bedrock":       {"image", "pdf"},
+	"openai":        {"image", "pdf"},
+	"vertex":        {"image"},
+	"ollama":        {"image"},
+}
+
+// defaultAttachments are on without configuration: hosted APIs whose
+// current models take them. Local servers and models vary, so they are
+// opt-in there.
+var defaultAttachments = map[string][]string{
+	"anthropic":     {"image", "pdf"},
+	"vertex-claude": {"image", "pdf"},
+	"bedrock":       {"image", "pdf"},
+	"openai":        {"image", "pdf"},
+	"vertex":        {"image"},
+}
+
+// AttachmentKinds returns the file kinds a provider type can send.
+func AttachmentKinds(providerType string) []string {
+	if _, ok := LocalPresets[providerType]; ok {
+		return []string{"image"}
+	}
+	return attachmentKinds[providerType]
+}
+
+// ModelAttachments resolves the kinds users may attach for model m.
+func ModelAttachments(m ModelConfig, providerType string) []string {
+	if m.Attachments != nil {
+		return slices.Clone(*m.Attachments)
+	}
+	return slices.Clone(defaultAttachments[providerType])
+}
+
+func validateAttachments(m ModelConfig, providerType string) error {
+	if m.Attachments == nil {
+		return nil
+	}
+	allowed := AttachmentKinds(providerType)
+	seen := map[string]bool{}
+	for _, k := range *m.Attachments {
+		if !slices.Contains(allowed, k) {
+			if len(allowed) == 0 {
+				return fmt.Errorf("config: model %q: provider type %q can't send attachments; remove attachments", m.Alias, providerType)
+			}
+			return fmt.Errorf("config: model %q: attachment kind %q is not one of %s for %s", m.Alias, k, strings.Join(allowed, ", "), providerType)
+		}
+		if seen[k] {
+			return fmt.Errorf("config: model %q: duplicate attachment kind %q", m.Alias, k)
+		}
+		seen[k] = true
+	}
+	return nil
 }
 
 // effortLevels lists, per provider type, the effort values its adapter sends:
@@ -467,6 +652,37 @@ func (c *Config) applyDefaults() {
 	if c.Sandbox.Mode == "" {
 		c.Sandbox.Mode = "docker"
 	}
+	def(&c.Chat.MaxToolRounds, 5)
+	def(&c.Chat.MaxMessageChars, 100000)
+	if c.Chat.RunTimeout == 0 {
+		c.Chat.RunTimeout = 10 * time.Minute
+	}
+	if c.Chat.Attachments.MaxBytes == 0 {
+		c.Chat.Attachments.MaxBytes = 10 << 20
+	}
+	def(&c.Chat.Attachments.MaxPerMessage, 5)
+	if c.Chat.WebFetch.MaxBytes == 0 {
+		c.Chat.WebFetch.MaxBytes = 2 << 20
+	}
+	def(&c.Chat.WebFetch.MaxChars, 40000)
+	if c.Chat.WebFetch.Timeout == 0 {
+		c.Chat.WebFetch.Timeout = 20 * time.Second
+	}
+	def(&c.Chat.Memory.MaxItems, 100)
+	def(&c.Chat.Memory.MaxChars, 500)
+	def(&c.Chat.WebSearch.MaxResults, 5)
+	if c.Chat.WebSearch.Timeout == 0 {
+		c.Chat.WebSearch.Timeout = 15 * time.Second
+	}
+	def(&c.Chat.Vision.MaxPages, 20)
+	if c.Chat.Vision.Timeout == 0 {
+		c.Chat.Vision.Timeout = 2 * time.Minute
+	}
+	def(&c.Chat.Projects.MaxProjects, 100)
+	def(&c.Chat.Projects.MaxFiles, 20)
+	if c.Chat.Projects.MaxTotalBytes == 0 {
+		c.Chat.Projects.MaxTotalBytes = 2 << 20
+	}
 	for i := range c.MCPServers {
 		m := &c.MCPServers[i]
 		if m.Timeout == 0 {
@@ -523,6 +739,7 @@ func (c *Config) applyDefaults() {
 	}
 	def(&c.Scheduler.MaxPerUser, 20)
 	c.Mail.applyDefaults()
+	c.Skills.applyDefaults()
 	if c.Sandbox.WorkspaceRoot == "" {
 		c.Sandbox.WorkspaceRoot = "./workspaces"
 	}
@@ -586,6 +803,12 @@ func (c *Config) Validate() error {
 	case "sqlite", "postgres", "mysql":
 	default:
 		return fmt.Errorf("config: unsupported database driver %q", c.Database.Driver)
+	}
+	if err := c.validateChat(); err != nil {
+		return err
+	}
+	if err := c.validateSkills(); err != nil {
+		return err
 	}
 	if h := c.Agent.ToolOutputHistory; h.KeepTurns < 1 || h.MinBytes < 0 {
 		return fmt.Errorf("config: agent.tool_output_history needs keep_turns >= 1 and min_bytes >= 0")
@@ -676,6 +899,9 @@ func (c *Config) Validate() error {
 			}
 		}
 		if err := validateEfforts(m, ptype[m.Provider]); err != nil {
+			return err
+		}
+		if err := validateAttachments(m, ptype[m.Provider]); err != nil {
 			return err
 		}
 	}
@@ -900,6 +1126,93 @@ func (e Egress) validate(mode string) error {
 	host, port, err := net.SplitHostPort(e.ProxyAddress)
 	if err != nil || host == "" || port == "" {
 		return fmt.Errorf("config: sandbox.egress.proxy_address must be host:port")
+	}
+	return nil
+}
+
+func validateWebSearch(w ChatWebSearch) error {
+	bad := func(msg string) error { return fmt.Errorf("config: chat.web_search: %s", msg) }
+	if w.MaxResults < 1 || w.MaxResults > 20 || w.Timeout < 0 {
+		return bad("max_results must be 1-20 and timeout positive")
+	}
+	if n := w.PagesToRead(); n < 0 || n > 5 {
+		return bad("read_pages must be 0-5")
+	}
+	switch w.Provider {
+	case "":
+		return nil
+	case "searxng":
+		u, err := url.Parse(w.URL)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return bad("searxng needs url, the http(s) address of your SearXNG server")
+		}
+		if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return bad("url must not hold credentials, a query or a fragment (use api_key_env for a key)")
+		}
+		if u.Scheme == "http" && !loopbackHost(u.Hostname()) && !w.AllowInsecureHTTP {
+			return bad("url must be https (plain http only on loopback, or with allow_insecure_http on a trusted network)")
+		}
+	case "brave", "tavily":
+		if w.URL != "" || w.AllowInsecureHTTP {
+			return bad(w.Provider + " uses its own https endpoint: remove url and allow_insecure_http")
+		}
+		if w.APIKeyEnv == "" {
+			return bad(w.Provider + " needs api_key_env, the env var holding its API key")
+		}
+	default:
+		return bad("provider must be searxng, brave or tavily")
+	}
+	return nil
+}
+
+func (c *Config) validateChat() error {
+	ch := c.Chat
+	if ch.MaxToolRounds < 1 || ch.MaxToolRounds > 50 {
+		return fmt.Errorf("config: chat.max_tool_rounds must be 1-50")
+	}
+	if ch.MaxMessageChars < 1 || ch.RunTimeout < 0 {
+		return fmt.Errorf("config: chat.max_message_chars and chat.run_timeout must be positive")
+	}
+	if a := ch.Attachments; a.MaxBytes < 1 || a.MaxBytes > 100<<20 || a.MaxPerMessage < 1 || a.MaxPerMessage > 20 {
+		return fmt.Errorf("config: chat.attachments.max_bytes must be 1 byte to 100 MiB and max_per_message 1-20")
+	}
+	w := ch.WebFetch
+	if w.MaxBytes < 1 || w.MaxBytes > 50<<20 || w.MaxChars < 1 || w.Timeout < 0 {
+		return fmt.Errorf("config: chat.web_fetch.max_bytes must be 1 byte to 50 MiB, max_chars and timeout positive")
+	}
+	if len(w.AllowedHosts) > 500 {
+		return fmt.Errorf("config: chat.web_fetch.allowed_hosts has more than 500 entries")
+	}
+	for _, h := range w.AllowedHosts {
+		if err := egress.ValidPattern(h); err != nil {
+			return fmt.Errorf("config: chat.web_fetch.allowed_hosts: %w", err)
+		}
+	}
+	if m := ch.Memory; m.MaxItems < 1 || m.MaxChars < 1 || m.MaxChars > 10000 {
+		return fmt.Errorf("config: chat.memory.max_items must be positive and max_chars 1-10000")
+	}
+	if p := ch.Projects; p.MaxProjects < 1 || p.MaxFiles < 1 || p.MaxTotalBytes < 1 {
+		return fmt.Errorf("config: chat.projects limits must be positive")
+	}
+	if err := validateWebSearch(ch.WebSearch); err != nil {
+		return err
+	}
+	v := ch.Vision
+	if v.MaxPages < 1 || v.MaxPages > 200 || v.Timeout < 0 {
+		return fmt.Errorf("config: chat.vision.max_pages must be 1-200 and timeout positive")
+	}
+	if v.Model != "" {
+		ptype := map[string]string{}
+		for _, p := range c.Providers {
+			ptype[p.Name] = p.Type
+		}
+		i := slices.IndexFunc(c.Models, func(m ModelConfig) bool { return m.Alias == v.Model })
+		if i < 0 {
+			return fmt.Errorf("config: chat.vision.model %q is not a configured model alias", v.Model)
+		}
+		if m := c.Models[i]; !slices.Contains(ModelAttachments(m, ptype[m.Provider]), "image") {
+			return fmt.Errorf("config: chat.vision.model %q doesn't take images; set attachments: [image] on it if it is a vision model", v.Model)
+		}
 	}
 	return nil
 }

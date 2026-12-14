@@ -61,7 +61,9 @@ providers:
   # llama.cpp/LocalAI/TGI default to port 8080, the harness's own default: set base_url.
   - {name: llama-cpp, type: llamacpp, base_url: "http://127.0.0.1:8081/v1"}
   # A GPU box on another host: use https, or opt in to plain http on a trusted network.
-  - {name: gpu-box, type: vllm, base_url: "https://gpu.internal.example.com/v1", api_key_env: VLLM_API_KEY}
+  # local: true marks it as your own hardware (worked out from the address
+  # when unset: loopback, private IPs, localhost, *.local, *.internal, *.lan).
+  - {name: gpu-box, type: vllm, base_url: "https://gpu.internal.example.com/v1", api_key_env: VLLM_API_KEY, local: true}
   # - {name: lan-ollama, type: ollama, base_url: "http://10.0.0.5:11434", allow_insecure_http: true}
   # AWS Bedrock: AWS_BEARER_TOKEN_BEDROCK or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY[/AWS_SESSION_TOKEN]
   - {name: bedrock, type: bedrock, region: us-east-1}
@@ -83,6 +85,9 @@ models:
      efforts: [minimal, low, medium, high]}
   - {alias: qwen-local, provider: local-ollama, model: "qwen3:32b", context_window: 32000}
   - {alias: llama-vllm, provider: local-vllm, model: meta-llama/Llama-3.1-8B-Instruct, context_window: 32768}
+  # attachments: file kinds Chat may attach (image, pdf). Unset = the provider type's default
+  # (image+pdf for hosted Claude, Bedrock and OpenAI; image for Gemini; none for local servers).
+  - {alias: llava, provider: local-ollama, model: "llava:13b", context_window: 32000, attachments: [image]}
   # tools: false for a model that can't call tools: plain chat, no tools offered.
   - {alias: gemma-chat, provider: local-ollama, model: "gemma3:4b", tools: false}
   # prompt_cache: off by default; true turns it on (anthropic, vertex-claude, and Bedrock models that support it).
@@ -227,3 +232,61 @@ templates: []
 #    description: Reproduce a reported bug and propose a fix.
 #    prompt: "Reproduce the bug described below, find the cause and fix it with a regression test.\n\n"
 #    verify_commands: ["go test ./..."]
+
+# Chat: conversations with a model in the web UI (the Chat side of the
+# Chat/Code switcher), separate from coding sessions. On by default; the
+# values below are the defaults.
+chat:
+  # disabled: true
+  # system_prompt: "..."      # replaces the built-in chat prompt
+  max_tool_rounds: 5
+  max_message_chars: 100000
+  run_timeout: 10m
+  attachments:                # kinds per model: models[].attachments
+    max_bytes: 10485760       # 10 MiB per file
+    max_per_message: 5
+    libreoffice: false        # read .doc/.xls/.ppt with headless LibreOffice (soffice) instead of the built-in readers
+  web_fetch:
+    # The model may fetch only URLs the user wrote in the conversation, plus
+    # any URL on these hosts (it could put chat data in such a URL, so list
+    # only sites you trust).
+    allowed_hosts: []         # e.g. [docs.python.org, "*.wikipedia.org"]
+    max_bytes: 2097152
+    max_chars: 40000
+    timeout: 20s
+  web_search:                 # off unless set; users turn it on per message with the Search toggle
+    provider: ""              # searxng | brave | tavily
+    # url: "https://searx.example.org"   # searxng only (JSON output enabled)
+    # api_key_env: BRAVE_SEARCH_API_KEY  # brave and tavily
+    max_results: 5
+    read_pages: 2             # top result pages read for models without tools
+    timeout: 15s
+  memory:                     # the model saves short notes the user sees and can delete
+    max_items: 100
+    max_chars: 500
+  projects:
+    max_projects: 100
+    max_files: 20
+    max_total_bytes: 2097152
+  vision:                     # a vision model reads pictures and scanned PDFs for models that can't
+    model: ""                 # alias of a model with attachments: [image], e.g. gemma3 on Ollama; "" = off
+    cloud_for_local: false    # may a cloud vision model read files from chats with a local model?
+    max_pages: 20             # pages of a scanned PDF read (rendered with pdftoppm from poppler-utils)
+    read_scanned_pdfs: true
+    timeout: 2m               # per picture or page
+
+# Skills: instructions (a SKILL.md and text files) that models load when a
+# task calls for them, in Chat and in coding sessions. Private to their
+# owner until an administrator shares them.
+skills:
+  # disabled: true
+  max_per_user: 100
+  max_bytes: 2097152          # one skill's files together
+  max_files: 200
+  github:                     # administrators install skills from GitHub at a full commit id
+    # disabled: true
+    # token_env: GITHUB_TOKEN # private repositories / rate limits; sent to api.github.com only
+    max_archive_bytes: 52428800
+  scripts:                    # let models run skill scripts (.py, .sh, .js)
+    enabled: false            # needs sandbox.mode docker|kubernetes|firecracker and network none|proxy
+    timeout: 60s

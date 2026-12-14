@@ -20,6 +20,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
+	"github.com/pcmerc/llm-open-harness/internal/skills"
 )
 
 // Env is the per-session execution context handed to tools.
@@ -34,6 +35,10 @@ type Env struct {
 	// ToolOutput, when set, returns the stored output of an earlier tool
 	// call in this session by its tool call id (for read_tool_output).
 	ToolOutput func(ctx context.Context, id string) (string, bool, error)
+	// Skills, when set, are the skills of the user running the session;
+	// SkillScripts runs their scripts (nil: scripts are off).
+	Skills       skills.Catalog
+	SkillScripts *skills.Scripts
 }
 
 // Tool is a capability exposed to the model.

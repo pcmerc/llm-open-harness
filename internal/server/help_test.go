@@ -6,7 +6,9 @@ package server
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -210,8 +212,8 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	nav := regexp.MustCompile(`\{ id: "([a-z]+)", label: "[^"]+", icon: "[a-z]+", href: "[^"]+", help: "([a-z-]+)"(?:, badge: "[A-Za-z]+")? \}`).FindAllStringSubmatch(string(shell), -1)
-	if len(nav) != 7 {
-		t.Fatalf("expected 7 sidebar items in shell.js, found %d", len(nav))
+	if len(nav) != 13 { // 8 Code items, 5 Chat items
+		t.Fatalf("expected 13 sidebar items in shell.js, found %d", len(nav))
 	}
 	for _, n := range nav {
 		if !user[n[2]] {
@@ -220,8 +222,11 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 	}
 
 	files, _ := regexp.Compile(`helpLink\("([a-z-]+)"(, true)?\)`)
-	for _, f := range []string{"ui/shell.js", "ui/views/account.js", "ui/views/new.js", "ui/views/session.js", "ui/views/search.js",
-		"ui/views/projects.js", "ui/views/library.js", "ui/views/plugins.js", "ui/views/scheduled.js", "ui/views/explore.js"} {
+	views, err := fs.Glob(uiFiles, "ui/views/*.js")
+	if err != nil || len(views) < 13 {
+		t.Fatalf("found %d views: %v", len(views), err)
+	}
+	for _, f := range append([]string{"ui/shell.js", "ui/lib.js"}, views...) {
 		src, err := uiFiles.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -234,7 +239,8 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 			}
 		}
 	}
-	for _, must := range []string{"panels", "activity-panel", "side-panel", "share", "sidebar", "shortcuts", "cli", "roles"} {
+	for _, must := range []string{"panels", "activity-panel", "side-panel", "share", "sidebar", "shortcuts", "cli", "roles",
+		"chat", "chat-history", "chat-projects", "chat-memory"} {
 		if !user[must] {
 			t.Errorf("user help is missing section %q", must)
 		}
@@ -242,6 +248,49 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 	for _, must := range []string{"config", "api", "security", "deploy", "audit"} {
 		if !admin[must] {
 			t.Errorf("admin help is missing section %q", must)
+		}
+	}
+}
+
+// TestHelpCoversAuditEvents checks that every audit action the code records
+// is listed in the admin help's audit section.
+func TestHelpCoversAuditEvents(t *testing.T) {
+	h := loadHelp(t)
+	var section []byte
+	for _, s := range h.Admin {
+		if s.ID == "audit" {
+			section, _ = json.Marshal(s)
+		}
+	}
+	if section == nil {
+		t.Fatal("admin help has no audit section")
+	}
+	call := regexp.MustCompile(`[aA]udit\((?:[^"\n]*?,\s*)?"([a-z_]+(?:\.[a-z_]+)+)"`)
+	found := map[string]bool{}
+	for _, root := range []string{"../../internal", "../../cmd"} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			src, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			for _, m := range call.FindAllStringSubmatch(string(src), -1) {
+				found[m[1]] = true
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(found) < 40 {
+		t.Fatalf("found only %d audit actions", len(found))
+	}
+	for a := range found {
+		if !strings.Contains(string(section), "`"+a+"`") {
+			t.Errorf("admin help (section audit) doesn't list `%s`", a)
 		}
 	}
 }

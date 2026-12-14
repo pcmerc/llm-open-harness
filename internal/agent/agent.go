@@ -24,6 +24,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
+	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 	"github.com/pcmerc/llm-open-harness/internal/tools"
 )
@@ -85,6 +86,10 @@ type Runner struct {
 	// Egress, when set (sandbox.network: proxy), issues each sandboxed
 	// command a grant for the egress proxy.
 	Egress *egress.Issuer
+	// Skills, when set, gives the skills of the user running a session;
+	// SkillScripts runs their scripts (nil: off).
+	Skills       func(userID string) skills.Catalog
+	SkillScripts *skills.Scripts
 }
 
 // EgressHosts returns the project's narrowing of the admin egress list:
@@ -301,8 +306,10 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		}
 	}
 	env.ProxyURL = r.proxyURL(sessionID, user.ID, project)
-	system := r.SystemPrompt(project, sess).Text()
+	prompt := r.SystemPrompt(project, sess)
 	disabled := DisabledTools(project, sess)
+	r.addSkills(ctx, env, &prompt, user.ID, userText, model.ToolsEnabled(), disabled)
+	system := prompt.Text()
 	toolSpecs := r.ToolSpecs(user.Role, disabled)
 	if !model.ToolsEnabled() {
 		// The model can't call tools (models[].tools: false): offer none and

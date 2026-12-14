@@ -132,7 +132,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	used, _ := s.Store.UsageToday(r.Context(), p.User.ID)
 	writeJSON(w, 200, map[string]any{"user": p.User, "auth": p.TokenKind, "tokens_used_today": used,
-		"tokens_per_day": s.Cfg.RateLimit.TokensPerDay})
+		"tokens_per_day": s.Cfg.RateLimit.TokensPerDay, "chat": !s.Cfg.Chat.Disabled, "skills": !s.Cfg.Skills.Disabled,
+		"skill_scripts": s.skillScripts != nil, "skills_github": !s.Cfg.Skills.Disabled && !s.Cfg.Skills.GitHub.Disabled})
 }
 
 // ---------- models ----------
@@ -146,12 +147,22 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		ContextWindow int      `json:"context_window"`
 		Efforts       []string `json:"efforts"`
 		DefaultEffort string   `json:"default_effort,omitempty"`
-		Tools         bool     `json:"tools"` // false: answers in text only
+		Tools         bool     `json:"tools"`       // false: answers in text only
+		Attachments   []string `json:"attachments"` // file kinds chat may attach
+		// ReadByVision lists the kinds the chat vision model reads for it
+		// (image: pictures; pdf: scanned PDFs).
+		ReadByVision []string `json:"read_by_vision"`
+		Local        bool     `json:"local"`
 	}
 	out := []m{}
 	for _, x := range s.Models.Models() {
 		if x.AllowedFor(role) {
-			out = append(out, m{x.Alias, x.ModelConfig.Provider, x.Model, x.ContextWindow, orEmpty(x.Efforts), x.DefaultEffort, x.ToolsEnabled()})
+			var vision []string
+			if s.Chat != nil && !s.Cfg.Chat.Disabled {
+				vision = s.Chat.Vision.Kinds(x)
+			}
+			out = append(out, m{x.Alias, x.ModelConfig.Provider, x.Model, x.ContextWindow, orEmpty(x.Efforts), x.DefaultEffort,
+				x.ToolsEnabled(), orEmpty(x.Media), orEmpty(vision), x.Local})
 		}
 	}
 	writeJSON(w, 200, out)

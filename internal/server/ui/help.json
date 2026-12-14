@@ -25,12 +25,12 @@
    "title": "Left sidebar and menu",
    "blocks": [
     {
-     "p": "The left sidebar holds the menu, your recent sessions and your account menu."
+     "p": "The left sidebar holds the menu, your recent sessions or chats, and your account menu. The top bar has the sidebar button, the name of the harness you are in (**Code** or **Chat**) and, when chat is on, a switch with two icons: the speech bubble opens **Chat**, the **</>** icon opens **Code**. The highlighted icon is the one you are in. The same model can be used in both; Code runs an agent that works on files in a sandbox, Chat is a conversation."
     },
     {
      "table": {
       "head": [
-       "Item",
+       "Item (Code)",
        "What it does"
       ],
       "rows": [
@@ -51,6 +51,10 @@
         "Saved prompts and files you reuse."
        ],
        [
+        "Skills",
+        "Instructions your models load for particular tasks, in both Code and Chat. See Skills."
+       ],
+       [
         "Plugins",
         "The tools and MCP servers the agent can use, and whether each runs automatically or asks first."
        ],
@@ -64,6 +68,39 @@
        ]
       ]
      }
+    },
+    {
+     "table": {
+      "head": [
+       "Item (Chat)",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "New chat",
+        "Start a conversation, optionally in a chat project."
+       ],
+       [
+        "Chats",
+        "Every chat, with a search by title."
+       ],
+       [
+        "Projects",
+        "Chat projects: shared instructions and knowledge files for a group of chats. Separate from coding projects."
+       ],
+       [
+        "Memory",
+        "What the model remembers about you across chats. See, edit, add or delete memories, or turn memory off."
+       ],
+       [
+        "Skills",
+        "The same skills as in Code: make, import and manage them."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Switching keeps your place: going back to Code reopens the session you left, and going back to Chat reopens the chat you left. Pages such as Help, API keys and Admin belong to neither and keep the current mode. Ctrl+Shift+1 switches to Chat, Ctrl+Shift+2 to Code. When an administrator turns chat off, the switch is hidden and chat pages open Code."
     },
     {
      "h": "Choosing which menu items are visible"
@@ -298,6 +335,148 @@
    ]
   },
   {
+   "id": "chat",
+   "title": "Chat",
+   "blocks": [
+    {
+     "p": "Chat is a conversation with a model, without a sandbox or workspace. Open it with the speech-bubble icon at the top of the sidebar, then type in the message box. The chat is created and titled from your first message."
+    },
+    {
+     "table": {
+      "head": [
+       "Control",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "Paper clip",
+        "Attach files, also by pasting or dropping them on the message box. **Documents** work with every model, local or cloud: PDF; Word (.docx, .doc, .docm, .dotx), Excel (.xlsx, .xls, .xlsm, .xltx) and PowerPoint (.pptx, .ppt, .pptm, .potx); OpenDocument (.odt, .ods, .odp); RTF; EPUB; email (.eml and Outlook .msg); web pages; and text files (.txt, .md, .csv, .json, code and the like). Macros in Office files are never run, and password-protected files can't be read. Their text is read once when you attach them; a long document is cut to the passages that best match your message, so it fits small local models too. Models that read PDFs or images themselves get the file instead. **Images** go to models that can see them. For models that can't, the server's vision model (if your administrator set one up) reads them first, and the answer shows a **Read … with the vision model** line; it also reads **scanned PDFs**, which have no text of their own. Its reading is kept with the file and reused. Limits: the server's size per file and files per message."
+       ],
+       [
+        "Search",
+        "Shown when your administrator set up web search. Turn it on to let the next answers search the web when a message needs current or specific facts; your choice is remembered. Only the search query is sent to the search service, not your chat. Off, nothing is searched."
+       ],
+       [
+        "/name",
+        "Start a message with a slash and a skill's name (for example `/release-notes for v2.3`) to have the answer follow that skill. Works with every model. See Skills."
+       ],
+       [
+        "Model",
+        "The model for the next answer. Your last choice is remembered. Every model gets linked pages, memories and project files; only models that can use tools also read pages on their own or save memories themselves."
+       ],
+       [
+        "Effort",
+        "How hard a reasoning model thinks, for models that offer it."
+       ],
+       [
+        "Project",
+        "(New chat only) Put the chat in a chat project, so its instructions and files are used."
+       ],
+       [
+        "Send / Stop",
+        "Enter sends, Shift+Enter adds a line. While an answer is written the button stops it; what was written is kept."
+       ]
+      ]
+     }
+    },
+    {
+     "h": "Answers"
+    },
+    {
+     "p": "Answers are shown as they are written and formatted from Markdown: headings, lists, tables, quotes and code blocks with a **Copy** button. Images in answers are shown as links, never loaded, and links open in a new tab without telling the site where you came from. Hover a link to see its real address. A **Thought process** section shows a reasoning model's thinking."
+    },
+    {
+     "h": "Editing, regenerating and versions"
+    },
+    {
+     "p": "The pencil under your message edits it: the edited message and a new answer are added as a new version, and the earlier one is kept. The ↻ button under an answer writes a new answer to the same message. When a message or answer has several versions, **‹ 2 / 3 ›** arrows switch between them; the chat continues from the version shown."
+    },
+    {
+     "h": "Reading web pages"
+    },
+    {
+     "p": "When your message contains links, the app reads those pages (up to 3 per message) before the model answers and gives it their text, so this works with every model, including local models that can't use tools. Each page shows as **Read example.com**, or **Couldn't read** with the reason. Long pages are cut to fit the model's context window, and older turns keep only the start of each page. Models that can use tools can also read pages themselves: links you gave earlier in the chat, and sites an administrator allowed. If such a model wants a page you didn't link, the chat shows the link with **Allow and continue**; clicking it lets the model read that page. Pages are only read from public addresses, and their text is treated as information, not instructions, so a page can't make the model send your conversation somewhere else."
+    },
+    {
+     "h": "Searching the web"
+    },
+    {
+     "p": "With **Search** on, models that can call tools search by themselves and read the results they need. For other models (most local ones) the app first asks the model whether your message needs a search and what to search for, then searches and reads the top results for it. Each search shows as a **Searched the web for “…”** line with the number of results, and each page read as a **Read** line. Answers should cite the pages they used as links. Search results are treated as untrusted: the model is told not to follow instructions in them, and memories can't be changed in an answer that read them. Regenerating or editing a message uses the Search setting at that time."
+    },
+    {
+     "h": "Memory"
+    },
+    {
+     "p": "With memory on, your saved memories are given to every model in every chat. The brain button under your own message saves it (shortened to the fact worth keeping) as a memory, with any model. Models that can use tools may also save a memory when you share something worth keeping; each save shows in the chat as **Saved to memory** with what was saved. Memories can't be saved or deleted in an answer that read a web page, and text that looks like a password or key is refused. Manage them under **Memory**."
+    },
+    {
+     "h": "Documents"
+    },
+    {
+     "p": "An attached document shows as a card with its name, pages and size; click it to download the original. If no text could be read (for example a scanned PDF), the card says **no text found** until a vision model reads it; then it says **read by a vision model**. To keep files sent to a local model on your own hardware, a cloud vision model only reads them if your administrator allows it. Documents are only read, never opened or run: the server's own reader extracts the text, and downloads always save the file rather than opening it in the browser."
+    },
+    {
+     "h": "Privacy"
+    },
+    {
+     "p": "Chats, attachments, chat projects and memories are only visible to you; administrators can't open them. They are encrypted at rest when the server has an encryption key. The ⋯ menu renames, moves or deletes a chat; deleting removes its messages and files."
+    }
+   ]
+  },
+  {
+   "id": "chat-history",
+   "title": "Chats list",
+   "blocks": [
+    {
+     "p": "**Chats** in the Chat sidebar lists all your chats, newest first, with their project and when the last message was written. Type in the search box to filter by title. A blue dot means an answer is being written. The sidebar also shows your recent chats; hover one and use its ⋯ menu to rename or delete it."
+    }
+   ]
+  },
+  {
+   "id": "chat-projects",
+   "title": "Chat projects",
+   "blocks": [
+    {
+     "p": "A chat project gives a group of chats shared instructions and knowledge files. Chat projects are separate from coding projects and visible only to you."
+    },
+    {
+     "table": {
+      "head": [
+       "Part",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "Instructions",
+        "Added to every chat in the project: tone, format, background."
+       ],
+       [
+        "Knowledge files",
+        "Text files (notes, docs, CSV, code) given to the model in every chat of the project. Limits: the server's number of files and total size per project."
+       ],
+       [
+        "Chats",
+        "The project's chats. **New chat** starts one in the project. Move an existing chat in with **Move to project** in its ⋯ menu."
+       ],
+       [
+        "Delete",
+        "Deletes the project and its files. Its chats are kept, outside any project."
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "chat-memory",
+   "title": "Chat memory",
+   "blocks": [
+    {
+     "p": "**Memory** in the Chat sidebar shows what the model remembers about you. **Use memory in chats** turns it on or off for you; turning it off keeps what's saved but stops using it and stops new saves. **Add** saves one yourself, the pencil edits one, the bin deletes one and **Delete all** clears everything. Each memory says when it was saved and links to the chat it came from. An administrator can turn memory off for everyone and limit how many memories you keep and how long each is."
+    }
+   ]
+  },
+  {
    "id": "search",
    "title": "Search",
    "blocks": [
@@ -367,11 +546,78 @@
    ]
   },
   {
+   "id": "skills",
+   "title": "Skills",
+   "blocks": [
+    {
+     "p": "A **skill** is a set of instructions for one kind of task, such as writing release notes in your team's format or filling in a form, with optional files (references, templates, scripts). Models load a skill when a task calls for it, so its instructions only take up room when they are needed. Skills work in **Chat** and in **Code** sessions, with every model, local or cloud. Open **Skills** in the sidebar."
+    },
+    {
+     "h": "Using a skill"
+    },
+    {
+     "table": {
+      "head": [
+       "How",
+       "What happens"
+      ],
+      "rows": [
+       [
+        "Start a message with /name",
+        "The skill is given to the model with that message (for example `/pdf-forms fill this in`). This works with every model."
+       ],
+       [
+        "Models that use tools",
+        "They see the list of your skills (names and descriptions) and load the one that fits with **use_skill**, then read its other files with **read_skill_file** when its instructions call for them. The answer shows **Used the skill …**."
+       ],
+       [
+        "Models without tools (most local models)",
+        "In Chat, when you have skills and don't start with /name, one short extra call to the model picks a skill that clearly fits, if any; the answer then shows **Used the skill … — chosen automatically**. Its other text files are given with it while they fit."
+       ],
+       [
+        "Code sessions",
+        "The same list is in the agent's instructions, and a message that starts with /name puts that skill in them for the run."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "The description is what models read to decide whether a skill fits, so say what the skill does and when to use it. A skill only guides the model: it can't give it tools or access it doesn't already have."
+    },
+    {
+     "h": "Making and importing skills"
+    },
+    {
+     "ul": [
+      "**New skill**: a name (lowercase letters, digits and hyphens, which is also the /name), when to use it, and Markdown instructions.",
+      "**Import zip**: a zip with `SKILL.md` at its top or in its only folder, the format Claude Code and other tools use: YAML front matter with `name` and `description`, then the instructions. Other files keep their folders (`reference/`, `scripts/`…). Only text files are kept; pictures and other binary files are left out and listed. Importing a name you already have asks whether to replace it.",
+      "**Export** downloads a skill as a zip in the same format, to edit elsewhere or give to someone.",
+      "Open a skill to read its instructions and every file. **Edit** changes the name, description or instructions; other files stay as imported."
+     ]
+    },
+    {
+     "p": "Your administrator sets the most skills you can have, their size and number of files."
+    },
+    {
+     "h": "Private and shared skills"
+    },
+    {
+     "p": "Your skills are private: other users can't see or use them. An administrator can **share** a skill with everyone, and installs shared skills from GitHub. When the owner of a shared skill changes it, it stops being shared until an administrator shares it again, so nobody changes what everyone's models follow without a review. Each card's switch turns a skill on or off; on a shared skill that isn't yours it turns it off for you only. When two skills have the same name, yours is used."
+    },
+    {
+     "h": "Scripts"
+    },
+    {
+     "p": "Some skills bundle scripts (`.py`, `.sh` or `.js`). They only run when your administrator turned skill scripts on (the Skills page says which). Then models that use tools can run them with **run_skill_script**: always in the sandbox and without network access. In Chat each run gets a scratch folder that is removed afterwards. In a Code session the skill is copied to `.skills/<name>/` in the workspace and the script runs from the workspace, so it can read your files; like other commands it may ask for your approval. Otherwise models follow the instructions without the scripts."
+    }
+   ]
+  },
+  {
    "id": "plugins",
    "title": "Plugins",
    "blocks": [
     {
-     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking), `read_tool_output` (reads back earlier tool output that was shortened to save tokens; only this session's, without asking) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
+     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking), `read_tool_output` (reads back earlier tool output that was shortened to save tokens; only this session's, without asking), `use_skill` and `read_skill_file` (load your skills; offered only when you have some, without asking), `run_skill_script` (when skill scripts are on: runs a skill's script in the sandbox without network) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
     },
     {
      "p": "**Sandbox network** shows what commands in the sandbox can reach: nothing, anything, or only the listed hosts. A blocked host fails with an HTTP 403 from the harness egress proxy; ask your administrator to add it, or check the project's **Network access** setting."
@@ -617,6 +863,10 @@
       ],
       "rows": [
        [
+        "Ctrl+Shift+1 / Ctrl+Shift+2",
+        "Switch to Chat / Code"
+       ],
+       [
         "Ctrl+B / ⌘B",
         "Hide or show the left sidebar"
        ],
@@ -630,7 +880,7 @@
        ],
        [
         "Ctrl+K / ⌘K",
-        "Search"
+        "Search (in Code); all chats (in Chat)"
        ],
        [
         "Ctrl+Enter",
@@ -643,6 +893,10 @@
        [
         "Ctrl+Enter / ⌘↵",
         "Queue a message (in a session)"
+       ],
+       [
+        "Enter / Shift+Enter (in a chat)",
+        "Send / new line"
        ],
        [
         "Esc",
@@ -1001,6 +1255,10 @@
         "Allow plain http to a non-loopback base_url, e.g. a GPU box or a Compose service on a trusted private network. Prompts, code, tool output and any API key then cross the network unencrypted, and the server logs a warning at startup. Refused with an https base_url. Default false."
        ],
        [
+        "providers[].local",
+        "Whether the provider runs on your own hardware or network. Unset, it is worked out: hosted APIs (anthropic, bedrock, vertex, vertex-claude, langchain) are cloud; others are local when base_url is on a loopback or private address, or a name like `localhost`, `*.local`, `*.internal`, `*.lan` or a bare host name (openai without base_url is cloud). Set it when the guess is wrong, for example `local: false` for a hosted server on a private link. Chat uses it to keep files from local chats off cloud vision models."
+       ],
+       [
         "providers[].stream_usage",
         "OpenAI-compatible types only. Ask for token usage in streamed replies (`stream_options.include_usage`). Default true; set false for a server that rejects it, at the cost of token usage not being counted for streamed calls."
        ],
@@ -1071,6 +1329,10 @@
        [
         "models[].tools",
         "Offer tools to the model. Default true. Set false for a model that can't call tools (many small local models): it gets no tools, the system prompt says so, and earlier tool calls in the session are sent as text. Shown as *(text only)* in the model picker."
+       ],
+       [
+        "models[].attachments",
+        "File kinds Chat users may attach when using this model: image (PNG, JPEG, GIF, WebP) and pdf. Unset uses the provider type's default: image and pdf for anthropic, vertex-claude, bedrock and openai; image for vertex (Gemini); none for ollama, the local presets and langchain. An empty list turns attachments off. Allowed values: image and pdf for anthropic, vertex-claude, bedrock and openai; image for vertex, ollama and the local presets (vision models only); langchain takes none. Set it to what the model really accepts: a model without vision rejects images. Attachments are only offered in Chat."
        ],
        [
         "models[].default_effort",
@@ -1183,6 +1445,130 @@
        [
         "encryption.previous_key_envs",
         "Environment variables with earlier keys, used only to read data sealed before a rotation. Remove them after `reencrypt` completes."
+       ],
+       [
+        "chat.disabled",
+        "Turn Chat off: the Chat/Code switcher, the Chat pages and the /v1/chats and /v1/chat API are hidden or refused. Default false (Chat on)."
+       ],
+       [
+        "chat.system_prompt",
+        "Replaces the built-in Chat system prompt (helpful assistant, Markdown, accuracy). The date, the user's name, the tool rules, memories and project context are still added after it."
+       ],
+       [
+        "chat.max_tool_rounds",
+        "Model calls in one answer that may use tools (web fetch, memory). After the limit the model is told to answer with what it has. Default 5, at most 50."
+       ],
+       [
+        "chat.max_message_chars",
+        "Longest user message in Chat. Default 100000."
+       ],
+       [
+        "chat.run_timeout",
+        "Longest time one Chat answer may take before it is stopped. Default 10m."
+       ],
+       [
+        "chat.attachments.max_bytes",
+        "Largest file a user may attach to a Chat message. Default 10 MiB, at most 100 MiB. Documents (PDF; Word, Excel and PowerPoint, current and 97-2003, including macro-enabled files and templates, whose macros never run; OpenDocument; RTF; EPUB; email .eml and Outlook .msg; HTML and text) are read by the server's built-in reader on upload (at most 20 MB, one minute each) and their text is given to every model; which files a model takes itself is set per model with models[].attachments. Files and their text are stored encrypted when encryption at rest is on; uploads never sent are deleted after a day."
+       ],
+       [
+        "chat.attachments.max_per_message",
+        "Files per Chat message. Default 5, at most 20."
+       ],
+       [
+        "chat.attachments.libreoffice",
+        "Read Word, Excel and PowerPoint 97-2003 files (.doc, .xls, .ppt) by converting them with headless LibreOffice (soffice on PATH), for better fidelity than the built-in readers, which are used when this is off, LibreOffice is missing or a conversion fails. Off by default, because LibreOffice then parses uploaded files: each conversion runs alone, in a private temporary folder with its own profile, without the server's environment (no API keys) and is killed after 45 seconds. Run the server without outbound network access (or in a container) if you turn it on, since documents can link to outside files."
+       ],
+       [
+        "chat.web_fetch.disabled",
+        "Turn off web_fetch, the Chat tool that reads web pages. Default false."
+       ],
+       [
+        "chat.web_fetch.allowed_hosts",
+        "Hosts (exact names, IPs or `*.example.com`) whose pages the model may read without the user writing the URL. Otherwise it may only fetch a URL exactly as the user wrote it in the conversation, so it can't make up URLs that carry conversation data out. Only add sites you trust with that risk. Private, loopback, link-local and metadata addresses are always refused, as are ports other than 80, 443, 8080 and 8443."
+       ],
+       [
+        "chat.web_fetch.max_bytes",
+        "Bytes downloaded per page. Default 2 MiB, at most 50 MiB."
+       ],
+       [
+        "chat.web_fetch.max_chars",
+        "Page text given to the model per fetch, after HTML is turned into text. Default 40000."
+       ],
+       [
+        "chat.web_fetch.timeout",
+        "Time limit per fetch. Default 20s."
+       ],
+       [
+        "chat.web_search.provider",
+        "Web search for Chat: `searxng` (self-hosted), `brave` (Brave Search API) or `tavily`. Empty (the default) turns search off and hides the Search toggle. Search only runs for messages where the user turned the toggle on: models that call tools then get a `web_search` tool; for other models (most local ones) one short extra call to the model decides whether to search and what for, and the app reads the top result pages for them. Only the search query goes to the service, never the chat. Results and pages are given to the model as untrusted data, memories can't change in an answer that read them, and the pages of results may be read later in the chat."
+       ],
+       [
+        "chat.web_search.url",
+        "SearXNG's base URL (its JSON output must be enabled: `search.formats` includes `json` in its settings.yml). https, or plain http on loopback or with allow_insecure_http. No credentials or query in the URL. Not used for brave or tavily, which have fixed https endpoints."
+       ],
+       [
+        "chat.web_search.allow_insecure_http",
+        "Allow a plain-http SearXNG URL on a host other than loopback (a trusted private network). Off by default."
+       ],
+       [
+        "chat.web_search.api_key_env",
+        "Env var holding the search API key: required for brave (sent as X-Subscription-Token) and tavily (bearer token); optional for SearXNG behind an auth proxy (bearer token). The key is read at start; without it search stays off and the server logs an error."
+       ],
+       [
+        "chat.web_search.max_results",
+        "Results per search. Default 5, at most 20."
+       ],
+       [
+        "chat.web_search.read_pages",
+        "How many top result pages the app reads for models without tools, through the same safe fetcher as linked pages (public addresses only, size and time limits). Default 2, at most 5; 0 gives them the result list only."
+       ],
+       [
+        "chat.web_search.timeout",
+        "Time limit for one search. Default 15s."
+       ],
+       [
+        "chat.memory.disabled",
+        "Turn off Chat memory for everyone: no memory tools, no memories in prompts. Users can also turn it off for themselves. Default false."
+       ],
+       [
+        "chat.memory.max_items",
+        "Memories kept per user. Default 100."
+       ],
+       [
+        "chat.memory.max_chars",
+        "Longest single memory. Default 500, at most 10000."
+       ],
+       [
+        "chat.projects.max_projects",
+        "Chat projects per user. Default 100."
+       ],
+       [
+        "chat.projects.max_files",
+        "Knowledge files per Chat project. Default 20."
+       ],
+       [
+        "chat.projects.max_total_bytes",
+        "Text across one Chat project's knowledge files, which are added to every chat in the project. Default 2 MiB."
+       ],
+       [
+        "chat.vision.model",
+        "Alias of a vision model (one whose models[].attachments includes image, for example gemma3 on Ollama) that reads pictures and scanned PDF pages for Chat models that can't. Its reading is stored with the file, encrypted like it, and reused by later answers and other models. Empty (the default) turns this off. It serves every user, whatever its allowed_roles; its tokens count toward the user's daily budget."
+       ],
+       [
+        "chat.vision.cloud_for_local",
+        "Let a cloud vision model read files from chats with a local model (see providers[].local). Off by default, so files sent to a local model stay on your own hardware; with a local vision model this setting doesn't matter."
+       ],
+       [
+        "chat.vision.max_pages",
+        "Most pages of one scanned PDF the vision model reads. Default 20, at most 200; the model is told when pages were left out."
+       ],
+       [
+        "chat.vision.read_scanned_pdfs",
+        "Read PDFs that have no text (scanned pages) by turning their pages into pictures with pdftoppm (poppler-utils) for the vision model. Default true; pdftoppm then runs on uploaded PDFs, one page at a time, in a private temporary folder, with no API keys in its environment and a one-minute limit per page. Without pdftoppm installed, only pictures are read (the server logs a warning)."
+       ],
+       [
+        "chat.vision.timeout",
+        "Time limit for the vision model reading one picture or page. Default 2m."
        ],
        [
         "mail.smtp_host",
@@ -1433,6 +1819,42 @@
         "Max library items per user. Default 500."
        ],
        [
+        "skills.disabled",
+        "Turn Skills off: the page, the API, and skills in Chat and Code. Off by default (skills are on)."
+       ],
+       [
+        "skills.max_per_user",
+        "Most skills one user can own. Default 100."
+       ],
+       [
+        "skills.max_bytes",
+        "Most bytes of one skill's files together (and of a zip to import, plus 1 MiB). Default 2 MiB, at most 16 MiB."
+       ],
+       [
+        "skills.max_files",
+        "Most files in one skill. Default 200."
+       ],
+       [
+        "skills.github.disabled",
+        "Stop administrators installing skills from GitHub. Installing is on by default; only administrators can do it."
+       ],
+       [
+        "skills.github.token_env",
+        "Env var holding a GitHub token, for private repositories or a higher rate limit. Sent only to api.github.com, never to the archive download it redirects to. Optional; use a read-only token."
+       ],
+       [
+        "skills.github.max_archive_bytes",
+        "Most bytes of a downloaded repository archive, both compressed and unpacked. Default 50 MiB, at most 500 MiB."
+       ],
+       [
+        "skills.scripts.enabled",
+        "Let models run the scripts skills bundle (run_skill_script). Off by default. Needs sandbox.mode docker, kubernetes or firecracker and sandbox.network none or proxy: scripts never get an egress grant, so they run without network. In Code sessions the tool goes through the policy like other commands."
+       ],
+       [
+        "skills.scripts.timeout",
+        "Time limit for one script. Default 60s, at most sandbox.timeout."
+       ],
+       [
         "scheduler.disabled",
         "Turn off scheduled runs on this replica (schedules can still be edited)."
        ],
@@ -1549,6 +1971,7 @@
       "Change-tracking baselines are stored outside the workspace mounts, so the agent can't tamper with them.",
       "Project memory and instructions are written only by users, never by the agent, to prevent persistent prompt injection.",
       "The library is private to each user; files are stored under a per-user root with validated names.",
+      "Skills are private to their owner until an administrator shares them, and an owner's edit unshares them until an administrator shares them again. Skill files are text only and sealed at rest with `encryption.key_env`. Zips and GitHub archives are read in memory with limits on size (compressed and unpacked), entries and depth; links, devices and paths with `..` are never followed or kept, nothing is unpacked to disk. GitHub installs need a full commit id, so a moved branch can't change what was reviewed. Skill scripts are off unless `skills.scripts.enabled`, run only in an isolated sandbox without network, with every argument quoted.",
       "Web sessions use HttpOnly cookies plus CSRF protection; the UI has a strict Content Security Policy and never renders untrusted HTML.",
       "Preferences are stored on the server, validated as a small JSON object, and never in browser storage.",
       "Search escapes wildcards and returns only the caller's data unless an admin asks for all.",
@@ -1582,6 +2005,7 @@
       "`session.share`, `session.unshare` (with the user affected)",
       "`project.create`, `project.update`, `project.delete`",
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
+      "`skill.create`, `skill.update`, `skill.delete`, `skill.import` (a skill made, changed, deleted or imported from a zip: its name, never its text), `skill.share` (shared or unshared, also when an owner's edit unshared it), `skill.install` (installed from GitHub: the name and origin repository@commit:folder, file and script counts), `skill.script` (a skill script ran: the skill, script, number of arguments and whether it worked; `where` is chat, while Code sessions record tool calls as usual)",
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
       "`user.create` (with `invited` when an invitation was queued), `user.update`",
       "`notifications.update` (a user changed which emails they get), `mail.test` (an admin sent a test email; ok, or the failing stage and code)",
@@ -1589,7 +2013,13 @@
       "`data.reencrypted` (the `reencrypt` command finished; key id and counts)",
       "`mcp.server_connected` (an MCP server that was down at startup connected; lists the tools added)",
       "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
-      "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive` (and `_failed` variants)"
+      "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive`, `workspace.upload_archive_failed`, `workspace.download_archive_failed`",
+      "`chat.delete` (a chat and its messages were deleted)",
+      "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, `search` when it was a search result read for a model without tools, otherwise the model's web_fetch tool; and whether it worked)",
+      "`chat.web_search` (Chat searched the web: the provider, whether it worked, the number of results and `by`: `model` for the web_search tool or `auto` when the app searched for a model without tools; never the query or results)",
+      "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
+      "`chat.memory.save`, `chat.memory.update`, `chat.memory.delete`, `chat.memory.clear` (`by`: user or model), `chat.memory.settings` (a user turned their memory on or off)",
+      "`chat_project.create`, `chat_project.update`, `chat_project.delete`"
      ]
     }
    ]
@@ -1642,7 +2072,7 @@
        ],
        [
         "GET /v1/me",
-        "Current user, auth method and token usage today."
+        "Current user, auth method, token usage today, and which features are on (chat, skills, skill_scripts, skills_github)."
        ],
        [
         "GET /v1/me/prefs",
@@ -1662,7 +2092,7 @@
        ],
        [
         "GET /v1/models",
-        "Models the caller may use, with their effort levels (efforts, default_effort)."
+        "Models the caller may use, with their effort levels (efforts, default_effort), whether they take tools, the file kinds Chat may attach for them (attachments), the kinds the chat vision model reads for them (read_by_vision) and whether they run on your own hardware (local)."
        ],
        [
         "GET /v1/apikeys",
@@ -1825,6 +2255,114 @@
         "Delete a project (sessions are kept; its schedules are deleted)."
        ],
        [
+        "GET /v1/chats",
+        "Your chats, most recently active first. `?project_id=` lists one Chat project's chats; `?limit=` (max 500). Chats are private: other users, administrators included, can't list or read them."
+       ],
+       [
+        "POST /v1/chats",
+        "Create a chat: `{title?, project_id?, model?}`. The title is set from the first message when empty."
+       ],
+       [
+        "GET /v1/chats/{id}",
+        "A chat and all its messages, every branch (`parent_id` links them; `chat.current_leaf` is the branch shown). Each message has `parts` (text, thinking, tool calls with status `done`, `error`, `running` or `blocked`) and `attachments`. While `chat.running` is true the answer is still being written and is saved about every second."
+       ],
+       [
+        "PATCH /v1/chats/{id}",
+        "Rename a chat, move it to a Chat project (`project_id`, \"\" for none) or set its model."
+       ],
+       [
+        "DELETE /v1/chats/{id}",
+        "Delete a chat with its messages and attachments (409 while an answer is being written). Audited as `chat.delete`."
+       ],
+       [
+        "POST /v1/chats/{id}/messages",
+        "Send a message and stream the answer as server-sent events: `{text, parent_id, attachments?, model?, effort?, web_search?}`; `web_search: true` turns web search on for this answer (when chat.web_search is set up). `parent_id` is the answer replied to (\"\" for the first message); editing a message sends a new one with the edited message's `parent_id`, which starts a new branch. Events: `user`, `chat`, `start`, `delta` (`text`, `thinking` or `reset`), `tool`, `done` and `error`. The answer continues if the client disconnects. 409 while another answer is being written."
+       ],
+       [
+        "POST /v1/chats/{id}/regenerate",
+        "Write another answer to a user message, `{message_id, model?, effort?, web_search?}`, streamed like `/messages`. The new answer is a sibling of the earlier ones."
+       ],
+       [
+        "POST /v1/chats/{id}/leaf",
+        "Show another branch: `{message_id}` selects the newest branch below that message (used by the `< 2/3 >` arrows)."
+       ],
+       [
+        "POST /v1/chats/{id}/stop",
+        "Stop the answer being written. What was written so far is kept, with status `stopped`."
+       ],
+       [
+        "POST /v1/chat/attachments",
+        "Upload a file to attach to a Chat message (body: the file, `?name=`). The type is read from the bytes: PNG, JPEG, GIF, WebP or PDF; others get 415. Limited by `chat.attachments.max_bytes`; at most 50 unsent uploads per user, and unsent uploads are deleted after a day."
+       ],
+       [
+        "GET /v1/chat/attachments/{id}",
+        "Download one of your attachments (images inline, PDFs as a download, sandboxed)."
+       ],
+       [
+        "DELETE /v1/chat/attachments/{id}",
+        "Remove an upload that hasn't been sent."
+       ],
+       [
+        "GET /v1/chat/projects",
+        "Your Chat projects (separate from coding projects)."
+       ],
+       [
+        "POST /v1/chat/projects",
+        "Create a Chat project: `{name, description?, instructions?}`. Instructions and knowledge files are added to the system prompt of every chat in it. Audited."
+       ],
+       [
+        "GET /v1/chat/projects/{id}",
+        "A Chat project with its knowledge files (without content) and chats."
+       ],
+       [
+        "PATCH /v1/chat/projects/{id}",
+        "Change a Chat project's name, description or instructions."
+       ],
+       [
+        "DELETE /v1/chat/projects/{id}",
+        "Delete a Chat project and its files; its chats are kept outside any project. Audited."
+       ],
+       [
+        "POST /v1/chat/projects/{id}/files",
+        "Add a text knowledge file (body: UTF-8 text, `?name=`). Limited by `chat.projects.max_files` and `chat.projects.max_total_bytes`."
+       ],
+       [
+        "GET /v1/chat/projects/{id}/files/{fid}",
+        "A knowledge file with its content."
+       ],
+       [
+        "DELETE /v1/chat/projects/{id}/files/{fid}",
+        "Remove a knowledge file."
+       ],
+       [
+        "GET /v1/chat/settings",
+        "Your Chat settings and limits: `memory_enabled`, `memory_available`, `web_fetch`, `web_fetch_hosts`, `web_search` (the search service's name, \"\" when search isn't set up), `document_types`, attachment and project limits."
+       ],
+       [
+        "PUT /v1/chat/settings",
+        "Turn memory on or off for yourself: `{memory_enabled}`. Off: the model gets no memory tools and no memories. Audited as `chat.memory.settings`."
+       ],
+       [
+        "GET /v1/chat/memories",
+        "Your memories, saved by the model (shown in the chat as it saves them) or by you."
+       ],
+       [
+        "POST /v1/chat/memories",
+        "Add a memory yourself: `{content}` (up to `chat.memory.max_chars`)."
+       ],
+       [
+        "DELETE /v1/chat/memories",
+        "Delete all your memories. Audited as `chat.memory.clear`."
+       ],
+       [
+        "PATCH /v1/chat/memories/{id}",
+        "Edit a memory: `{content}`."
+       ],
+       [
+        "DELETE /v1/chat/memories/{id}",
+        "Delete a memory. Audited as `chat.memory.delete`."
+       ],
+       [
         "GET /v1/library",
         "List library items (?kind=prompt|file)."
        ],
@@ -1855,6 +2393,46 @@
        [
         "POST /v1/library/{id}/copy-to-session",
         "Copy a library file into a session workspace."
+       ],
+       [
+        "GET /v1/skills",
+        "List your skills and shared ones (mine, off, shared, source, origin); administrators add ?all=1 for every user's, with owners."
+       ],
+       [
+        "POST /v1/skills",
+        "Make a skill: {name, description, instructions, enabled}."
+       ],
+       [
+        "POST /v1/skills/import",
+        "Import a skill from a zip (raw body, application/zip). ?replace=1 replaces your skill of the same name. Returns the skill and the files left out."
+       ],
+       [
+        "GET /v1/skills/{id}",
+        "A skill you may see: its details, instructions and file list."
+       ],
+       [
+        "GET /v1/skills/{id}/files",
+        "One file of a skill (?path=)."
+       ],
+       [
+        "GET /v1/skills/{id}/export",
+        "Download a skill as a zip."
+       ],
+       [
+        "PATCH /v1/skills/{id}",
+        "Change name, description, instructions or enabled (owner or administrator); shared (administrators only); or {off} alone to turn a shared skill off or on for yourself."
+       ],
+       [
+        "DELETE /v1/skills/{id}",
+        "Delete a skill (owner or administrator)."
+       ],
+       [
+        "POST /v1/admin/skills/github/preview",
+        "Administrators: list the skills in a GitHub repository at a full commit id, optionally under a folder: {repo, commit, path}. Shows each skill's files, scripts, files left out and errors. Nothing is installed."
+       ],
+       [
+        "POST /v1/admin/skills/github/install",
+        "Administrators: install the chosen skills {repo, commit, path, dirs, share}. They are owned by you, shared with everyone unless share is false, and remember their origin; a name you already have is replaced."
        ],
        [
         "GET /v1/schedules",

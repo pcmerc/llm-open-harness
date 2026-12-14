@@ -361,6 +361,93 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * Search escapes `%`, `_` and the escape character in user input and returns
   only the caller's data unless an admin explicitly asks for everything.
 
+### Chat
+* **Owner only.** Chats, their attachments, chat projects, knowledge files and
+  memories belong to one user; everyone else, admins included, gets 404.
+  Message content, attachments and knowledge files are sealed at rest.
+* **Rendering.** Model answers are Markdown rendered by building DOM nodes
+  with `textContent`; no model text is ever parsed as HTML. Images in answers
+  become links and are never loaded (no tracking pixels or data exfiltration
+  through image URLs), and links only allow `http:`, `https:` and `mailto:`,
+  open in a new tab with `noopener noreferrer` and no referrer.
+* **Attachments.** Pictures are recognised from their bytes (PNG, JPEG, GIF,
+  WebP). Documents (PDF; Word, Excel and PowerPoint, current and 97-2003,
+  macro-enabled files and templates included; OpenDocument; RTF; EPUB; .eml
+  and Outlook .msg; HTML; text) are read on upload by the built-in Go reader
+  (`internal/docs`, partly ported from lounge-mcp-server). Files are never
+  run: macros, embedded objects and pictures inside documents are ignored.
+  Sizes are bounded (20 MB a file, 64 MB unzipped, 2 million characters of
+  text, one minute per file); the compound-file reader behind the 97-2003
+  formats and .msg bounds every sector chain by the file's own size and
+  checks for loops, and tests feed it damaged files. Password-protected
+  files are refused. Anything else is refused. With
+  `chat.attachments.libreoffice` (off by default) .doc/.xls/.ppt files are
+  converted by headless LibreOffice instead: one at a time, in a private
+  temporary folder with its own profile, without the server's environment
+  and killed after 45 seconds; run the server without outbound network if
+  you turn it on, since documents can link to outside files.
+  Downloads carry a `sandbox` CSP and `nosniff`; only pictures show inline,
+  PDFs download, and other documents download as
+  `application/octet-stream`, so an uploaded web page can't run in the app.
+  Document text is framed as untrusted data in prompts.
+* **Web search** (`chat.web_search`: SearXNG, Brave or Tavily). Off unless
+  configured, and then only for messages where the user turns Search on.
+  Only the query goes to the configured endpoint (redirects aren't
+  followed, answers are size-capped, results are reduced to plain text and
+  http(s) URLs); the API key comes from an env var. Results and pages are
+  framed as untrusted, memories can't change in an answer that read them,
+  and pages are read through the same public-only fetcher as linked pages.
+  Result URLs join the fetch allowlist for that chat: the search service
+  chose them, not the model, so they can't carry chat data out. Searches
+  are audited as `chat.web_search` (never the query).
+* **Skills** (`skills`, also used by coding sessions). A skill is text the
+  user (or an administrator) chose to give their models, so it is
+  instructions, not untrusted data; that is why sharing is controlled:
+  skills are private to their owner, only administrators share them, and
+  an owner's edit unshares a shared skill until an administrator shares it
+  again. Skill files are text only (binary files are dropped on import),
+  bounded in size and count, and sealed at rest. Zips and GitHub archives
+  are read in memory, never unpacked to disk, with limits on the compressed
+  and unpacked size and the entries; links, devices and paths with `..`
+  or absolute paths are never kept. GitHub installs are administrator-only,
+  need a full commit id (a branch or tag could change after review), go
+  only to api.github.com and its codeload.github.com download (no other
+  redirect is followed), and the optional token is never sent to the
+  download host. Each install is audited with its origin. Scripts are off
+  unless `skills.scripts.enabled`, which config validation allows only with
+  an isolating sandbox (docker, kubernetes or firecracker) and network none
+  or proxy; script runs never get an egress grant, so they have no network.
+  The script must be a file of the skill, every argument is shell-quoted,
+  runs are capped per answer and audited (`skill.script`). In coding
+  sessions `run_skill_script` goes through the policy like `bash`.
+* **Vision model** (`chat.vision`). When set, a vision model reads pictures
+  and scanned PDF pages for chat models that can't take them, and its
+  reading is stored sealed with the file. A cloud vision model never reads
+  files from a chat with a local model (`providers[].local`) unless
+  `chat.vision.cloud_for_local` is on. Scanned PDFs are the one place an
+  external program touches an upload: `pdftoppm` (poppler-utils) renders one
+  page at a time, in a private temporary folder, with a minimal environment
+  (no API keys), a one-minute limit and a capped output size; set
+  `read_scanned_pdfs: false` to never run it. Each reading is audited as
+  `chat.vision` (kind, pages, outcome; never the content) and counts toward
+  the user's token budget.
+* **Reading web pages.** Only URLs the user wrote in the conversation, or on
+  hosts in `chat.web_fetch.allowed_hosts`, are read; a model can't make up a
+  URL that carries conversation data out. Pages the user links are read before
+  the model runs, for every model (up to 3 per message); models that call
+  tools can also use `web_fetch` within the same rule, and an unlisted URL
+  needs the user's click. The fetcher dials public addresses only (checked on
+  every connection, redirects included), ports 80/443/8080/8443, no proxy, no
+  keep-alive, size and time limits. Errors shown to users and models never
+  include this server's network details. Page text is framed as untrusted
+  data and cut to fit the model's context window. Only the host is audited.
+* **Memory.** Memories are given to every model; users add them (or save a
+  message with **Remember**), and models that call tools may propose them.
+  A model can't save or delete a memory in an answer that read web content,
+  so a page can't plant instructions that persist into later chats, and
+  text that looks like a credential is refused. Every change is visible in
+  the chat and audited with who made it.
+
 ### Session sharing, plans and the queue
 * Sharing is **read-only and explicit**: the owner (or an admin) adds users by
   email. Guests can read the transcript, events, plan, changes and diffs,

@@ -17,7 +17,8 @@ import (
 const maxProjectsPerUser = 200
 
 // owned loads a record by the {id} path value and checks that the caller
-// owns it or holds allPerm. Missing and forbidden both give 404.
+// owns it or holds allPerm ("" = owner only). Missing and forbidden both
+// give 404.
 func owned[T any](s *Server, w http.ResponseWriter, r *http.Request, what string, allPerm auth.Permission,
 	get func(id string) (*T, error), owner func(*T) string) (*T, bool) {
 	x, err := get(r.PathValue("id"))
@@ -30,7 +31,7 @@ func owned[T any](s *Server, w http.ResponseWriter, r *http.Request, what string
 		return nil, false
 	}
 	p := principal(r)
-	if owner(x) != p.User.ID && !p.Can(allPerm) {
+	if owner(x) != p.User.ID && (allPerm == "" || !p.Can(allPerm)) {
 		writeErr(w, 404, what+" not found")
 		return nil, false
 	}

@@ -19,10 +19,13 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/chat"
 	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/docs"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/mail"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
+	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -37,6 +40,15 @@ type Server struct {
 	// Mailer sends the admin test email; nil when email is off. Queued
 	// notifications are sent by mail.Dispatcher, not by the server.
 	Mailer mail.Sender
+	// Chat writes Chat answers; built from Cfg when nil.
+	Chat *chat.Runner
+	// office converts Office 97-2003 uploads with LibreOffice
+	// (chat.attachments.libreoffice); nil when off or not installed.
+	office *docs.Office
+	// skillScripts runs skill scripts (skills.scripts); nil when off.
+	skillScripts *skills.Scripts
+	// githubClient downloads skills from GitHub; tests point it elsewhere.
+	githubClient *skills.GitHub
 
 	cop *http.CrossOriginProtection
 
@@ -59,6 +71,15 @@ func principal(r *http.Request) *auth.Principal {
 func (s *Server) Handler() http.Handler {
 	s.cancels = map[string]context.CancelFunc{}
 	s.cop = s.newCrossOrigin()
+	if s.Cfg.Chat.Attachments.LibreOffice {
+		if s.office = docs.NewOffice(45 * time.Second); s.office == nil {
+			slog.Warn("chat.attachments.libreoffice is on but LibreOffice (soffice) isn't installed; using the built-in readers")
+		}
+	}
+	if s.Chat == nil {
+		s.Chat = s.newChatRunner()
+	}
+	s.setupSkills()
 	mux := http.NewServeMux()
 
 	// Web UI (static, no credentials needed to load it).
@@ -96,7 +117,7 @@ func (s *Server) routes() []route {
 	a := func(m, p string, perm auth.Permission, h http.HandlerFunc) route {
 		return route{method: m, pattern: p, perm: perm, h: h}
 	}
-	return []route{
+	return append([]route{
 		ipl("POST", "/auth/web/login", s.webLogin),
 		pub("GET", "/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) }),
 		pub("GET", "/readyz", s.ready),
@@ -178,7 +199,7 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
-	}
+	}, append(s.chatRoutes(a), s.skillRoutes(a)...)...)
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.
