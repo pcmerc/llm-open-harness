@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -202,6 +203,29 @@ var migrations = []string{
 		created_at {{BIG}} NOT NULL
 	);
 	CREATE INDEX queued_session ON queued_messages(session_id, created_at)`,
+	// 7: titles and names grow when encrypted at rest (VARCHAR(320) is too
+	// small for a sealed 200-character title).
+	`{{WIDEN sessions title}};
+	{{WIDEN projects name}};
+	{{WIDEN library_items name}};
+	{{WIDEN schedules name}}`,
+}
+
+// widen turns {{WIDEN table column}} into the dialect's statement that makes
+// a NOT NULL string column unbounded text. SQLite text has no length.
+var widenRe = regexp.MustCompile(`\{\{WIDEN ([a-z_]+) ([a-z_]+)\}\}`)
+
+func widen(dialect, ddl string) string {
+	return widenRe.ReplaceAllStringFunc(ddl, func(m string) string {
+		p := widenRe.FindStringSubmatch(m)
+		switch dialect {
+		case "postgres":
+			return "ALTER TABLE " + p[1] + " ALTER COLUMN " + p[2] + " TYPE TEXT"
+		case "mysql":
+			return "ALTER TABLE " + p[1] + " MODIFY " + p[2] + " TEXT NOT NULL"
+		}
+		return ""
+	})
 }
 
 func (s *Store) migrate(ctx context.Context) error {
@@ -213,7 +237,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	for i := cur; i < len(migrations); i++ {
-		ddl := migrations[i]
+		ddl := widen(s.dialect, migrations[i])
 		for k, v := range typeMap[s.dialect] {
 			ddl = strings.ReplaceAll(ddl, "{{"+k+"}}", v)
 		}

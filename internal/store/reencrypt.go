@@ -9,13 +9,14 @@ import (
 // ReencryptStats counts rows rewritten by Reencrypt.
 type ReencryptStats struct {
 	Sessions  int `json:"sessions"`
+	Rows      int `json:"rows"` // rows of other tables visited
 	Rewritten int `json:"rewritten"`
 	Skipped   int `json:"skipped"` // changed concurrently; the new value was written with the current key
 }
 
 // Reencrypt rewrites every encrypted column that is plaintext or sealed
 // with a previous key so it is sealed with the current key. It works one
-// session at a time and each update only applies if the row still holds
+// session (then 200 rows of each other table) at a time and each update only applies if the row still holds
 // the value that was read, so it is safe to run while servers are serving.
 func (s *Store) Reencrypt(ctx context.Context, progress func(ReencryptStats)) (ReencryptStats, error) {
 	var st ReencryptStats
@@ -39,7 +40,7 @@ func (s *Store) Reencrypt(ctx context.Context, progress func(ReencryptStats)) (R
 		}
 		rows.Close()
 		if len(ids) == 0 {
-			return st, nil
+			break
 		}
 		for _, id := range ids {
 			if err := s.reencryptSession(ctx, id, &st); err != nil {
@@ -52,6 +53,93 @@ func (s *Store) Reencrypt(ctx context.Context, progress func(ReencryptStats)) (R
 			progress(st)
 		}
 	}
+	for _, t := range sealedTables {
+		if err := s.reencryptTable(ctx, t.table, t.cols, &st); err != nil {
+			return st, fmt.Errorf("%s: %w", t.table, err)
+		}
+		if progress != nil {
+			progress(st)
+		}
+	}
+	return st, nil
+}
+
+// sealedTables lists the columns sealed with aadCol(table, column, id),
+// keyed by the table's id column.
+var sealedTables = []struct {
+	table string
+	cols  []string
+}{
+	{"sessions", []string{"title", "config", "summary"}},
+	{"approvals", []string{"reason"}},
+	{"projects", []string{"name", "description", "instructions", "memory", "config"}},
+	{"library_items", []string{"name", "description", "content", "sha256"}},
+	{"schedules", []string{"name", "prompt", "last_error"}},
+	{"audit_log", []string{"detail"}},
+}
+
+// reencryptTable re-seals cols of every row of table, 200 rows at a time.
+// Each update applies only if the value is still the one that was read.
+func (s *Store) reencryptTable(ctx context.Context, table string, cols []string, st *ReencryptStats) error {
+	sel := "SELECT id"
+	for _, c := range cols {
+		sel += ", COALESCE(" + c + ", '')"
+	}
+	sel += " FROM " + table + " WHERE id>? ORDER BY id LIMIT 200"
+	last := ""
+	for {
+		rows, err := s.query(ctx, sel, last)
+		if err != nil {
+			return err
+		}
+		type cell struct{ id, col, val string }
+		var todo []cell
+		n := 0
+		for rows.Next() {
+			vals := make([]string, len(cols))
+			dst := []any{&last}
+			for i := range vals {
+				dst = append(dst, &vals[i])
+			}
+			if err := rows.Scan(dst...); err != nil {
+				rows.Close()
+				return err
+			}
+			n++
+			for i, v := range vals {
+				if v != "" && !s.Keys.Current(v) {
+					todo = append(todo, cell{last, cols[i], v})
+				}
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		st.Rows += n
+		for _, c := range todo {
+			plain, err := s.openCell(table, c.col, c.id, c.val)
+			if err != nil {
+				return err
+			}
+			res, err := s.exec(ctx, "UPDATE "+table+" SET "+c.col+"=? WHERE id=? AND "+c.col+"=?",
+				s.sealCol(table, c.col, c.id, plain), c.id, c.val)
+			if err := affected(res, err); errors.Is(err, ErrNotFound) {
+				st.Skipped++
+				continue
+			} else if err != nil {
+				return err
+			}
+			st.Rewritten++
+		}
+	}
+}
+
+func (s *Store) openCell(table, col, id, v string) (string, error) {
+	return s.Keys.OpenString(aadCol(table, col, id), v)
 }
 
 // column describes one encrypted column of a session's rows.
@@ -73,8 +161,6 @@ var encryptedColumns = []column{
 		func(id string, _ int64) string { return aadApproval("subject", id) }, false},
 	{`SELECT id, 0, body FROM queued_messages WHERE session_id=?`, `UPDATE queued_messages SET body=? WHERE id=? AND body=?`,
 		func(id string, _ int64) string { return aadQueued(id) }, false},
-	{`SELECT id, 0, COALESCE(summary, '') FROM sessions WHERE id=?`, `UPDATE sessions SET summary=? WHERE id=? AND summary=?`,
-		func(id string, _ int64) string { return aadSummary(id) }, false},
 }
 
 func (s *Store) reencryptSession(ctx context.Context, sid string, st *ReencryptStats) error {

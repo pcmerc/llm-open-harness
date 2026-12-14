@@ -48,12 +48,12 @@
 | `internal/egress` | Sandbox egress proxy (`sandbox.network: proxy`): signed per-command grants, host/port allowlist checks, public-address-only dialing, audit; plus the `egress-relay` TCP forwarder. |
 | `internal/sandbox` | Command execution: hardened Docker, Kubernetes pods, Firecracker microVMs, local (dev only), or disabled. |
 | `internal/archive` | Confined tar packing and extraction for workspaces (uploads, downloads, Firecracker transfers): no `..`, absolute paths, links or special files; size and entry limits. |
-| `internal/sandbox/fcproto` | Host↔guest protocol for Firecracker (framed JSON + tar over vsock). |
-| `cmd/fc-agent` | Guest init for the Firecracker rootfs: runs one command and powers off. |
+| `internal/sandbox/fcproto` | Host↔guest protocol for Firecracker (framed JSON + tar over vsock), and the guest's egress relay (`Forward`). |
+| `cmd/fc-agent` | Guest init for the Firecracker rootfs: runs one command (relaying its proxy connections over vsock with `network: proxy`) and powers off. |
 | `internal/policy` | Ordered allow/ask/deny rules scoped by tool, argument regex and role. |
 | `internal/auth` | RBAC, API keys and login sessions (hashed opaque tokens), and OIDC SSO (Okta, Entra, Google, any compliant IdP). |
 | `internal/store` | Portable SQL persistence and migrations, users, tokens, sessions, messages, events, approvals, usage and audit. |
-| `internal/seal` | AES-256-GCM encryption at rest with key ids for rotation; values are bound to their table, column and row (or session and path). Used by `store` and `changes` when `encryption.key_env` is set. |
+| `internal/seal` | AES-256-GCM encryption at rest with key ids for rotation; values are bound to their table, column and row (or session and path); large files are sealed as chunked streams. Used by `store`, `changes` and the library when `encryption.key_env` is set. |
 | `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
 | `internal/server` | HTTP API, SSE streaming, workspace file transfer, projects, library, search, schedules, session-rail endpoints, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection) with its help (`ui/help.json`). |
 | `internal/changes` | Per-session change tracking: a bounded baseline snapshot outside the workspace, summaries with line counts, and line diffs. |
@@ -68,7 +68,10 @@ blocks `..`, absolute paths and symlink escapes at the syscall level. `bash`
 runs only through a `sandbox.Executor` (Docker, Kubernetes or Firecracker).
 With `sandbox.network: proxy` each command gets a signed grant in its
 `HTTP(S)_PROXY` URL; the egress proxy in the server checks every connection
-against the admin host list and the project's narrowing.
+against the admin host list and the project's narrowing. Docker and
+Kubernetes sandboxes reach it over an isolated network; Firecracker VMs,
+which have no network device, through a guest relay over vsock to a per-VM
+host socket.
 Output is capped, and timeouts kill the container, pod or VM rather than just
 the client process. MCP servers add tools at startup (a server that is down then
 is retried in the background and adds its tools when it connects); they are

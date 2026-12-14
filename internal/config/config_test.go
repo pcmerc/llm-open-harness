@@ -156,3 +156,21 @@ func TestEncryptionConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestFirecrackerProxyConfig(t *testing.T) {
+	// Firecracker reaches the proxy over vsock: no listen address or
+	// proxy_address is needed.
+	c, err := Parse([]byte("sandbox: {mode: firecracker, network: proxy, firecracker: {kernel: /k, rootfs: /r}, egress: {allowed_hosts: [pypi.org]}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Sandbox.Egress.MaxConnections != 32 {
+		t.Fatalf("defaults: %+v", c.Sandbox.Egress)
+	}
+	if _, err := Parse([]byte("sandbox: {mode: firecracker, network: bridge, firecracker: {kernel: /k, rootfs: /r}}\n")); err == nil {
+		t.Fatal("bridge networking on firecracker must be refused")
+	}
+	if _, err := Parse([]byte("sandbox: {mode: local, network: proxy, egress: {allowed_hosts: [pypi.org]}}\n")); err == nil {
+		t.Fatal("proxy mode needs docker, kubernetes or firecracker")
+	}
+}

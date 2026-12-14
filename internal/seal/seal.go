@@ -45,12 +45,14 @@ var ErrCorrupt = errors.New("seal: encrypted data failed authentication")
 type key struct {
 	id   [idLen]byte
 	aead cipher.AEAD
+	raw  []byte // for deriving per-file stream keys
 }
 
 // Keyring holds the current key and any previous ones.
 type Keyring struct {
 	current key
 	byID    map[[idLen]byte]cipher.AEAD
+	raws    map[[idLen]byte][]byte
 }
 
 // ParseKey decodes a 32-byte key given as 64 hex characters or standard /
@@ -80,6 +82,7 @@ func newKey(raw []byte) (key, error) {
 	if k.aead, err = cipher.NewGCM(block); err != nil {
 		return k, err
 	}
+	k.raw = append([]byte(nil), raw...)
 	m := hmac.New(sha256.New, raw)
 	m.Write([]byte("llm-open-harness key id"))
 	copy(k.id[:], m.Sum(nil))
@@ -93,7 +96,7 @@ func New(current []byte, previous ...[]byte) (*Keyring, error) {
 	if err != nil {
 		return nil, err
 	}
-	kr := &Keyring{current: cur, byID: map[[idLen]byte]cipher.AEAD{cur.id: cur.aead}}
+	kr := &Keyring{current: cur, byID: map[[idLen]byte]cipher.AEAD{cur.id: cur.aead}, raws: map[[idLen]byte][]byte{cur.id: cur.raw}}
 	for _, p := range previous {
 		k, err := newKey(p)
 		if err != nil {
@@ -101,6 +104,7 @@ func New(current []byte, previous ...[]byte) (*Keyring, error) {
 		}
 		if _, dup := kr.byID[k.id]; !dup {
 			kr.byID[k.id] = k.aead
+			kr.raws[k.id] = k.raw
 		}
 	}
 	return kr, nil

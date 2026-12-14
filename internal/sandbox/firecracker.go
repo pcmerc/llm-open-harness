@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,7 +23,9 @@ import (
 
 // Firecracker runs every command in a fresh microVM: its own kernel, a
 // read-only rootfs, no network device, and only a vsock channel to the
-// host. The workspace travels in and out as a tar (see fcproto); the
+// host. With sandbox.network: proxy, the guest agent relays the command's
+// proxy connections over vsock to a per-VM host socket on which the server
+// serves its egress proxy; there is still no network device or route. The workspace travels in and out as a tar (see fcproto); the
 // returned archive is treated as hostile.
 //
 // Production deployments should set `jailer`, which chroots the VMM, drops
@@ -32,7 +35,13 @@ type Firecracker struct {
 	fc  config.FirecrackerSandbox
 	// dial connects to the guest agent; replaced in tests.
 	launch func(ctx context.Context, id string, vmCfg []byte) (vm *runningVM, err error)
+	// serveEgress serves the egress proxy on one VM's listener until the
+	// listener is closed (network: proxy).
+	serveEgress func(net.Listener)
 }
+
+// SetEgress sets how the egress proxy is served to a VM (network: proxy).
+func (f *Firecracker) SetEgress(serve func(net.Listener)) { f.serveEgress = serve }
 
 type runningVM struct {
 	cmd     *exec.Cmd
@@ -41,8 +50,8 @@ type runningVM struct {
 }
 
 func newFirecracker(cfg config.Sandbox) (*Firecracker, error) {
-	if cfg.Network != "none" {
-		return nil, errors.New("sandbox: firecracker supports network=none only (no tap devices are created)")
+	if cfg.Network != "none" && cfg.Network != "proxy" {
+		return nil, errors.New("sandbox: firecracker supports network none or proxy (no tap devices are created)")
 	}
 	f := &Firecracker{cfg: cfg, fc: cfg.Firecracker}
 	if f.fc.Binary == "" {
@@ -241,6 +250,20 @@ func (f *Firecracker) Exec(ctx context.Context, req Request) (*Result, error) {
 		vm.cleanup()
 	}()
 
+	var proxyURL string
+	if req.ProxyURL != "" {
+		if f.serveEgress == nil {
+			return nil, errors.New("sandbox: firecracker egress proxy is not configured")
+		}
+		ln, err := f.egressListener(vm.vsock + "_" + strconv.Itoa(fcproto.EgressVsockPort))
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: egress socket: %w", err)
+		}
+		defer ln.Close()
+		go f.serveEgress(ln)
+		proxyURL = req.ProxyURL
+	}
+
 	bootCtx, bootCancel := context.WithTimeout(vctx, 15*time.Second)
 	conn, err := dialGuest(bootCtx, vm.vsock)
 	bootCancel()
@@ -252,7 +275,7 @@ func (f *Firecracker) Exec(ctx context.Context, req Request) (*Result, error) {
 
 	start := time.Now()
 	resp, err := fcproto.Exchange(conn, root, fcproto.Request{
-		Command: req.Command, TimeoutMS: req.Timeout.Milliseconds(), MaxOutput: req.MaxOutput,
+		Command: req.Command, TimeoutMS: req.Timeout.Milliseconds(), MaxOutput: req.MaxOutput, ProxyURL: proxyURL,
 	}, fcproto.DefaultLimits)
 	if err != nil {
 		if vctx.Err() != nil {
@@ -265,6 +288,69 @@ func (f *Firecracker) Exec(ctx context.Context, req Request) (*Result, error) {
 	}
 	return &Result{Stdout: resp.Stdout, Stderr: resp.Stderr, ExitCode: resp.ExitCode, TimedOut: resp.TimedOut,
 		Truncated: resp.Truncated, Duration: time.Since(start)}, nil
+}
+
+// egressListener listens on the host end of the VM's egress vsock port.
+// Only the VMM can reach it (its directory is private to the VM), and it
+// accepts at most sandbox.egress.max_connections connections at once.
+func (f *Firecracker) egressListener(path string) (net.Listener, error) {
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	err = os.Chmod(path, 0o600)
+	if err == nil && f.fc.Jailer != "" {
+		// The jailed VMM runs as its own uid and must be able to connect.
+		err = os.Chown(path, f.fc.UID, f.fc.GID)
+	}
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return newLimitListener(ln, max(1, f.cfg.Egress.MaxConnections)), nil
+}
+
+// limitListener caps concurrently open accepted connections.
+type limitListener struct {
+	net.Listener
+	sem  chan struct{}
+	done chan struct{}
+	once sync.Once
+}
+
+func newLimitListener(ln net.Listener, n int) *limitListener {
+	return &limitListener{Listener: ln, sem: make(chan struct{}, n), done: make(chan struct{})}
+}
+
+func (l *limitListener) Accept() (net.Conn, error) {
+	select {
+	case l.sem <- struct{}{}:
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+	c, err := l.Listener.Accept()
+	if err != nil {
+		<-l.sem
+		return nil, err
+	}
+	return &limitConn{Conn: c, release: func() { <-l.sem }}, nil
+}
+
+func (l *limitListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return l.Listener.Close()
+}
+
+type limitConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *limitConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
 }
 
 // NewFirecrackerForTest returns an executor whose "VM" is provided by launch.

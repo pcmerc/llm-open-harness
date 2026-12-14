@@ -32,6 +32,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
+	"github.com/pcmerc/llm-open-harness/internal/sandbox/fcproto"
 	"github.com/pcmerc/llm-open-harness/internal/server"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 	"github.com/pcmerc/llm-open-harness/internal/tools"
@@ -102,7 +103,7 @@ func run(cfgPath string, args []string) error {
 	// sandboxed commands can't see or alter them.
 	tracker := &changes.Tracker{Dir: filepath.Join(cfg.Sandbox.WorkspaceRoot, ".baselines"), Keys: keys}
 	if reencrypt {
-		return reencryptAll(ctx, st, tracker)
+		return reencryptAll(ctx, st, tracker, cfg.Library.Root)
 	}
 	tokens, err := auth.NewTokens(st, cfg.Auth.SessionTTL, pepper)
 	if err != nil {
@@ -183,7 +184,7 @@ func run(cfgPath string, args []string) error {
 	srv.StartScheduler(ctx)
 	var egressSrv *http.Server
 	if cfg.Sandbox.Network == "proxy" {
-		if egressSrv, err = startEgressProxy(cfg, st, runner, pepper); err != nil {
+		if egressSrv, err = startEgressProxy(cfg, st, runner, exec, pepper); err != nil {
 			return err
 		}
 	}
@@ -230,10 +231,14 @@ func run(cfgPath string, args []string) error {
 
 // startEgressProxy serves the sandbox egress proxy (sandbox.network: proxy)
 // and lets the runner issue grants for it.
-func startEgressProxy(cfg *config.Config, st *store.Store, runner *agent.Runner, pepper []byte) (*http.Server, error) {
+func startEgressProxy(cfg *config.Config, st *store.Store, runner *agent.Runner, exec sandbox.Executor, pepper []byte) (*http.Server, error) {
 	e := cfg.Sandbox.Egress
 	key := egress.DeriveKey(pepper)
-	runner.Egress = &egress.Issuer{Key: key, Address: e.ProxyAddress, Resolve: cfg.Sandbox.Mode == "kubernetes"}
+	addr := e.ProxyAddress
+	if cfg.Sandbox.Mode == "firecracker" {
+		addr = fcproto.GuestProxyAddr // the guest agent's relay to the host's vsock socket
+	}
+	runner.Egress = &egress.Issuer{Key: key, Address: addr, Resolve: cfg.Sandbox.Mode == "kubernetes"}
 	p := &egress.Proxy{Key: key, Allowed: e.AllowedHosts, Ports: e.AllowedPorts, MaxConns: e.MaxConnections,
 		Audit: func(d egress.Decision) {
 			action := "sandbox.egress_allowed"
@@ -246,11 +251,21 @@ func startEgressProxy(cfg *config.Config, st *store.Store, runner *agent.Runner,
 				slog.Warn("audit egress", "err", err)
 			}
 		}}
+	hs := egress.NewServer(e.Listen, p)
+	if fc, ok := exec.(*sandbox.Firecracker); ok {
+		// No TCP listener: each VM gets the proxy on its own vsock socket.
+		fc.SetEgress(func(ln net.Listener) {
+			if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+				slog.Warn("sandbox egress proxy (vm)", "err", err)
+			}
+		})
+		slog.Info("sandbox egress proxy serving microVMs over vsock", "hosts", len(e.AllowedHosts))
+		return hs, nil
+	}
 	ln, err := net.Listen("tcp", e.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox egress proxy: %w", err)
 	}
-	hs := egress.NewServer(e.Listen, p)
 	go func() {
 		if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("sandbox egress proxy stopped", "err", err)
@@ -340,32 +355,38 @@ func bootstrap(ctx context.Context, st *store.Store, tokens *auth.Tokens, args [
 	return nil
 }
 
-// reencryptAll seals stored conversation data and workspace baselines with
-// the current key: plaintext written before encryption was turned on, and
+// reencryptAll seals stored data (database, library files and workspace
+// baselines) with the current key: plaintext written before encryption was turned on, and
 // data sealed with a previous key. Stop the servers first: baselines are
 // rewritten in place.
-func reencryptAll(ctx context.Context, st *store.Store, tr *changes.Tracker) error {
+func reencryptAll(ctx context.Context, st *store.Store, tr *changes.Tracker, libraryRoot string) error {
 	if st.Keys == nil {
 		return errors.New("reencrypt needs encryption.key_env to be set")
 	}
 	ds, err := st.Reencrypt(ctx, func(s store.ReencryptStats) {
-		slog.Info("reencrypting database", "sessions", s.Sessions, "rewritten", s.Rewritten)
+		slog.Info("reencrypting database", "sessions", s.Sessions, "rows", s.Rows, "rewritten", s.Rewritten)
 	})
 	if err != nil {
 		return err
 	}
-	slog.Info("database reencrypted", "sessions", ds.Sessions, "rewritten", ds.Rewritten, "unreadable", ds.Skipped)
+	slog.Info("database reencrypted", "sessions", ds.Sessions, "rows", ds.Rows, "rewritten", ds.Rewritten, "changed_concurrently", ds.Skipped)
 	bs, err := tr.Reencrypt(ctx)
 	if err != nil {
 		return err
 	}
 	slog.Info("baselines reencrypted", "baselines", bs.Baselines, "rewritten", bs.Rewritten, "unreadable", bs.Skipped)
-	if ds.Skipped > 0 || bs.Skipped > 0 {
-		return fmt.Errorf("%d values could not be read with the configured keys; keep the previous keys configured until they are resolved", ds.Skipped+bs.Skipped)
+	ls, err := server.ReencryptLibrary(ctx, libraryRoot, st.Keys)
+	if err != nil {
+		return err
+	}
+	slog.Info("library files reencrypted", "files", ls.Files, "rewritten", ls.Rewritten, "unreadable", ls.Skipped)
+	if bs.Skipped > 0 || ls.Skipped > 0 {
+		return fmt.Errorf("%d files could not be read with the configured keys; keep the previous keys configured until they are resolved", bs.Skipped+ls.Skipped)
 	}
 	slog.Info("done; vacuum the database to clear old values from free pages, and expire older backups")
 	_ = st.Audit(ctx, "", "data.reencrypted", "", "", map[string]any{
 		"key_id": st.Keys.KeyID(), "db_rewritten": ds.Rewritten, "baseline_files_rewritten": bs.Rewritten,
+		"library_files_rewritten": ls.Rewritten,
 	})
 	return nil
 }

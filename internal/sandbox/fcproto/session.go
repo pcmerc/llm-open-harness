@@ -112,7 +112,7 @@ func ShellRunner(cred *syscall.Credential) Runner {
 		out, errw := &capWriter{n: max}, &capWriter{n: max}
 		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", req.Command)
 		cmd.Dir = dir
-		cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + dir, "LANG=C.UTF-8"}
+		cmd.Env = append([]string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + dir, "LANG=C.UTF-8"}, ProxyEnv(req.ProxyURL)...)
 		cmd.Stdout, cmd.Stderr = out, errw
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: cred}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
