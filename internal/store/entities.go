@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -365,7 +366,7 @@ func (s *Store) AppendMessage(ctx context.Context, sessionID, role string, conte
 	}
 	seq++
 	_, err := s.exec(ctx, `INSERT INTO messages (session_id, seq, role, content, compacted, created_at) VALUES (?,?,?,?,0,?)`,
-		sessionID, seq, role, string(content), now())
+		sessionID, seq, role, s.Keys.SealString(aadMessage(sessionID, seq), string(content)), now())
 	return seq, err
 }
 
@@ -387,6 +388,9 @@ func (s *Store) ListMessages(ctx context.Context, sessionID string, activeOnly b
 		var comp, c int64
 		if err := rows.Scan(&m.Seq, &m.Role, &content, &comp, &c); err != nil {
 			return nil, err
+		}
+		if content, err = s.Keys.OpenString(aadMessage(sessionID, m.Seq), content); err != nil {
+			return nil, fmt.Errorf("message %d: %w", m.Seq, err)
 		}
 		m.Content, m.Compacted, m.CreatedAt = json.RawMessage(content), comp != 0, fromMS(c)
 		out = append(out, m)
@@ -421,7 +425,7 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID, typ string, data any
 	seq++
 	e := &Event{Seq: seq, Type: typ, Data: raw, CreatedAt: time.Now().UTC()}
 	_, err = s.exec(ctx, `INSERT INTO events (session_id, seq, type, data, created_at) VALUES (?,?,?,?,?)`,
-		sessionID, seq, typ, string(raw), ms(e.CreatedAt))
+		sessionID, seq, typ, s.Keys.SealString(aadEvent(sessionID, seq), string(raw)), ms(e.CreatedAt))
 	return e, err
 }
 
@@ -473,6 +477,9 @@ func (s *Store) ListEvents(ctx context.Context, sessionID string, afterSeq int64
 		if err := rows.Scan(&e.Seq, &e.Type, &data, &c); err != nil {
 			return nil, err
 		}
+		if data, err = s.Keys.OpenString(aadEvent(sessionID, e.Seq), data); err != nil {
+			return nil, fmt.Errorf("event %d: %w", e.Seq, err)
+		}
 		e.Data, e.CreatedAt = json.RawMessage(data), fromMS(c)
 		out = append(out, e)
 	}
@@ -496,12 +503,19 @@ type Approval struct {
 
 const approvalCols = `id, session_id, tool_name, tool_input, subject, status, decided_by, reason, created_at, decided_at`
 
-func scanApproval(sc interface{ Scan(...any) error }) (*Approval, error) {
+func (s *Store) scanApproval(sc interface{ Scan(...any) error }) (*Approval, error) {
 	var a Approval
-	var in string
+	var in, subj string
 	var c, d int64
-	if err := sc.Scan(&a.ID, &a.SessionID, &a.ToolName, &in, &a.Subject, &a.Status, &a.DecidedBy, &a.Reason, &c, &d); err != nil {
+	if err := sc.Scan(&a.ID, &a.SessionID, &a.ToolName, &in, &subj, &a.Status, &a.DecidedBy, &a.Reason, &c, &d); err != nil {
 		return nil, notFound(err)
+	}
+	var err error
+	if in, err = s.Keys.OpenString(aadApproval("tool_input", a.ID), in); err != nil {
+		return nil, fmt.Errorf("approval %s: %w", a.ID, err)
+	}
+	if a.Subject, err = s.Keys.OpenString(aadApproval("subject", a.ID), subj); err != nil {
+		return nil, fmt.Errorf("approval %s: %w", a.ID, err)
 	}
 	a.ToolInput, a.CreatedAt, a.DecidedAt = json.RawMessage(in), fromMS(c), fromMS(d)
 	return &a, nil
@@ -513,12 +527,13 @@ func (s *Store) CreateApproval(ctx context.Context, a *Approval) error {
 	}
 	a.Status, a.CreatedAt = "pending", time.Now().UTC()
 	_, err := s.exec(ctx, `INSERT INTO approvals (`+approvalCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		a.ID, a.SessionID, a.ToolName, string(a.ToolInput), a.Subject, a.Status, "", "", ms(a.CreatedAt), 0)
+		a.ID, a.SessionID, a.ToolName, s.Keys.SealString(aadApproval("tool_input", a.ID), string(a.ToolInput)),
+		s.Keys.SealString(aadApproval("subject", a.ID), a.Subject), a.Status, "", "", ms(a.CreatedAt), 0)
 	return err
 }
 
 func (s *Store) GetApproval(ctx context.Context, id string) (*Approval, error) {
-	return scanApproval(s.queryRow(ctx, `SELECT `+approvalCols+` FROM approvals WHERE id=?`, id))
+	return s.scanApproval(s.queryRow(ctx, `SELECT `+approvalCols+` FROM approvals WHERE id=?`, id))
 }
 
 func (s *Store) ListApprovals(ctx context.Context, sessionID, status string) ([]*Approval, error) {
@@ -535,7 +550,7 @@ func (s *Store) ListApprovals(ctx context.Context, sessionID, status string) ([]
 	defer rows.Close()
 	var out []*Approval
 	for rows.Next() {
-		a, err := scanApproval(rows)
+		a, err := s.scanApproval(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -658,8 +673,10 @@ func affected(res sql.Result, err error) error {
 
 func (s *Store) GetSessionSummary(ctx context.Context, id string) (string, error) {
 	var v sql.NullString
-	err := s.queryRow(ctx, `SELECT summary FROM sessions WHERE id=?`, id).Scan(&v)
-	return v.String, notFound(err)
+	if err := s.queryRow(ctx, `SELECT summary FROM sessions WHERE id=?`, id).Scan(&v); err != nil {
+		return "", notFound(err)
+	}
+	return s.Keys.OpenString(aadSummary(id), v.String)
 }
 
 // ApplyCompaction stores a new rolling summary and marks messages up to seq
@@ -670,7 +687,7 @@ func (s *Store) ApplyCompaction(ctx context.Context, id, summary string, upTo in
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE sessions SET summary=?, updated_at=? WHERE id=?`), summary, now(), id); err != nil {
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE sessions SET summary=?, updated_at=? WHERE id=?`), s.Keys.SealString(aadSummary(id), summary), now(), id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE messages SET compacted=1 WHERE session_id=? AND seq<=?`), id, upTo); err != nil {

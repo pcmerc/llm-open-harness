@@ -185,11 +185,11 @@ func TestBaselineStoreIsConfined(t *testing.T) {
 	info, _ := os.Stat(outside)
 	var total int64
 	for _, p := range []string{"../x", "a/../../x", outside} {
-		if _, err := copyIn(ws, p, info, store, &total); err == nil {
+		if _, err := copyIn(nil, "", ws, p, info, store, &total); err == nil {
 			t.Errorf("copyIn(%q) succeeded; paths outside the roots must fail", p)
 		}
 	}
-	if _, err := readStored(filepath.Dir(outside), "../x"); err == nil {
+	if _, err := readStored(nil, "", filepath.Dir(outside), "../x"); err == nil {
 		t.Error("readStored escaped the baseline")
 	}
 }

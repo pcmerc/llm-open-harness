@@ -263,6 +263,38 @@ access. `proxy` (Docker and Kubernetes) lets commands reach only
 * The CLI stores its token at `~/.config/llm-open-harness/credentials.json`
   with mode `0600`, and refuses non-HTTPS servers except on localhost.
 
+### Encryption at rest
+* Set `encryption.key_env` to encrypt conversation data in the database and
+  the change-tracking baselines on disk with AES-256-GCM. Generate a key with
+  `openssl rand -hex 32`. Encryption is off unless `key_env` is set.
+* Encrypted: message content (prompts, replies, tool calls and tool output),
+  session events, approval inputs and subjects, queued messages, compaction
+  summaries, and the baseline copies and manifests (which include file
+  names). Each value is bound to its table, column and row (each baseline
+  file to its session and path), so a ciphertext copied elsewhere fails
+  authentication instead of being shown.
+* **Not encrypted:** the files in session workspaces (the agent works on them
+  directly), the library, project instructions and memory, session titles and
+  system prompts, schedules, and the audit log. Keep workspace and library
+  volumes on encrypted storage, and use database encryption at rest as well.
+* If `key_env` is set but the variable is empty or not a valid key, the
+  server refuses to start, without printing the value; it never falls back
+  to writing plaintext. Logs show only an 8-character key id.
+* Data written before encryption was enabled stays readable. To rotate, put
+  the new key in `key_env` and the old one in `previous_key_envs`, then run
+  `harness-server reencrypt` with the servers stopped. It re-seals plaintext
+  and old-key values with the current key, is safe to re-run, and reports
+  values no configured key can read (they stay as they are). Remove the old
+  key only after it completes without errors.
+* Re-sealing replaces values in place: earlier plaintext or old-key
+  ciphertext can remain in free database pages, the WAL and backups. Run
+  `VACUUM` (SQLite, Postgres) or `OPTIMIZE TABLE` (MySQL) afterwards, and
+  rotate or expire backups taken before encryption was enabled.
+* Search works on encrypted messages by decrypting each user's newest 2,000
+  messages on the server; older messages are not searched.
+* Losing the key loses the encrypted data. Back it up separately from the
+  database.
+
 ### Projects, memory and the library
 * Project **instructions and memory are written only by users**, through the
   API or UI. The agent can read them (they are part of the system prompt,
@@ -345,7 +377,7 @@ Logins (including failures), API key create and revoke, session
 create/update/run/queue/cancel/delete/share/unshare, changes marked reviewed, workspace uploads
 and downloads, approval decisions, policy denials, project, library and
 schedule changes, scheduled runs, sandbox network access, MCP servers that
-connect late and user changes all go to `audit_log` with
+connect late, re-encryption runs and user changes all go to `audit_log` with
 actor, target, IP and timestamp. The full list is in the admin help.
 
 ## Known limitations / roadmap
@@ -356,8 +388,10 @@ actor, target, IP and timestamp. The full list is in the admin help.
 * SQLite is for a single node. Use Postgres or MySQL for multiple replicas.
 * MySQL ignores inline `REFERENCES`. The store deletes child rows explicitly
   when a session is deleted.
-* Workspace contents and tool output are stored unencrypted. Use encrypted
-  volumes and database encryption at rest.
+* Encryption at rest (`encryption.key_env`) does not cover workspace files,
+  the library, project instructions and memory, session titles or the audit
+  log. Use encrypted volumes and database encryption for those. With
+  encryption on, search covers only each user's newest 2,000 messages.
 * Sandbox network access (`network: proxy`) filters by host name and port,
   not by URL path or content: an allowed host is fully usable, including for
   uploads. Allow only hosts you'd let the agent send workspace data to.

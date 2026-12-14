@@ -296,7 +296,7 @@
    "title": "Search",
    "blocks": [
     {
-     "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts and library files, newest first. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**."
+     "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts and library files, newest first. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**. If your administrator turned on encryption at rest, message text is searched in your newest 2,000 messages only."
     }
    ]
   },
@@ -659,19 +659,32 @@
    "title": "Running the server",
    "blocks": [
     {
-     "code": "export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)\nharness-server -config harness.yaml            # serve\nharness-server -config harness.yaml migrate    # run migrations and exit\nharness-server -config harness.yaml bootstrap -email you@example.com [-key-name NAME]"
+     "code": "export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)\nharness-server -config harness.yaml            # serve\nharness-server -config harness.yaml migrate    # run migrations and exit\nharness-server -config harness.yaml bootstrap -email you@example.com [-key-name NAME]\nharness-server -config harness.yaml reencrypt  # re-seal stored data with the current key"
     },
     {
      "ul": [
       "`-config` (default harness.yaml) and `-json-logs`.",
       "`egress-relay -listen :3128 -to <server>:3128` runs the TCP relay for `sandbox.network: proxy` on Docker; it needs no config file or secrets.",
       "`migrate` applies database migrations and exits. Migrations also run at start-up.",
+      "`reencrypt` re-seals stored conversation data and change baselines with the current encryption key: plaintext written before encryption was on, and data sealed with a previous key. Stop the servers first. It is safe to re-run, reports values no configured key can read, and is audited as `data.reencrypted`.",
       "`bootstrap` creates the first admin (or reuses an existing admin) and prints a 30-day API key. It refuses to promote an existing non-admin.",
       "`HARNESS_TOKEN_PEPPER` (or the variable named in `auth.token_pepper_env`) is required: tokens are stored as HMAC-SHA256 with this secret. Keep it stable; changing it invalidates every token."
      ]
     },
     {
      "p": "Several replicas can share one Postgres or MySQL database. Use the redis or database rate-limit backend so limits are shared. Each due schedule fires once across replicas."
+    },
+    {
+     "h": "Encryption at rest"
+    },
+    {
+     "p": "With `encryption.key_env` set, message content (including tool calls and output), session events, approval inputs, queued messages, compaction summaries and the change-tracking baselines (copies and file names) are stored with AES-256-GCM. Each value is bound to its row or path, so a ciphertext moved elsewhere is rejected. Data written earlier stays readable. Workspace files, the library, project instructions and memory, session titles, schedules and the audit log are not encrypted: keep those volumes and the database on encrypted storage. Losing the key loses the encrypted data, so back it up separately."
+    },
+    {
+     "p": "To rotate: add the current variable to `encryption.previous_key_envs`, put the new key in `encryption.key_env`, stop the servers, run `reencrypt`, then remove the old key. Old values can linger in free database pages and in backups: vacuum the database afterwards (`VACUUM` on SQLite and Postgres, `OPTIMIZE TABLE` on MySQL) and expire backups taken before encryption."
+    },
+    {
+     "p": "With encryption on, search decrypts each user's newest 2,000 messages on the server; older messages are not searched."
     },
     {
      "h": "Sandbox network access"
@@ -967,6 +980,14 @@
        [
         "sandbox.timeout",
         "Per-command timeout. Default 2m."
+       ],
+       [
+        "encryption.key_env",
+        "Environment variable with the 32-byte data key (64 hex characters or base64; `openssl rand -hex 32`). When set, conversation data and change baselines are encrypted at rest, and the server refuses to start if the variable is empty or invalid. Off when empty."
+       ],
+       [
+        "encryption.previous_key_envs",
+        "Environment variables with earlier keys, used only to read data sealed before a rotation. Remove them after `reencrypt` completes."
        ],
        [
         "sandbox.workspace_root",
@@ -1310,6 +1331,7 @@
       "Queued messages run as the session owner, with the owner's role, budget and concurrency limit, exactly like a message sent directly. A failed or stopped turn pauses the queue instead of continuing unattended.",
       "The plan is model output: it is validated (at most 50 steps of 300 bytes), shown as plain text, and never executed.",
       "With `sandbox.network: proxy`, sandboxes have no route out except the egress proxy, which accepts only signed per-command grants, never connects to private, loopback or metadata addresses, and lets projects narrow but never widen the host list. Allowed hosts are fully usable (uploads included), so allow only hosts you'd trust with workspace data.",
+      "With `encryption.key_env` set, conversation data and change baselines are encrypted at rest and bound to their row or path; startup fails rather than writing plaintext when the key is missing. Workspace files are not encrypted.",
       "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value."
      ]
     }
@@ -1333,6 +1355,7 @@
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
       "`user.create`, `user.update`",
+      "`data.reencrypted` (the `reencrypt` command finished; key id and counts)",
       "`mcp.server_connected` (an MCP server that was down at startup connected; lists the tools added)",
       "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
       "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive` (and `_failed` variants)"

@@ -27,6 +27,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
+| **Encryption at rest** | Optional AES-256-GCM encryption of messages, tool output, events, approvals, queued messages, summaries and change-tracking baselines (`encryption.key_env`), with key rotation and `harness-server reencrypt`. |
 | **Users** | OIDC SSO (Okta, Entra ID, Google, any OIDC IdP) with group→role mapping, API keys, admin/operator/viewer roles, and an audit log. |
 | **Scale** | Stateless replicas with SQLite, Postgres or MySQL. Session leases give one runner per session across the cluster, and events stream over SSE from any replica. |
 
@@ -165,6 +166,25 @@ access. Projects can narrow the list or turn network access off. Setup:
   `sandbox.egress.proxy_address: egress-relay:3128`.
 * **Kubernetes:** apply `deploy/kubernetes/sandbox-egress.yaml` and set
   `proxy_address` to the `harness-egress` Service.
+
+## Encryption at rest
+
+Set `encryption.key_env` to the name of an environment variable holding a
+32-byte key (`openssl rand -hex 32`). Messages, tool output, events, approval
+inputs, queued messages, compaction summaries and change-tracking baselines
+are then stored encrypted (AES-256-GCM), each bound to its row or path.
+Existing plaintext stays readable. To rotate, list the old variable under
+`previous_key_envs`, set the new key, stop the servers and run:
+
+```bash
+./bin/harness-server -config harness.yaml reencrypt
+```
+
+Afterwards, vacuum the database: old values can linger in free pages and in
+earlier backups. Workspace files, the library, project instructions and memory, session
+titles and the audit log are not encrypted: keep those volumes and the
+database on encrypted storage too. With encryption on, search covers each
+user's newest 2,000 messages. See [docs/SECURITY.md](docs/SECURITY.md#encryption-at-rest).
 
 ## Streaming and prompt caching
 

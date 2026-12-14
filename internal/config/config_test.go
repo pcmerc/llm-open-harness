@@ -77,6 +77,8 @@ func TestEnvFieldRejectsPastedSecret(t *testing.T) {
 		"pepper":   "auth: {token_pepper_env: '" + secret + "'}\n",
 		"redis":    "rate_limit: {backend: redis, redis_url_env: '" + secret + "'}\n",
 		"oidc":     "server: {public_url: https://x}\nauth: {oidc: [{name: a, issuer: 'https://idp', client_id: c, client_secret_env: '" + secret + "'}]}\n",
+		"data key": "encryption: {key_env: '" + secret + "'}\n",
+		"old key":  "encryption: {key_env: K, previous_key_envs: ['" + secret + "']}\n",
 	}
 	for name, y := range cases {
 		_, err := Parse([]byte(y))
@@ -110,6 +112,47 @@ func TestModelEfforts(t *testing.T) {
 	for name, y := range bad {
 		if _, err := Parse([]byte(prov + y)); err == nil {
 			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+func TestEncryptionConfig(t *testing.T) {
+	bad := map[string]string{
+		"previous without key": "encryption: {previous_key_envs: [OLD]}\n",
+		"repeat current":       "encryption: {key_env: K, previous_key_envs: [K]}\n",
+		"repeat previous":      "encryption: {key_env: K, previous_key_envs: [A, A]}\n",
+		"empty previous":       "encryption: {key_env: K, previous_key_envs: ['']}\n",
+	}
+	for name, y := range bad {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+
+	off := Encryption{}
+	if k, err := off.Keyring(); k != nil || err != nil {
+		t.Fatalf("off: %v %v", k, err)
+	}
+	const hexKey = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	t.Setenv("TEST_DATA_KEY", hexKey)
+	t.Setenv("TEST_OLD_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=") // same bytes, base64
+	t.Setenv("TEST_BAD_KEY", "not-a-key-Zx9Q")
+	e := Encryption{KeyEnv: "TEST_DATA_KEY", PreviousKeyEnvs: []string{"TEST_OLD_KEY"}}
+	if k, err := e.Keyring(); err != nil || k == nil || k.KeyID() == "" {
+		t.Fatalf("valid keys: %v %v", k, err)
+	}
+	for name, e := range map[string]Encryption{
+		"unset":        {KeyEnv: "TEST_UNSET_KEY"},
+		"malformed":    {KeyEnv: "TEST_BAD_KEY"},
+		"bad previous": {KeyEnv: "TEST_DATA_KEY", PreviousKeyEnvs: []string{"TEST_BAD_KEY"}},
+	} {
+		_, err := e.Keyring()
+		if err == nil {
+			t.Errorf("%s: expected error", name)
+			continue
+		}
+		if strings.Contains(err.Error(), "Zx9Q") || strings.Contains(err.Error(), hexKey) {
+			t.Errorf("%s: error echoes the key: %v", name, err)
 		}
 	}
 }

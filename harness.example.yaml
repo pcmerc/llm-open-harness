@@ -163,6 +163,15 @@ mcp_servers: []
 #    trust_annotations: false              # true = honour the server's readOnlyHint
 #    required: false                       # true = refuse to start if unreachable (false: retry in the background)
 
+# Encryption at rest for conversation data and change-tracking baselines
+# (not workspace or library files: keep those volumes encrypted). Off unless
+# key_env is set; generate a key with: openssl rand -hex 32. To rotate, move
+# the old variable to previous_key_envs, set the new one and run
+# `harness-server reencrypt` with the servers stopped.
+encryption:
+  key_env: ""                   # e.g. HARNESS_DATA_KEY
+  previous_key_envs: []         # e.g. [HARNESS_DATA_KEY_OLD]
+
 # Your library: private saved prompts and files per user.
 library:
   root: ./library               # files are stored under <root>/<user id>

@@ -18,6 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/pcmerc/llm-open-harness/internal/egress"
+	"github.com/pcmerc/llm-open-harness/internal/seal"
 )
 
 type Config struct {
@@ -39,6 +40,52 @@ type Config struct {
 	// Templates are starter tasks shown in Explore, in addition to the
 	// built-in ones.
 	Templates []Template `yaml:"templates"`
+	// Encryption encrypts conversation data and workspace baselines at
+	// rest. Off unless key_env is set.
+	Encryption Encryption `yaml:"encryption"`
+}
+
+// Encryption names the env vars holding data-encryption keys (32 bytes,
+// as 64 hex characters or base64). New data is sealed with key_env;
+// previous_key_envs are only used to read data sealed before a rotation.
+type Encryption struct {
+	KeyEnv          string   `yaml:"key_env"`
+	PreviousKeyEnvs []string `yaml:"previous_key_envs"`
+}
+
+// Enabled reports whether encryption at rest is configured.
+func (e Encryption) Enabled() bool { return e.KeyEnv != "" }
+
+// Keyring loads the keys from the environment. It returns nil, nil when
+// encryption is off. Errors name the env var, never its value.
+func (e Encryption) Keyring() (*seal.Keyring, error) {
+	if !e.Enabled() {
+		return nil, nil
+	}
+	load := func(name string) ([]byte, error) {
+		v := os.Getenv(name)
+		if v == "" {
+			return nil, fmt.Errorf("config: encryption key env var %s is not set", name)
+		}
+		k, err := seal.ParseKey(v)
+		if err != nil {
+			return nil, fmt.Errorf("config: env var %s: %w", name, err)
+		}
+		return k, nil
+	}
+	cur, err := load(e.KeyEnv)
+	if err != nil {
+		return nil, err
+	}
+	var prev [][]byte
+	for _, n := range e.PreviousKeyEnvs {
+		k, err := load(n)
+		if err != nil {
+			return nil, err
+		}
+		prev = append(prev, k)
+	}
+	return seal.New(cur, prev...)
 }
 
 // Library stores users' saved prompts and files.
@@ -652,6 +699,27 @@ func (c *Config) validateEnvNames() error {
 	for i, o := range c.Auth.OIDC {
 		if err := check(fmt.Sprintf("auth.oidc[%d].client_secret_env", i), o.ClientSecretEnv); err != nil {
 			return err
+		}
+	}
+	if err := check("encryption.key_env", c.Encryption.KeyEnv); err != nil {
+		return err
+	}
+	e := c.Encryption
+	if len(e.PreviousKeyEnvs) > 0 && e.KeyEnv == "" {
+		return fmt.Errorf("config: encryption.previous_key_envs requires encryption.key_env")
+	}
+	if len(e.PreviousKeyEnvs) > 16 {
+		return fmt.Errorf("config: encryption.previous_key_envs allows at most 16 entries")
+	}
+	for i, n := range e.PreviousKeyEnvs {
+		if n == "" {
+			return fmt.Errorf("config: encryption.previous_key_envs[%d] is empty", i)
+		}
+		if err := check(fmt.Sprintf("encryption.previous_key_envs[%d]", i), n); err != nil {
+			return err
+		}
+		if n == e.KeyEnv || slices.Contains(e.PreviousKeyEnvs[:i], n) {
+			return fmt.Errorf("config: encryption.previous_key_envs[%d] repeats %s", i, n)
 		}
 	}
 	return nil
