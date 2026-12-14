@@ -260,7 +260,10 @@ Firecracker executor if that last one matters to you.
   can be replayed, but are stripped from `GET /v1/sessions/{id}/messages` and
   from events: owners and guests never receive them. They are opaque to the
   harness (encrypted or summarized by the provider) and are only ever sent
-  back to the same provider format that produced them.
+  back to the same provider format that produced them (Anthropic Messages
+  `thinking` blocks to `anthropic`/`vertex-claude`, Converse
+  `reasoningContent` to `bedrock`). On Bedrock only signed or redacted
+  reasoning is kept; unsigned reasoning is dropped rather than stored.
 
 ### Change tracking
 * Baselines are stored under `<workspace_root>/.baselines/<session id>`,

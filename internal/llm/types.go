@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -36,6 +38,10 @@ const (
 // ReasoningAnthropic marks reasoning in the Messages API format, as returned
 // by the Claude API and Vertex AI. Other adapters don't send it.
 const ReasoningAnthropic = "anthropic"
+
+// ReasoningBedrock marks a Bedrock Converse reasoningContent value (Claude
+// on Bedrock): signed reasoning text or redacted content.
+const ReasoningBedrock = "bedrock-converse"
 
 // ContentBlock is one part of a message.
 type ContentBlock struct {
@@ -126,6 +132,33 @@ func HasReasoning(msgs []Message) bool {
 		}
 	}
 	return false
+}
+
+// ReasoningRejected reports a provider refusing a replayed reasoning block,
+// e.g. "Invalid `signature` in `thinking` block": the history it was bound
+// to changed, or it came from another account. Such a 400 comes before any
+// output, so retrying is safe.
+func ReasoningRejected(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.StatusCode != 400 {
+		return false
+	}
+	m := strings.ToLower(ae.Message)
+	return (strings.Contains(m, "thinking") || strings.Contains(m, "reasoning")) && strings.Contains(m, "signature")
+}
+
+// RecoverReasoning runs call, and if the provider rejects a replayed
+// reasoning block, retries once without any reasoning blocks: the documented
+// recovery, where the turn proceeds without the earlier reasoning. The agent
+// avoids the edits that cause it, so this is a safety net.
+func RecoverReasoning(provider string, req Request, call func(Request) (*Response, error)) (*Response, error) {
+	resp, err := call(req)
+	if err == nil || !ReasoningRejected(err) || !HasReasoning(req.Messages) {
+		return resp, err
+	}
+	slog.Warn("provider rejected replayed reasoning blocks; retrying without them", "provider", provider)
+	req.Messages = StripReasoning(req.Messages)
+	return call(req)
 }
 
 // ToolSpec describes a tool to the model. InputSchema is JSON Schema.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/anthropic"
+	"github.com/pcmerc/llm-open-harness/internal/llm/bedrock"
 )
 
 // sameJSON compares two JSON documents by value.
@@ -219,5 +220,74 @@ func TestAnthropicThinkingRecovery(t *testing.T) {
 		if c.wantOK && lastHadThinking {
 			t.Errorf("%s: retry still carried thinking", c.name)
 		}
+	}
+}
+
+const bedrockSigned = `{"reasoningText":{"text":"","signature":"c2lnLWI="}}`
+const bedrockRedacted = `{"redactedContent":"ZW5jLWI="}`
+
+// TestBedrockReasoningRoundTrip: Claude's signed and redacted reasoning on
+// Bedrock is kept and replayed unchanged; unsigned reasoning (other model
+// families) is not kept; a rejected block is retried once without reasoning.
+func TestBedrockReasoningRoundTrip(t *testing.T) {
+	var bodies []string
+	reject := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		if reject && strings.Contains(string(b), "reasoningContent") {
+			w.WriteHeader(400)
+			_, _ = io.WriteString(w, `{"message":"messages.1.content.0: Invalid `+"`signature`"+` in `+"`thinking`"+` block"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"output":{"message":{"role":"assistant","content":[`+
+			`{"reasoningContent":`+bedrockSigned+`},{"reasoningContent":`+bedrockRedacted+`},`+
+			`{"reasoningContent":{"reasoningText":{"text":"unsigned"}}},{"text":"ok"}]}},"stopReason":"end_turn","usage":{"inputTokens":1,"outputTokens":1}}`)
+	}))
+	t.Cleanup(srv.Close)
+	p, err := bedrock.New("b", bedrock.Options{Region: "us-east-1", Endpoint: srv.URL, BearerToken: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := p.Complete(context.Background(), conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := r.Message.Content
+	if len(c) != 3 || c[0].ReasoningFormat != llm.ReasoningBedrock || c[2].Text != "ok" {
+		t.Fatalf("content: %+v", c)
+	}
+	if !sameJSON(t, c[0].ReasoningRaw, []byte(bedrockSigned)) || !sameJSON(t, c[1].ReasoningRaw, []byte(bedrockRedacted)) {
+		t.Fatalf("raw changed: %s %s", c[0].ReasoningRaw, c[1].ReasoningRaw)
+	}
+
+	next := conv
+	next.Messages = append(append([]llm.Message{}, conv.Messages...), r.Message,
+		llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockReasoning, ReasoningFormat: llm.ReasoningAnthropic, ReasoningRaw: json.RawMessage(thinkingBlock)}, {Type: llm.BlockText, Text: "x"}}},
+		llm.TextMessage(llm.RoleUser, "go on"))
+	if _, err := p.Complete(context.Background(), next); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Messages []struct {
+			Content []map[string]json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	_ = json.Unmarshal([]byte(bodies[1]), &body)
+	asst := body.Messages[3].Content
+	if len(asst) != 3 || !sameJSON(t, asst[0]["reasoningContent"], []byte(bedrockSigned)) || !sameJSON(t, asst[1]["reasoningContent"], []byte(bedrockRedacted)) {
+		t.Fatalf("replayed assistant turn: %s", bodies[1])
+	}
+	if strings.Contains(bodies[1], `"thinking"`) {
+		t.Fatal("Messages API reasoning sent to Bedrock")
+	}
+
+	reject = true
+	n := len(bodies)
+	if _, err := p.Complete(context.Background(), next); err != nil {
+		t.Fatalf("recovery: %v", err)
+	}
+	if len(bodies) != n+2 || strings.Contains(bodies[n+1], "reasoningContent") {
+		t.Fatalf("expected one retry without reasoning: %d calls", len(bodies)-n)
 	}
 }
