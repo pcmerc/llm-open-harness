@@ -141,6 +141,7 @@ let editingNav = false;
 let recentsCache = [];
 let sharedCache = [];
 let chatsCache = [];
+let sharedChatsCache = [];
 
 // chatMenu is the ⋯ menu on a chat row.
 function chatMenu(anchor, c) {
@@ -181,6 +182,25 @@ function chatRecents(cur) {
       more));
   }
   if (!chatsCache.length) list.append(el("p", { class: "muted sm", text: "No chats yet." }));
+  if (sharedChatsCache.length) {
+    list.append(el("div", { class: "side-label sub" }, el("span", { text: "Shared with you" })));
+    for (const c of sharedChatsCache.slice(0, 10)) {
+      const active = cur.split("?")[0] === `#/chat/c/${seg(c.id)}`;
+      const more = el("button", { type: "button", class: "icon-btn sm recent-more", title: "Chat options", "aria-label": `Options for ${c.title || "New chat"}`, "aria-haspopup": "menu" }, icon("more"));
+      more.addEventListener("click", (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
+        menu(more, [{ label: "Open", icon: "chat", onclick: () => go(`#/chat/c/${seg(c.id)}`) }, "-",
+          { label: "Leave shared chat", icon: "logout", danger: true, onclick: async () => {
+            try { await api("DELETE", `/v1/chats/${seg(c.id)}/shares/${seg(state.me.user.id)}`); toast("Removed from your list"); refreshRecents(); } catch (e) { toast(errorText(e), "error"); }
+          } }]);
+      });
+      list.append(el("div", { class: `recent ${active ? "active" : ""}` },
+        el("a", { href: `#/chat/c/${seg(c.id)}`, class: "recent-link", title: c.title || "New chat" },
+          el("span", { class: "recent-title", text: c.title || "New chat" }),
+          el("span", { class: "recent-shared", title: "Shared with you (read-only)" }, icon("users"))),
+        more));
+    }
+  }
   return recents;
 }
 
@@ -323,8 +343,9 @@ export function renderSidebar() {
 
 export async function refreshRecents() {
   try {
-    [recentsCache, sharedCache, chatsCache] = await Promise.all([api("GET", "/v1/sessions?limit=30"), api("GET", "/v1/sessions?scope=shared&limit=20"),
-      chatOn() ? api("GET", "/v1/chats?limit=30") : Promise.resolve([])]);
+    [recentsCache, sharedCache, chatsCache, sharedChatsCache] = await Promise.all([api("GET", "/v1/sessions?limit=30"), api("GET", "/v1/sessions?scope=shared&limit=20"),
+      chatOn() ? api("GET", "/v1/chats?limit=30") : Promise.resolve([]),
+      chatOn() ? api("GET", "/v1/chats?scope=shared&limit=20") : Promise.resolve([])]);
   } catch (_) { return; }
   renderSidebar();
 }

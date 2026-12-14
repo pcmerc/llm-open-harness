@@ -365,6 +365,14 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * **Owner only.** Chats, their attachments, chat projects, knowledge files and
   memories belong to one user; everyone else, admins included, gets 404.
   Message content, attachments and knowledge files are sealed at rest.
+* **Read-only chat shares.** The owner (and only the owner) can share a chat
+  with named, active users. They can read its messages (every branch) and
+  download attachments bound to its messages; every write route, the
+  branch selector, the share list and unsent uploads stay 404 for them.
+  Administrators get no access of their own. Shares are audited
+  (`chat.share`, `chat.unshare`), capped at 50 per chat and removed with
+  the chat. Search only ever covers the caller's own chats, including for
+  administrators searching every user's sessions.
 * **Rendering.** Model answers are Markdown rendered by building DOM nodes
   with `textContent`; no model text is ever parsed as HTML. Images in answers
   become links and are never loaded (no tracking pixels or data exfiltration

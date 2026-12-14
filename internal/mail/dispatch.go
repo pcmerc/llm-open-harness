@@ -43,6 +43,9 @@ func Compose(base, kind, ref string) (subject, body string, ok bool) {
 	case store.MailShare:
 		return "A session was shared with you",
 			"Someone shared a session with you. You can read it but not change it.\n\nOpen it:\n" + session + settings, true
+	case store.MailChatShare:
+		return "A chat was shared with you",
+			"Someone shared a chat with you. You can read it but not change it.\n\nOpen it:\n" + ui + "#/chat/c/" + url.PathEscape(ref) + settings, true
 	}
 	return "", "", false
 }

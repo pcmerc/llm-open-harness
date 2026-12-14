@@ -112,6 +112,10 @@ func (s *Store) SetChatLeaf(ctx context.Context, chatID, leafID string) error {
 
 // DeleteChat removes a chat with its messages and attachments.
 func (s *Store) DeleteChat(ctx context.Context, id string) error {
+	// MySQL ignores inline REFERENCES, so shares go explicitly.
+	if _, err := s.exec(ctx, `DELETE FROM chat_shares WHERE chat_id=?`, id); err != nil {
+		return err
+	}
 	if _, err := s.exec(ctx, `DELETE FROM chat_attachments WHERE chat_id=?`, id); err != nil {
 		return err
 	}

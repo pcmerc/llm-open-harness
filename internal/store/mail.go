@@ -12,11 +12,12 @@ const (
 	MailApproval       = "approval"
 	MailScheduleFailed = "schedule_failed"
 	MailShare          = "share"
+	MailChatShare      = "chat_share"
 )
 
 // MailOptional lists the kinds a user can turn off. Invitations go to
 // people who have not signed in yet, so they have no preferences.
-var MailOptional = []string{MailApproval, MailScheduleFailed, MailShare}
+var MailOptional = []string{MailApproval, MailScheduleFailed, MailShare, MailChatShare}
 
 // Mail outbox statuses.
 const (
@@ -231,6 +232,8 @@ func (s *Store) MailRelevant(ctx context.Context, m OutboxMail) (bool, error) {
 		q = `SELECT COUNT(*) FROM approvals a JOIN sessions s ON s.id = a.session_id WHERE a.session_id=? AND s.user_id=? AND a.status='pending'`
 	case MailShare:
 		q = `SELECT COUNT(*) FROM session_shares WHERE session_id=? AND user_id=?`
+	case MailChatShare:
+		q = `SELECT COUNT(*) FROM chat_shares WHERE chat_id=? AND user_id=?`
 	case MailScheduleFailed:
 		q = `SELECT COUNT(*) FROM schedules WHERE id=? AND user_id=? AND last_status IN ('failed', 'disabled')`
 	case MailInvite:

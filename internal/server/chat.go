@@ -120,7 +120,13 @@ func (s *Server) listChats(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > maxChatsListed {
 		limit = maxChatsListed
 	}
-	chats, err := s.Store.ListChats(r.Context(), principal(r).User.ID, r.URL.Query().Get("project_id"), limit)
+	var chats []*store.Chat
+	var err error
+	if r.URL.Query().Get("scope") == "shared" {
+		chats, err = s.Store.ListChatsSharedWith(r.Context(), principal(r).User.ID, limit)
+	} else {
+		chats, err = s.Store.ListChats(r.Context(), principal(r).User.ID, r.URL.Query().Get("project_id"), limit)
+	}
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -200,7 +206,7 @@ func (s *Server) chatDetail(ctx context.Context, c *store.Chat) (map[string]any,
 }
 
 func (s *Server) getChat(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.loadChat(w, r)
+	c, access, ok := s.loadReadableChat(w, r)
 	if !ok {
 		return
 	}
@@ -208,6 +214,13 @@ func (s *Server) getChat(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.internal(w, r, err)
 		return
+	}
+	out["access"] = access
+	if access == accessShared {
+		// Who shared it: their name, or email when they have none.
+		if u, err := s.Store.GetUser(r.Context(), c.UserID); err == nil {
+			out["owner"] = map[string]string{"name": u.Name, "email": u.Email}
+		}
 	}
 	writeJSON(w, 200, out)
 }
@@ -650,14 +663,21 @@ func (s *Server) uploadChatAttachment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, attachmentInfo(a))
 }
 
-func (s *Server) loadChatAttachment(w http.ResponseWriter, r *http.Request) (*store.ChatAttachment, bool) {
-	return owned(s, w, r, "attachment", "", func(id string) (*store.ChatAttachment, error) { return s.Store.GetChatAttachment(r.Context(), id) },
-		func(a *store.ChatAttachment) string { return a.UserID })
-}
-
 func (s *Server) downloadChatAttachment(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.loadChatAttachment(w, r)
+	a, err := s.Store.GetChatAttachment(r.Context(), r.PathValue("id"))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.internal(w, r, err)
+		return
+	}
+	ok := false
+	if err == nil {
+		if ok, err = s.chatAttachmentReadable(r, a); err != nil {
+			s.internal(w, r, err)
+			return
+		}
+	}
 	if !ok {
+		writeErr(w, 404, "attachment not found")
 		return
 	}
 	// Pictures show inline; everything else downloads, and documents that a
@@ -1040,6 +1060,9 @@ func (s *Server) chatRoutes(a func(m, p string, perm auth.Permission, h http.Han
 		a("POST", "/v1/chats/{id}/regenerate", auth.PermSessionRunOwn, s.regenerateChat),
 		a("POST", "/v1/chats/{id}/leaf", auth.PermSessionReadOwn, s.setChatLeaf),
 		a("POST", "/v1/chats/{id}/stop", auth.PermSessionRunOwn, s.stopChat),
+		a("GET", "/v1/chats/{id}/shares", auth.PermSessionReadOwn, s.listChatShares),
+		a("POST", "/v1/chats/{id}/shares", auth.PermSessionRunOwn, s.addChatShare),
+		a("DELETE", "/v1/chats/{id}/shares/{user_id}", auth.PermSessionReadOwn, s.removeChatShare),
 		a("POST", "/v1/chat/attachments", auth.PermSessionRunOwn, s.uploadChatAttachment),
 		a("GET", "/v1/chat/attachments/{id}", auth.PermSessionReadOwn, s.downloadChatAttachment),
 		a("DELETE", "/v1/chat/attachments/{id}", auth.PermSessionRunOwn, s.deleteChatAttachment),

@@ -623,7 +623,9 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
 
 // ---------- share dialog ----------
 
-async function shareDialog(base) {
+// shareDialog manages read-only shares of a session or a chat (base is its
+// API path). opts.title and opts.text describe what people get.
+export async function shareDialog(base, opts = {}) {
   const list = el("ul", { class: "share-list" });
   async function load() {
     let sh;
@@ -638,8 +640,8 @@ async function shareDialog(base) {
       } }))));
   }
   load();
-  await modal("Share session", () => el("div", {},
-    el("p", { class: "muted", text: "People you add can read this session: the transcript, plan, changes and outputs. They can't send messages, approve tool calls, change settings, see your private instructions or download workspace files." }),
+  await modal(opts.title || "Share session", () => el("div", {},
+    el("p", { class: "muted", text: opts.text || "People you add can read this session: the transcript, plan, changes and outputs. They can't send messages, approve tool calls, change settings, see your private instructions or download workspace files." }),
     form({ class: "share-form" }, async (f) => {
       try { await api("POST", `${base}/shares`, { email: f.elements.email.value }); f.reset(); load(); toast("Shared"); }
       catch (e) { toast(errorText(e), "error"); }

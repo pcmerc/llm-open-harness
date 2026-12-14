@@ -337,6 +337,16 @@ var migrations = []string{
 	);
 	CREATE INDEX skills_user ON skills(user_id);
 	CREATE INDEX skills_shared ON skills(shared)`,
+	// 12: read-only chat sharing. The owner shares a chat with named users;
+	// nobody else, administrators included, can read it.
+	`CREATE TABLE chat_shares (
+		chat_id {{ID}} NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		user_id {{ID}} NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created_by {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (chat_id, user_id)
+	);
+	CREATE INDEX chat_shares_user ON chat_shares(user_id, created_at)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

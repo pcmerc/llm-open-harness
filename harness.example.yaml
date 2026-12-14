@@ -208,7 +208,7 @@ mail:
   # username: harness@example.com
   # password_env: SMTP_PASSWORD # required with username; sent only over TLS
   # from: "LLM Open Harness <harness@example.com>"
-  # events: [invite, approval, schedule_failed, share]
+  # events: [invite, approval, schedule_failed, share, chat_share]
   # max_per_user_hour: 20
 
 # Your library: private saved prompts and files per user.

@@ -428,7 +428,13 @@
    "title": "Chats list",
    "blocks": [
     {
-     "p": "**Chats** in the Chat sidebar lists all your chats, newest first, with their project and when the last message was written. Type in the search box to filter by title. A blue dot means an answer is being written. The sidebar also shows your recent chats; hover one and use its ⋯ menu to rename or delete it."
+     "p": "**Chats** in the Chat sidebar lists all your chats, newest first, with their project and when the last message was written. Type in the search box to filter by title; with two or more characters, matches in the text of your messages and answers (every version) are listed below under **In messages**, and opening one shows the version that holds it. A blue dot means an answer is being written. The sidebar also shows your recent chats; hover one and use its ⋯ menu to rename or delete it."
+    },
+    {
+     "p": "**Sharing a chat.** Click **Share** at the top right of a chat (or **Share** in its ⋯ menu), enter the email address of another user on this server and click **Share**. They find it under **Shared with you** in their Chat sidebar. Sharing is read-only: they can read every version of the messages, download the files attached to them and see the pages, searches and memories the chat used, but they can't write in it, regenerate, edit, rename or delete it, and they can't see your other chats, your projects or your memory. Switching versions with ‹ › only changes what they see, never your chat."
+    },
+    {
+     "p": "The Share dialog lists everyone with access; click **Remove** to revoke it at once. Someone you shared with can drop the chat from their list with **Leave shared chat**. A chat can be shared with up to 50 people. Nobody else can read your chats, administrators included. Sharing and revoking are recorded in the audit log, and deleting a chat removes its shares."
     }
    ]
   },
@@ -481,7 +487,7 @@
    "title": "Search",
    "blocks": [
     {
-     "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts and library files, newest first. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**. If your administrator turned on encryption at rest, only your newest 2,000 sessions, messages, projects and library items are searched."
+     "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts, library files, chats and chat messages, newest first. Chat messages match what you and the model wrote (every version), not the text of pages or search results the chat read; opening one shows the version that holds it. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**, which never includes other people's chats. If your administrator turned on encryption at rest, only your newest 2,000 sessions, messages, projects, library items, chats and chat messages are searched."
     }
    ]
   },
@@ -686,12 +692,16 @@
        [
         "Someone shared a session with me",
         "Another user shared a session with you."
+       ],
+       [
+        "Someone shared a chat with me",
+        "Another user shared a chat with you."
        ]
       ]
      }
     },
     {
-     "p": "Emails only say what happened and link back to the harness. They never contain prompts, messages, file contents, session or schedule names, or error details. Nothing is sent if the approval was already decided, the share was removed or your account is disabled by the time the email is due. You may also get one invitation email when an administrator adds you."
+     "p": "Emails only say what happened and link back to the harness. They never contain prompts, messages, file contents, session, chat or schedule names, or error details. Nothing is sent if the approval was already decided, the share was removed or your account is disabled by the time the email is due. You may also get one invitation email when an administrator adds you."
     }
    ]
   },
@@ -1596,7 +1606,7 @@
        ],
        [
         "mail.events",
-        "Which emails the server sends: invite, approval, schedule_failed, share. Default all."
+        "Which emails the server sends: invite, approval, schedule_failed, share, chat_share. Default all."
        ],
        [
         "mail.max_per_user_hour",
@@ -2015,6 +2025,7 @@
       "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
       "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive`, `workspace.upload_archive_failed`, `workspace.download_archive_failed`",
       "`chat.delete` (a chat and its messages were deleted)",
+      "`chat.share`, `chat.unshare` (a chat was shared read-only with a user, or a share was revoked; the user and, on share, their email)",
       "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, `search` when it was a search result read for a model without tools, otherwise the model's web_fetch tool; and whether it worked)",
       "`chat.web_search` (Chat searched the web: the provider, whether it worked, the number of results and `by`: `model` for the web_search tool or `auto` when the app searched for a model without tools; never the query or results)",
       "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
@@ -2088,7 +2099,7 @@
        ],
        [
         "PUT /v1/me/notifications",
-        "Turn notification emails on or off, e.g. `{\"approval\": false}`. Kinds: approval, schedule_failed, share. Audited as `notifications.update`."
+        "Turn notification emails on or off, e.g. `{\"approval\": false}`. Kinds: approval, schedule_failed, share, chat_share. Audited as `notifications.update`."
        ],
        [
         "GET /v1/models",
@@ -2108,7 +2119,7 @@
        ],
        [
         "GET /v1/search",
-        "Search sessions, messages, projects and library (?q=, 2–200 chars; ?all=true for admins)."
+        "Search sessions, messages, projects, library and your own chats (?q=, 2–200 chars; ?all=true for admins, which never includes other users' chats; ?scope=chats for chats only). Hits have `kind` session, message, project, prompt, file, chat or chat_message; chat hits carry `chat_id`."
        ],
        [
         "GET /v1/plugins",
@@ -2256,7 +2267,7 @@
        ],
        [
         "GET /v1/chats",
-        "Your chats, most recently active first. `?project_id=` lists one Chat project's chats; `?limit=` (max 500). Chats are private: other users, administrators included, can't list or read them."
+        "Your chats, most recently active first. `?project_id=` lists one Chat project's chats; `?scope=shared` lists chats others shared with you; `?limit=` (max 500). Chats are private: other users, administrators included, can't list or read them unless the owner shares them."
        ],
        [
         "POST /v1/chats",
@@ -2264,7 +2275,7 @@
        ],
        [
         "GET /v1/chats/{id}",
-        "A chat and all its messages, every branch (`parent_id` links them; `chat.current_leaf` is the branch shown). Each message has `parts` (text, thinking, tool calls with status `done`, `error`, `running` or `blocked`) and `attachments`. While `chat.running` is true the answer is still being written and is saved about every second."
+        "A chat and all its messages, every branch (`parent_id` links them; `chat.current_leaf` is the branch shown). Each message has `parts` (text, thinking, tool calls with status `done`, `error`, `running` or `blocked`) and `attachments`. While `chat.running` is true the answer is still being written and is saved about every second. The response's `access` is `owner` or `shared`; shared readers also get `owner` (name and email) and can only read: every other chat route answers 404."
        ],
        [
         "PATCH /v1/chats/{id}",
@@ -2291,12 +2302,24 @@
         "Stop the answer being written. What was written so far is kept, with status `stopped`."
        ],
        [
+        "GET /v1/chats/{id}/shares",
+        "Who your chat is shared with (owner only)."
+       ],
+       [
+        "POST /v1/chats/{id}/shares",
+        "Share your chat read-only with another active user: `{email}`. Sharing twice is a no-op; at most 50 people (409). Audited as `chat.share`; the user may get a `chat_share` email."
+       ],
+       [
+        "DELETE /v1/chats/{id}/shares/{user_id}",
+        "Revoke a share. The owner can remove anyone; a shared user can remove themselves (Leave shared chat). Audited as `chat.unshare`."
+       ],
+       [
         "POST /v1/chat/attachments",
         "Upload a file to attach to a Chat message (body: the file, `?name=`). The type is read from the bytes: PNG, JPEG, GIF, WebP or PDF; others get 415. Limited by `chat.attachments.max_bytes`; at most 50 unsent uploads per user, and unsent uploads are deleted after a day."
        ],
        [
         "GET /v1/chat/attachments/{id}",
-        "Download one of your attachments (images inline, PDFs as a download, sandboxed)."
+        "Download one of your attachments, or one in a chat shared with you (images inline, PDFs as a download, sandboxed). Unsent uploads are only ever their uploader's."
        ],
        [
         "DELETE /v1/chat/attachments/{id}",
