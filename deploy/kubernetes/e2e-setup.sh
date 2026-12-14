@@ -71,13 +71,16 @@ PROBE
 }
 blocked=""
 for _ in $(seq 1 12); do
-  if [ "$(probe)" = BLOCKED ]; then blocked=1; break; fi
+  r="$(probe || true)"
+  echo "network probe: ${r:-no result}" >&2
+  if [ "$r" = BLOCKED ]; then blocked=1; break; fi
   sleep 5
 done
 kubectl -n harness-sandbox delete pod netprobe --ignore-not-found >&2
 if [ -z "$blocked" ]; then
   echo "the cluster's CNI does not enforce the default-deny NetworkPolicy" >&2
-  kubectl -n kube-system logs ds/kindnet --tail=80 >&2 || true
+  kubectl -n kube-system logs ds/kube-network-policies --tail=100 >&2 || true
+  docker exec "$CLUSTER-control-plane" sh -c 'grep -E "nfnetlink_queue|nf_tables" /proc/modules; nft list tables' >&2 || true
   exit 1
 fi
 
