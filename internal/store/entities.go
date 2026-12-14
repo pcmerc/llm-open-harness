@@ -330,6 +330,9 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 			return err
 		}
 	}
+	if err := s.DeleteTeamShares(ctx, ShareSession, id); err != nil {
+		return err
+	}
 	return affected(s.exec(ctx, `DELETE FROM sessions WHERE id=?`, id))
 }
 

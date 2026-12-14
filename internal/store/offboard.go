@@ -91,6 +91,9 @@ func (s *Store) DeleteUser(ctx context.Context, id, keepSharedFor string) ([]str
 		}
 	}
 	for _, q := range []string{
+		`DELETE FROM team_shares WHERE kind='` + ShareChatProject + `' AND item_id IN (SELECT id FROM chat_projects WHERE user_id=?)`,
+		`DELETE FROM team_shares WHERE kind='` + ShareSkill + `' AND item_id IN (SELECT id FROM skills WHERE user_id=?)`,
+		`DELETE FROM team_members WHERE user_id=?`,
 		`DELETE FROM chat_project_files WHERE user_id=?`,
 		`DELETE FROM chat_projects WHERE user_id=?`,
 		`DELETE FROM chat_attachments WHERE user_id=?`,

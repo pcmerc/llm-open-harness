@@ -72,8 +72,17 @@ func (s *Store) ListShares(ctx context.Context, sessionID string) ([]Share, erro
 	return out, rows.Err()
 }
 
-// IsSharedWith reports whether sessionID is shared with userID.
+// IsSharedWith reports whether sessionID is shared with userID, by name
+// or through a team they are in.
 func (s *Store) IsSharedWith(ctx context.Context, sessionID, userID string) (bool, error) {
+	if ok, err := s.IsSharedWithUser(ctx, sessionID, userID); ok || err != nil {
+		return ok, err
+	}
+	return s.IsTeamShared(ctx, ShareSession, sessionID, userID)
+}
+
+// IsSharedWithUser reports whether sessionID is shared with userID by name.
+func (s *Store) IsSharedWithUser(ctx context.Context, sessionID, userID string) (bool, error) {
 	var one int
 	err := s.queryRow(ctx, `SELECT 1 FROM session_shares WHERE session_id=? AND user_id=?`, sessionID, userID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -82,15 +91,16 @@ func (s *Store) IsSharedWith(ctx context.Context, sessionID, userID string) (boo
 	return err == nil, err
 }
 
-// ListSharedWith lists sessions other users have shared with userID, newest
-// activity first.
+// ListSharedWith lists sessions other users have shared with userID, by
+// name or with one of their teams, newest activity first.
 func (s *Store) ListSharedWith(ctx context.Context, userID string, limit int) ([]*Session, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	rows, err := s.query(ctx, `SELECT `+prefixed("s.", sessionCols)+` FROM sessions s
-		JOIN session_shares sh ON sh.session_id = s.id
-		WHERE sh.user_id=? ORDER BY s.updated_at DESC LIMIT ?`, userID, limit)
+		WHERE s.user_id<>? AND (EXISTS (SELECT 1 FROM session_shares sh WHERE sh.session_id = s.id AND sh.user_id=?)
+			OR `+teamShared(ShareSession, "s.id")+`)
+		ORDER BY s.updated_at DESC LIMIT ?`, userID, userID, userID, limit)
 	if err != nil {
 		return nil, err
 	}

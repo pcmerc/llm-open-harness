@@ -141,8 +141,8 @@ func (s *Store) ListSkills(ctx context.Context, userID string, scope SkillScope)
 		q += ` WHERE user_id=?`
 		args = append(args, userID)
 	case SkillsOwnAndShared:
-		q += ` WHERE user_id=? OR shared=1`
-		args = append(args, userID)
+		q += ` WHERE user_id=? OR shared=1 OR ` + teamShared(ShareSkill, "skills.id")
+		args = append(args, userID, userID)
 	}
 	rows, err := s.query(ctx, q+` ORDER BY created_at, id LIMIT 5000`, args...)
 	if err != nil {
@@ -169,5 +169,8 @@ func (s *Store) CountSkills(ctx context.Context, userID string) (int, error) {
 
 // DeleteSkill removes a skill.
 func (s *Store) DeleteSkill(ctx context.Context, id string) error {
+	if err := s.DeleteTeamShares(ctx, ShareSkill, id); err != nil {
+		return err
+	}
 	return affected(s.exec(ctx, `DELETE FROM skills WHERE id=?`, id))
 }

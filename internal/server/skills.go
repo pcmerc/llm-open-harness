@@ -93,11 +93,16 @@ type skillView struct {
 	// Owner is shown to administrators.
 	Owner   string `json:"owner,omitempty"`
 	Scripts int    `json:"scripts,omitempty"`
+	// Team: someone else's skill the caller has through one of their teams.
+	Team bool `json:"team,omitempty"`
 }
 
 func (s *Server) viewSkill(r *http.Request, sk *store.Skill, off map[string]bool, owners map[string]string) skillView {
 	p := principal(r)
 	v := skillView{Skill: sk, Mine: sk.UserID == p.User.ID, Off: off[sk.ID]}
+	// Others see only shared skills and their teams' (administrators are
+	// told about team shares in the skill's Teams list instead).
+	v.Team = !v.Mine && !sk.Shared && !p.Can(auth.PermUsersManage)
 	if p.Can(auth.PermUsersManage) {
 		v.Owner = owners[sk.UserID]
 	} else {
@@ -146,8 +151,9 @@ func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// loadSkill loads a skill the caller may see: their own, a shared one, or
-// any for administrators. Anything else is a 404.
+// loadSkill loads a skill the caller may see: their own, a shared one, one
+// shared with a team they are in, or any for administrators. Anything
+// else is a 404.
 func (s *Server) loadSkill(w http.ResponseWriter, r *http.Request, withFiles bool) (*store.Skill, bool) {
 	sk, err := s.Store.GetSkill(r.Context(), r.PathValue("id"), withFiles)
 	if err != nil {
@@ -160,8 +166,15 @@ func (s *Server) loadSkill(w http.ResponseWriter, r *http.Request, withFiles boo
 	}
 	p := principal(r)
 	if sk.UserID != p.User.ID && !sk.Shared && !p.Can(auth.PermUsersManage) {
-		writeErr(w, 404, "skill not found")
-		return nil, false
+		team, err := s.Store.IsTeamShared(r.Context(), store.ShareSkill, sk.ID, p.User.ID)
+		if err != nil {
+			s.internal(w, r, err)
+			return nil, false
+		}
+		if !team {
+			writeErr(w, 404, "skill not found")
+			return nil, false
+		}
 	}
 	return sk, true
 }

@@ -107,6 +107,9 @@ type CallbackResult struct {
 	User      *store.User
 	LoginCode string // one-time code, exchanged for a session token
 	CLIPort   int
+	// Teams the sign-in added the user to or removed them from, through
+	// teams linked to SSO groups.
+	TeamsAdded, TeamsRemoved []store.TeamChange
 }
 
 // Callback completes the authorization-code flow and provisions the user.
@@ -140,17 +143,8 @@ func (o *OIDC) Callback(ctx context.Context, state, code string) (*CallbackResul
 	}
 	var all map[string]any
 	_ = idt.Claims(&all)
-	gc := p.cfg.GroupsClaim
-	if gc == "" {
-		gc = "groups"
-	}
-	if gs, ok := all[gc].([]any); ok {
-		for _, g := range gs {
-			if s, ok := g.(string); ok {
-				c.Groups = append(c.Groups, s)
-			}
-		}
-	}
+	var groupsUnknown bool
+	c.Groups, groupsUnknown = groupsFromClaims(all, p.cfg.GroupsClaim)
 
 	email := strings.ToLower(strings.TrimSpace(c.Email))
 	if email == "" && strings.Contains(c.PreferredUser, "@") {
@@ -219,12 +213,23 @@ func (o *OIDC) Callback(ctx context.Context, state, code string) (*CallbackResul
 		}
 	}
 
+	res := &CallbackResult{User: u, CLIPort: st.CLIPort}
+	if groupsUnknown {
+		slog.Warn("sso groups claim overflowed; team memberships not synced", "user_id", u.ID, "idp", st.Provider)
+	} else {
+		// Teams linked to SSO groups follow the groups in this sign-in.
+		if res.TeamsAdded, res.TeamsRemoved, err = o.store.SyncGroupTeams(ctx, u.ID, c.Groups, store.TeamSourceSSO); err != nil {
+			return nil, fmt.Errorf("sync teams: %w", err)
+		}
+	}
+
 	codeTok := randomToken("olh_c_")
 	if err := o.store.CreateToken(ctx, &store.Token{Hash: o.tokens.Hash(codeTok), UserID: u.ID, Kind: "login_code",
 		Prefix: codeTok[:10], ExpiresAt: time.Now().Add(2 * time.Minute)}); err != nil {
 		return nil, err
 	}
-	return &CallbackResult{User: u, LoginCode: codeTok, CLIPort: st.CLIPort}, nil
+	res.LoginCode = codeTok
+	return res, nil
 }
 
 // mapRole picks the most privileged role among the user's mapped groups.
@@ -266,4 +271,26 @@ func firstNonEmpty(v ...string) string {
 		}
 	}
 	return ""
+}
+
+// groupsFromClaims reads the groups claim (default "groups") from an ID
+// token's claims. unknown is true when the identity provider left the
+// claim out because the user is in too many groups (Entra ID names it in
+// _claim_names instead): the groups are then unknown, not none.
+func groupsFromClaims(all map[string]any, claim string) (groups []string, unknown bool) {
+	if claim == "" {
+		claim = "groups"
+	}
+	if gs, ok := all[claim].([]any); ok {
+		for _, g := range gs {
+			if s, ok := g.(string); ok {
+				groups = append(groups, s)
+			}
+		}
+		return groups, false
+	}
+	if names, ok := all["_claim_names"].(map[string]any); ok {
+		_, unknown = names[claim]
+	}
+	return nil, unknown
 }

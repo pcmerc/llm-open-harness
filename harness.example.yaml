@@ -33,7 +33,7 @@ auth:
       client_id: 0oaEXAMPLE
       client_secret_env: OKTA_CLIENT_SECRET
       scopes: [openid, email, profile, groups]
-      groups_claim: groups
+      groups_claim: groups        # also fills teams linked to an SSO group (Admin -> Teams)
       role_mapping: {harness-admins: admin, engineering: operator}
       default_role: ""            # "" = deny users without a mapped group
     - name: entra

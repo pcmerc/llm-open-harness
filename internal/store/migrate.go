@@ -385,6 +385,37 @@ var migrations = []string{
 	// after delete_after unless an administrator restores them.
 	`ALTER TABLE users ADD COLUMN delete_after {{BIG}} NOT NULL DEFAULT 0;
 	ALTER TABLE users ADD COLUMN delete_requested_by {{ID}} NOT NULL DEFAULT ''`,
+	// 17: teams. Administrators make teams by hand or link one to an SSO
+	// group, whose members then come from sign-ins (and SCIM). Owners
+	// share chats, sessions, chat projects and (administrators) skills
+	// read-only with a team: team_shares.kind says which.
+	`CREATE TABLE teams (
+		id {{ID}} PRIMARY KEY,
+		name {{STR}} NOT NULL,
+		description {{TEXT}} NOT NULL,
+		sso_group {{STR}} NOT NULL DEFAULT '',
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE UNIQUE INDEX teams_name ON teams(name);
+	CREATE INDEX teams_group ON teams(sso_group);
+	CREATE TABLE team_members (
+		team_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		source {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (team_id, user_id)
+	);
+	CREATE INDEX team_members_user ON team_members(user_id);
+	CREATE TABLE team_shares (
+		kind {{ID}} NOT NULL,
+		item_id {{ID}} NOT NULL,
+		team_id {{ID}} NOT NULL,
+		created_by {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (kind, item_id, team_id)
+	);
+	CREATE INDEX team_shares_team ON team_shares(team_id, kind)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

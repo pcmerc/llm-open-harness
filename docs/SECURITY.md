@@ -506,6 +506,29 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * The plan is model output. `update_plan` input is validated (50 steps of up
   to 300 bytes, three statuses), rendered as text, and never executed.
 
+### Teams
+* A team share (`team_shares`) is checked on every request together with
+  shares by name, and gives exactly the same read-only access. Leaving a
+  team, unsharing or deleting the team takes effect on the next request;
+  deleting an item deletes its team shares, and purging a user removes their
+  memberships.
+* People share only with teams they are in; administrators with any. Any
+  other team id answers 404, so team ids and names can't be probed. Only
+  administrators manage teams and give skills to teams, because skills
+  steer every member's models. A chat project shared with a team exposes
+  its instructions and files, never the owner's chats, and members can't
+  start chats in it.
+* A team linked to an SSO group takes its members from the verified ID
+  token's groups claim at each sign-in; hand edits are refused. If Entra ID
+  leaves the claim out because the user has too many groups (`_claim_names`),
+  memberships are left unchanged and a warning is logged, rather than
+  treating the user as in no groups. Group changes apply at the next
+  sign-in; disable the user to cut access at once. Changing a team's group
+  removes every member, so hand-added people never linger in a linked team.
+* Team names and SSO groups are administrative labels and are not
+  encrypted at rest. Membership changes, team shares and SSO syncs are
+  audited (`team.*`).
+
 ### Model reasoning
 * Claude's reasoning blocks are stored with the session's messages so they
   can be replayed, but are stripped from `GET /v1/sessions/{id}/messages` and

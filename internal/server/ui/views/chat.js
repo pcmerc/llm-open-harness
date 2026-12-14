@@ -317,7 +317,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     try { chat = await api("PATCH", base, { project_id: pid }); showProject(); } catch (e) { toast(errorText(e), "error"); }
   };
   const share = () => shareDialog(base, { title: "Share chat",
-    text: "People you add can read this chat: every version of its messages, the files attached to it, and the pages, searches and memories it used. They can't write in it, change it or see your other chats, projects or memories." });
+    text: "People and teams you add can read this chat: every version of its messages, the files attached to it, and the pages, searches and memories it used. They can't write in it, change it or see your other chats, projects or memories." });
   const leave = async () => {
     if (!await confirmDialog("Leave shared chat", "Remove this chat from your list? You'll need to be shared it again to read it.", "Leave", true)) return;
     try { await api("DELETE", `${base}/shares/${seg(state.me.user.id)}`); refreshRecents(); go("#/chat"); } catch (e) { toast(errorText(e), "error"); }

@@ -81,6 +81,10 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.Audit(r.Context(), res.User.ID, "auth.sso_login", res.User.ID, s.clientIP(r), nil)
+	if len(res.TeamsAdded)+len(res.TeamsRemoved) > 0 {
+		_ = s.Store.Audit(r.Context(), res.User.ID, "team.sync", res.User.ID, s.clientIP(r),
+			map[string]any{"source": store.TeamSourceSSO, "added": res.TeamsAdded, "removed": res.TeamsRemoved})
+	}
 	if res.CLIPort == auth.WebLogin {
 		s.finishWebOIDC(w, r, q.Get("state"), res)
 		return

@@ -156,6 +156,9 @@ func (s *Server) removeShare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch err := s.Store.RemoveShare(r.Context(), sess.ID, target); {
+	case errors.Is(err, store.ErrNotFound) && target == p.User.ID:
+		writeErr(w, 409, teamOnlyShare)
+		return
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "share not found")
 		return

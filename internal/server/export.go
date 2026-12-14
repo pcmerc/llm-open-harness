@@ -55,7 +55,7 @@ func (g *exportGate) start(userID string) (func(), time.Duration) {
 
 const exportReadme = `This archive holds your data from LLM Open Harness, exported %s.
 
-account.json        your account, preferences and notification settings
+account.json        your account, teams, preferences and notification settings
 chats/              each chat as JSON (every message and branch) and Markdown
 chats/<id>/files/   files attached to the chat
 chat-projects/      chat projects with their instructions and files
@@ -179,7 +179,14 @@ func (x *exporter) account() error {
 	prefs, _ := st.GetPrefs(ctx, uid)
 	optouts, _ := st.MailOptOuts(ctx, uid)
 	memOn, _ := st.ChatMemoryEnabled(ctx, uid)
+	teams := []string{}
+	if ts, err := st.ListUserTeams(ctx, uid); err == nil {
+		for _, t := range ts {
+			teams = append(teams, t.Name)
+		}
+	}
 	acct := map[string]any{
+		"teams": teams,
 		"user": map[string]any{"id": uid, "email": x.user.Email, "name": x.user.Name, "role": x.user.Role,
 			"created_at": x.user.CreatedAt, "last_login_at": x.user.LastLoginAt},
 		"preferences":         json.RawMessage(orJSON(prefs)),
