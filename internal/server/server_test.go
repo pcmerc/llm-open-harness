@@ -108,7 +108,8 @@ func setup(t *testing.T) *env {
 	model := &scripted{}
 	reg := registry.New([]registry.Model{
 		{ModelConfig: config.ModelConfig{Alias: "fake", Provider: "fake", Model: "m", MaxTokens: 100, ContextWindow: 100000}, Provider: model},
-		{ModelConfig: config.ModelConfig{Alias: "fake-2", Provider: "fake", Model: "m2", MaxTokens: 100, ContextWindow: 50000}, Provider: model},
+		{ModelConfig: config.ModelConfig{Alias: "fake-2", Provider: "fake", Model: "m2", MaxTokens: 100, ContextWindow: 50000,
+			Efforts: []string{"low", "high"}, DefaultEffort: "low"}, Provider: model},
 		{ModelConfig: config.ModelConfig{Alias: "fake-admin", Provider: "fake", Model: "m3", MaxTokens: 100, ContextWindow: 50000, AllowedRoles: []string{"admin"}}, Provider: model},
 	})
 	exec, _ := sandbox.New(context.Background(), cfg.Sandbox)

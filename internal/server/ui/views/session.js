@@ -3,7 +3,7 @@
 // (the agent's plan). Only one panel shows at a time.
 "use strict";
 
-import { el, fill, icon, api, seg, relTime, fmtSize, fmtNum, pretty, richText, toast, errorText, modal, confirmDialog,
+import { el, fill, icon, api, seg, effortName, relTime, fmtSize, fmtNum, pretty, richText, toast, errorText, modal, confirmDialog,
   menu, badge, form, field, debounce, csrfToken, APIError } from "../lib.js";
 import { state, route, setMain, go, leftToggle, togglePanel, setPref, refreshRecents, helpLink } from "../shell.js";
 import { pickPrompt } from "./new.js";
@@ -354,11 +354,14 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     const mineBox = msgBox("user", el("div", { class: "text", text }));
     stick(() => transcript.append(mineBox));
     localEcho = text;
+    // Mark running before the request: a fast run can finish (and its
+    // run_finished arrive on the stream) before the POST returns.
+    const prev = sess.status;
+    setStatus("running");
     try { await api("POST", `${base}/messages`, { text }); }
-    catch (e) { mineBox.remove(); localEcho = null; throw e; }
+    catch (e) { mineBox.remove(); localEcho = null; setStatus(prev); throw e; }
     input.value = "";
     autosize();
-    setStatus("running");
   }, queueBox, el("div", { class: "composer-box" }, input,
     el("div", { class: "composer-bar" },
       el("div", { class: "composer-tools" },
@@ -379,8 +382,12 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   const chips = el("div", { class: "composer-chips" });
   let models = null;
   let sandboxMode = "";
+  async function loadModels() {
+    if (!models) models = await api("GET", "/v1/models");
+    return models;
+  }
   async function chooseModel(anchor) {
-    if (!models) { try { models = await api("GET", "/v1/models"); } catch (e) { toast(errorText(e), "error"); return; } }
+    try { await loadModels(); } catch (e) { toast(errorText(e), "error"); return; }
     menu(anchor, [{ heading: "Model for the next turn" }, ...models.map((m) => ({
       label: `${m.alias}${m.alias === sess.model ? " ✓" : ""}`, icon: "sparkle", onclick: async () => {
         if (m.alias === sess.model) return;
@@ -402,7 +409,38 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
       p ? el("a", { class: "chip", href: `#/projects/${seg(p.id)}`, title: "Project" }, icon("book"), el("span", { text: p.name }))
         : canRun ? el("button", { type: "button", class: "chip ghost", title: "Move into a project", onclick: move }, icon("book"), el("span", { text: "No project" })) : null,
       el("span", { class: "grow" }),
+      effortChip(),
       modelChip);
+  }
+
+  // Effort chip: shown when the session's model offers effort levels. A
+  // change applies from the next turn, so it stays enabled during a run.
+  function effortChip() {
+    const picked = (sess.config && sess.config.effort) || "";
+    if (!canRun) {
+      return picked ? el("span", { class: "chip static", title: "Reasoning effort" }, icon("gauge"), el("span", { text: effortName(picked) })) : null;
+    }
+    const m = models && models.find((x) => x.alias === sess.model);
+    if (!m || !m.efforts || !m.efforts.length) return null;
+    const def = `Default${m.default_effort ? ` (${effortName(m.default_effort)})` : ""}`;
+    const chip = el("button", { type: "button", class: "chip", "aria-haspopup": "menu",
+      title: "Reasoning effort: how hard the model thinks before acting. Applies from the next turn." },
+      icon("gauge"), el("span", { text: picked ? effortName(picked) : def }), icon("down"));
+    const pick = async (e) => {
+      if (e === picked) return;
+      try {
+        sess = { ...sess, ...(await api("PATCH", base, { config: { effort: e } })) };
+        renderChips();
+        toast(`Effort: ${e ? effortName(e) : def}${busy() ? " (from the next turn)" : ""}`);
+      } catch (err) { toast(errorText(err), "error"); }
+    };
+    chip.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      menu(chip, [{ heading: "Effort" },
+        { label: `${def}${picked ? "" : " ✓"}`, icon: "gauge", onclick: () => pick("") },
+        ...m.efforts.map((e) => ({ label: `${effortName(e)}${e === picked ? " ✓" : ""}`, icon: "gauge", onclick: () => pick(e) }))]);
+    });
+    return chip;
   }
 
   function setStatus(s) {
@@ -423,6 +461,9 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     paintQueue();
     renderChips();
   }
+
+  // The effort chip needs the model's levels; fetch them once in the background.
+  if (canRun) loadModels().then(renderChips, () => {});
 
   // ---------- panels ----------
   const envCard = environmentCard(sess, canRun, shared, (s) => { sess = { ...sess, ...s }; renderCrumb(); }, (mode) => { sandboxMode = mode; renderChips(); });
@@ -464,15 +505,25 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   // only the latest run for the Outputs card and the status line.
   let last = 0;
   let runEvents = [];
+  let finished = null; // run_finished after the latest run_started
   for (let i = 0; i < 40; i++) {
     let page;
     try { page = await api("GET", `${base}/events?after=${last}`); } catch (_) { break; }
     for (const e of page) {
-      if (e.type === "run_started") { runEvents = []; runStart = new Date(e.created_at).getTime(); }
+      if (e.type === "run_started") { runEvents = []; finished = null; runStart = new Date(e.created_at).getTime(); }
+      if (e.type === "run_finished") finished = e;
       runEvents.push(e);
       last = e.seq;
     }
     if (page.length < 500) break;
+  }
+  // A run that ended between loading the session and replaying its events
+  // would otherwise leave the page showing "running": the live stream starts
+  // after that run_finished.
+  if (finished && busy()) {
+    let d = {};
+    try { d = typeof finished.data === "string" ? JSON.parse(finished.data) : finished.data; } catch (_) { /* keep */ }
+    setStatus(d.status || "idle");
   }
   outCard.load(runEvents);
   await Promise.all([loadPlan(), loadQueue()]);

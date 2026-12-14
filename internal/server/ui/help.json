@@ -108,6 +108,7 @@
      "ul": [
       "**Project**: the session joins the project and uses its instructions, memory, default model and settings.",
       "**Model**: which model runs the session. A project's default model is picked automatically.",
+      "**Effort**: shown when the model offers effort levels. Higher effort lets the model think harder before acting: better on hard tasks, but slower and more tokens. **Default** uses the level your administrator set for the model.",
       "**Saved prompts**: insert a prompt from Your library.",
       "**Templates**: the chips below the box fill in a starter task; see Explore for the full gallery."
      ]
@@ -166,6 +167,7 @@
       "**/workspace**: opens the workspace file browser.",
       "**Sandbox** (for example *docker*): where commands run; opens the Activity panel.",
       "**Project** or **No project**: opens the project, or moves the session into one.",
+      "**Effort** (only for models that offer it): how hard the model thinks before acting. Low is fast and cheap, higher levels suit hard tasks but are slower and use more tokens. **Default** uses the level set for the model. A change applies from the next turn, so you can change it while the agent is working. Switching to a model that doesn't offer the chosen level goes back to Default.",
       "**Model**: switch the model used from the next turn. Only models your role may use are listed, and the model can't be changed while a turn is running."
      ]
     },
@@ -852,6 +854,14 @@
         "Prompt caching (default on where supported)."
        ],
        [
+        "models[].efforts",
+        "Reasoning effort levels users may pick, in the order shown. Empty (default) hides the Effort chip and sends no effort. Allowed values by provider type: anthropic and vertex-claude low, medium, high, xhigh, max (sent as output_config.effort); openai none, minimal, low, medium, high, xhigh and vertex none, minimal, low, medium, high (sent as reasoning_effort); ollama low, medium, high (sent as think). bedrock and langchain have no effort setting. List only levels the model accepts: the provider rejects the rest."
+       ],
+       [
+        "models[].default_effort",
+        "Level sent when a session hasn't picked one; must be in efforts. Empty leaves the provider's own default."
+       ],
+       [
         "agent.max_iterations",
         "Model calls per run. Default 50."
        ],
@@ -1267,7 +1277,7 @@
       "`apikey.bootstrap`, `apikey.create`, `apikey.revoke`",
       "`auth.web_login`, `auth.sso_login`, `auth.sso_state_mismatch`, `auth.logout`",
       "`approval.approved`, `approval.denied`, `tool.denied` (blocked by policy, or needing approval in an unattended run)",
-      "`session.create`, `session.update` (includes model switches), `session.delete`, `session.run`, `session.queue`, `session.cancel`, `session.changes_reviewed`",
+      "`session.create`, `session.update` (includes model switches and the effort level), `session.delete`, `session.run`, `session.queue`, `session.cancel`, `session.changes_reviewed`",
       "`session.share`, `session.unshare` (with the user affected)",
       "`project.create`, `project.update`, `project.delete`",
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
@@ -1338,7 +1348,7 @@
        ],
        [
         "GET /v1/models",
-        "Models the caller may use."
+        "Models the caller may use, with their effort levels (efforts, default_effort)."
        ],
        [
         "GET /v1/apikeys",
@@ -1378,7 +1388,7 @@
        ],
        [
         "PATCH /v1/sessions/{id}",
-        "Rename, move to a project, switch model (between turns; checked against the owner's role), or change config (system_prompt, verify_commands, auto_approve, disabled_tools)."
+        "Rename, move to a project, switch model (between turns; checked against the owner's role), or change config (system_prompt, verify_commands, auto_approve, disabled_tools, effort). effort must be one of the model's levels, or empty for the model default."
        ],
        [
         "DELETE /v1/sessions/{id}",

@@ -92,3 +92,24 @@ func TestEnvFieldRejectsPastedSecret(t *testing.T) {
 		t.Errorf("valid name rejected: %v", err)
 	}
 }
+
+func TestModelEfforts(t *testing.T) {
+	prov := "providers: [{name: c, type: anthropic, api_key_env: K}, {name: o, type: openai}, {name: b, type: bedrock, region: us-east-1}]\n"
+	ok := prov + "models: [{alias: a, provider: c, model: m, efforts: [low, high, max], default_effort: high}, {alias: g, provider: o, model: m, efforts: [minimal, high]}]\n"
+	if _, err := Parse([]byte(ok)); err != nil {
+		t.Fatalf("valid efforts rejected: %v", err)
+	}
+	bad := map[string]string{
+		"unknown level":        "models: [{alias: a, provider: c, model: m, efforts: [turbo]}]\n",
+		"level of other type":  "models: [{alias: a, provider: c, model: m, efforts: [minimal]}]\n",
+		"duplicate":            "models: [{alias: a, provider: c, model: m, efforts: [low, low]}]\n",
+		"default not listed":   "models: [{alias: a, provider: c, model: m, efforts: [low], default_effort: high}]\n",
+		"default without list": "models: [{alias: a, provider: c, model: m, default_effort: high}]\n",
+		"provider without one": "models: [{alias: a, provider: b, model: m, efforts: [low]}]\n",
+	}
+	for name, y := range bad {
+		if _, err := Parse([]byte(prov + y)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}

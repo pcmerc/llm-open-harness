@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -136,15 +137,17 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	role := principal(r).User.Role
 	type m struct {
-		Alias         string `json:"alias"`
-		Provider      string `json:"provider"`
-		Model         string `json:"model"`
-		ContextWindow int    `json:"context_window"`
+		Alias         string   `json:"alias"`
+		Provider      string   `json:"provider"`
+		Model         string   `json:"model"`
+		ContextWindow int      `json:"context_window"`
+		Efforts       []string `json:"efforts"`
+		DefaultEffort string   `json:"default_effort,omitempty"`
 	}
 	out := []m{}
 	for _, x := range s.Models.Models() {
 		if x.AllowedFor(role) {
-			out = append(out, m{x.Alias, x.ModelConfig.Provider, x.Model, x.ContextWindow})
+			out = append(out, m{x.Alias, x.ModelConfig.Provider, x.Model, x.ContextWindow, orEmpty(x.Efforts), x.DefaultEffort})
 		}
 	}
 	writeJSON(w, 200, out)
@@ -283,6 +286,9 @@ func (s *Server) newSession(ctx context.Context, user *store.User, title, model,
 	m, ok := s.Models.Model(model)
 	if !ok || !m.AllowedFor(user.Role) {
 		return nil, 400, "unknown or unauthorized model"
+	}
+	if cfg.Effort != "" && !slices.Contains(m.Efforts, cfg.Effort) {
+		return nil, 400, "effort is not offered for this model"
 	}
 	if !textOK(title, 200) || !textOK(cfg.SystemPrompt, 20000) {
 		return nil, 400, "title, system_prompt or verify_commands too large"
@@ -677,4 +683,12 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, es)
+}
+
+// orEmpty keeps JSON lists as [] rather than null.
+func orEmpty(xs []string) []string {
+	if xs == nil {
+		return []string{}
+	}
+	return xs
 }

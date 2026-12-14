@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -236,6 +237,7 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 			VerifyCommands *[]string `json:"verify_commands"`
 			AutoApprove    *[]string `json:"auto_approve"`
 			DisabledTools  *[]string `json:"disabled_tools"`
+			Effort         *string   `json:"effort"`
 		} `json:"config"`
 	}
 	if !readJSON(w, r, &in) {
@@ -264,6 +266,10 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sess.Model = *in.Model
+		// A level the new model doesn't offer falls back to its default.
+		if m, _ := s.Models.Model(sess.Model); !slices.Contains(m.Efforts, sess.Config.Effort) {
+			sess.Config.Effort = ""
+		}
 	}
 	if in.ProjectID != nil {
 		if _, ok := s.ownedProjectFor(r.Context(), *in.ProjectID, sess.UserID); !ok {
@@ -290,6 +296,14 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		if c.DisabledTools != nil {
 			cfg.DisabledTools = *c.DisabledTools
 		}
+		if c.Effort != nil {
+			// Takes effect from the next turn; empty means the model default.
+			if m, _ := s.Models.Model(sess.Model); *c.Effort != "" && !slices.Contains(m.Efforts, *c.Effort) {
+				writeErr(w, 400, "effort is not offered for this model")
+				return
+			}
+			cfg.Effort = *c.Effort
+		}
 		if msg := s.validateRunConfig(owner.Role, cfg.VerifyCommands, cfg.AutoApprove, cfg.DisabledTools); msg != "" {
 			writeErr(w, 400, msg)
 			return
@@ -301,6 +315,6 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "session.update", sess.ID, map[string]any{"title": in.Title != nil, "project": in.ProjectID, "model": in.Model, "config": in.Config != nil,
-		"auto_approve": sess.Config.AutoApprove, "disabled_tools": sess.Config.DisabledTools})
+		"auto_approve": sess.Config.AutoApprove, "disabled_tools": sess.Config.DisabledTools, "effort": sess.Config.Effort})
 	writeJSON(w, 200, sess)
 }

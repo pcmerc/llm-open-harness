@@ -209,6 +209,9 @@ type SessionConfig struct {
 	AutoApprove []string `json:"auto_approve,omitempty"`
 	// DisabledTools are hidden from the model for this session.
 	DisabledTools []string `json:"disabled_tools,omitempty"`
+	// Effort is the reasoning effort picked for this session; empty uses
+	// the model's default. Checked against the model's levels when set.
+	Effort string `json:"effort,omitempty"`
 }
 
 type Session struct {

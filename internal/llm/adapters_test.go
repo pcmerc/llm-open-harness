@@ -123,3 +123,52 @@ func TestNoRetryOn400AndNoKeyLeak(t *testing.T) {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
 }
+
+// TestEffortWireFormat checks each adapter puts the effort where its API
+// reads it, and sends nothing when no effort is set.
+func TestEffortWireFormat(t *testing.T) {
+	cases := []struct {
+		name string
+		get  func(b map[string]any) any
+		resp string
+		run  func(url string, req llm.Request) error
+	}{
+		{"anthropic", func(b map[string]any) any {
+			oc, _ := b["output_config"].(map[string]any)
+			return oc["effort"]
+		}, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`,
+			func(url string, req llm.Request) error {
+				_, err := anthropic.New("a", url, "k", nil).Complete(context.Background(), req)
+				return err
+			}},
+		{"openai", func(b map[string]any) any { return b["reasoning_effort"] },
+			`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`,
+			func(url string, req llm.Request) error {
+				_, err := openai.New("o", url, openai.StaticToken("k"), nil, nil).Complete(context.Background(), req)
+				return err
+			}},
+		{"ollama", func(b map[string]any) any { return b["think"] },
+			`{"message":{"role":"assistant","content":"ok"},"done_reason":"stop"}`,
+			func(url string, req llm.Request) error {
+				_, err := ollama.New("l", url, nil).Complete(context.Background(), req)
+				return err
+			}},
+	}
+	for _, c := range cases {
+		for _, effort := range []string{"high", ""} {
+			var got any
+			srv := serve(t, func(b map[string]any, _ *http.Request) { got = c.get(b) }, c.resp)
+			req := conv
+			req.Effort = effort
+			if err := c.run(srv.URL, req); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			if effort == "" && got != nil {
+				t.Errorf("%s: sent effort %v when none was set", c.name, got)
+			}
+			if effort != "" && got != effort {
+				t.Errorf("%s: effort on the wire %v, want %s", c.name, got, effort)
+			}
+		}
+	}
+}

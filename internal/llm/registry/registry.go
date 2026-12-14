@@ -32,6 +32,16 @@ func (m Model) AllowedFor(role string) bool {
 	return len(m.AllowedRoles) == 0 || slices.Contains(m.AllowedRoles, role)
 }
 
+// Effort resolves the effort to send: the session's pick when this model
+// offers it, else the model's default (empty = the provider's default).
+// A pick made for another model is ignored rather than sent unchecked.
+func (m Model) Effort(picked string) string {
+	if picked != "" && slices.Contains(m.Efforts, picked) {
+		return picked
+	}
+	return m.DefaultEffort
+}
+
 type Registry struct {
 	providers map[string]llm.Provider
 	models    map[string]Model

@@ -85,6 +85,7 @@ type request struct {
 	Tools         []tool         `json:"tools,omitempty"`
 	MaxTokens     int            `json:"max_tokens,omitempty"`
 	Temperature   *float64       `json:"temperature,omitempty"`
+	ReasonEffort  string         `json:"reasoning_effort,omitempty"`
 	Stream        bool           `json:"stream,omitempty"`
 	StreamOptions *streamOptions `json:"stream_options,omitempty"`
 }
@@ -113,7 +114,7 @@ type response struct {
 func strp(s string) *string { return &s }
 
 func buildRequest(req llm.Request) request {
-	r := request{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature}
+	r := request{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature, ReasonEffort: req.Effort}
 	if req.System != "" {
 		r.Messages = append(r.Messages, message{Role: "system", Content: strp(req.System)})
 	}

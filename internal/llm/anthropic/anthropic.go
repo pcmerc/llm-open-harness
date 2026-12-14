@@ -66,13 +66,18 @@ type tool struct {
 }
 
 type request struct {
-	Model       string    `json:"model,omitempty"`
-	System      any       `json:"system,omitempty"` // string, or []block when caching
-	Messages    []message `json:"messages"`
-	Tools       []tool    `json:"tools,omitempty"`
-	MaxTokens   int       `json:"max_tokens"`
-	Temperature *float64  `json:"temperature,omitempty"`
-	Stream      bool      `json:"stream,omitempty"`
+	Model        string        `json:"model,omitempty"`
+	System       any           `json:"system,omitempty"` // string, or []block when caching
+	Messages     []message     `json:"messages"`
+	Tools        []tool        `json:"tools,omitempty"`
+	MaxTokens    int           `json:"max_tokens"`
+	Temperature  *float64      `json:"temperature,omitempty"`
+	OutputConfig *outputConfig `json:"output_config,omitempty"`
+	Stream       bool          `json:"stream,omitempty"`
+}
+
+type outputConfig struct {
+	Effort string `json:"effort,omitempty"`
 }
 
 type usage struct {
@@ -98,6 +103,9 @@ func BuildRequest(req llm.Request) any {
 	r := request{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature}
 	if r.MaxTokens <= 0 {
 		r.MaxTokens = 4096
+	}
+	if req.Effort != "" {
+		r.OutputConfig = &outputConfig{Effort: req.Effort}
 	}
 	if req.System != "" {
 		if req.PromptCache {

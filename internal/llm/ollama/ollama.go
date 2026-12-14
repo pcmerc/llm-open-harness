@@ -60,6 +60,7 @@ type request struct {
 	Messages []message      `json:"messages"`
 	Tools    []tool         `json:"tools,omitempty"`
 	Stream   bool           `json:"stream"`
+	Think    string         `json:"think,omitempty"` // reasoning effort for models that take one
 	Options  map[string]any `json:"options,omitempty"`
 }
 
@@ -73,7 +74,7 @@ type response struct {
 }
 
 func buildRequest(req llm.Request) request {
-	r := request{Model: req.Model, Stream: false, Options: map[string]any{}}
+	r := request{Model: req.Model, Stream: false, Think: req.Effort, Options: map[string]any{}}
 	if req.MaxTokens > 0 {
 		r.Options["num_predict"] = req.MaxTokens
 	}
