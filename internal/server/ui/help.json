@@ -1187,6 +1187,12 @@
        ]
       ]
      }
+    },
+    {
+     "h": "Claude reasoning"
+    },
+    {
+     "p": "Claude models return reasoning (thinking) blocks that must be sent back unchanged on later turns. The harness stores them with the session and replays them on `anthropic` and `vertex-claude` providers. They are bound to the conversation, so when the system prompt, the tool set, the provider or the compaction summary changes (for example after editing session instructions or project memory), earlier blocks are dropped and the model continues without that reasoning. If Claude still rejects a replayed block, the request is retried once without them and a warning is logged. Reasoning blocks are never shown in the UI or returned by the API."
     }
    ]
   },

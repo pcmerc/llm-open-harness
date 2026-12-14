@@ -255,6 +255,13 @@ Firecracker executor if that last one matters to you.
 * The plan is model output. `update_plan` input is validated (50 steps of up
   to 300 bytes, three statuses), rendered as text, and never executed.
 
+### Model reasoning
+* Claude's reasoning blocks are stored with the session's messages so they
+  can be replayed, but are stripped from `GET /v1/sessions/{id}/messages` and
+  from events: owners and guests never receive them. They are opaque to the
+  harness (encrypted or summarized by the provider) and are only ever sent
+  back to the same provider format that produced them.
+
 ### Change tracking
 * Baselines are stored under `<workspace_root>/.baselines/<session id>`,
   outside every sandbox mount (Docker mounts only the session directory;

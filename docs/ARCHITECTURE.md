@@ -155,6 +155,19 @@ model's `default_effort`, so a stale or edited value never reaches a
 provider. Adapters put it in `output_config.effort` (Claude),
 `reasoning_effort` (OpenAI-compatible, Gemini) or `think` (Ollama).
 
+**Reasoning replay.** The Claude adapters keep `thinking` and
+`redacted_thinking` blocks as opaque `reasoning` blocks holding the exact JSON
+received (streamed deltas are folded into the block), and send them back
+unchanged in the assistant turn. Their signatures bind them to the request
+prefix, so the runner tags each with a fingerprint of the provider, system
+prompt, tool set (as a sorted set) and compaction summary, and replays only
+the newest run that matches the current fingerprint: stale blocks are dropped
+as a leading run, which Claude accepts, never from the middle. Keep-tail
+compaction and edited instructions, memory or tools therefore don't send
+invalid blocks. As a safety net, a 400 rejecting a thinking block is retried
+once with all reasoning removed. Other adapters ignore reasoning blocks, and
+the message API and event stream omit them.
+
 **Guardrails.** RBAC (admin, operator, viewer) gates every endpoint. Policy
 rules gate every tool call. `ask` creates a durable approval that any replica
 can decide, with a timeout that counts as a denial. Rate limits apply per IP

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -377,5 +378,69 @@ func TestSessionEffort(t *testing.T) {
 	// Clearing is always allowed.
 	if c := e.call(t, "alice", "PATCH", base, map[string]any{"config": map[string]any{"effort": ""}}, nil); c != 200 {
 		t.Fatalf("clear effort: %d", c)
+	}
+}
+
+// TestReasoningReplay: a model's reasoning block is stored, replayed on the
+// next turn while the prefix is unchanged, dropped once the session's
+// instructions change, and never sent to clients.
+func TestReasoningReplay(t *testing.T) {
+	e := setup(t)
+	raw := json.RawMessage(`{"type":"thinking","thinking":"","signature":"c2ln"}`)
+	e.model.steps = []llm.Message{{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+		{Type: llm.BlockReasoning, ReasoningFormat: llm.ReasoningAnthropic, ReasoningRaw: raw}, {Type: llm.BlockText, Text: "first"}}}}
+	s, _ := newSession(t, e, "alice")
+	base := "/v1/sessions/" + s.ID
+	sent := func(t *testing.T, text string) int {
+		t.Helper()
+		e.lastEffort(t, s.ID, text)
+		e.model.mu.Lock()
+		defer e.model.mu.Unlock()
+		n := 0
+		for _, m := range e.model.seen[len(e.model.seen)-1].Messages {
+			for _, b := range m.Content {
+				if b.Type == llm.BlockReasoning {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if n := sent(t, "one"); n != 0 {
+		t.Fatalf("first turn sent %d reasoning blocks", n)
+	}
+	if n := sent(t, "two"); n != 1 {
+		t.Fatalf("unchanged prefix: replayed %d reasoning blocks, want 1", n)
+	}
+	e.call(t, "alice", "PATCH", base, map[string]any{"config": map[string]any{"system_prompt": "be brief"}}, nil)
+	if n := sent(t, "three"); n != 0 {
+		t.Fatalf("after the system prompt changed: replayed %d stale reasoning blocks", n)
+	}
+
+	stored, _ := e.st.ListMessages(t.Context(), s.ID, false)
+	var tagged bool
+	for _, m := range stored {
+		if strings.Contains(string(m.Content), `"reasoning_context"`) {
+			tagged = true
+		}
+	}
+	if !tagged {
+		t.Fatal("reasoning stored without its context")
+	}
+	var listed []store.StoredMessage
+	e.call(t, "alice", "GET", base+"/messages", nil, &listed)
+	evs, _ := e.st.ListEvents(t.Context(), s.ID, 0, 1000)
+	for _, m := range listed {
+		if strings.Contains(string(m.Content), "reasoning") || strings.Contains(string(m.Content), "c2ln") {
+			t.Fatalf("message API exposes reasoning: %s", m.Content)
+		}
+	}
+	for _, ev := range evs {
+		if strings.Contains(string(ev.Data), "c2ln") {
+			t.Fatalf("event %s exposes reasoning: %s", ev.Type, ev.Data)
+		}
+	}
+	if len(listed) == 0 || !strings.Contains(string(listed[1].Content), "first") {
+		t.Fatalf("assistant text lost: %+v", listed)
 	}
 }

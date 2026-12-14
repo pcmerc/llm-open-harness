@@ -2,8 +2,11 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
@@ -16,7 +19,7 @@ func EstimateTokens(system string, msgs []llm.Message) int {
 	n := len(system)
 	for _, m := range msgs {
 		for _, b := range m.Content {
-			n += len(b.Text) + len(b.ToolInput) + len(b.ToolOutput) + len(b.ToolName) + 16
+			n += len(b.Text) + len(b.ToolInput) + len(b.ToolOutput) + len(b.ToolName) + len(b.ReasoningRaw) + 16
 		}
 	}
 	return n/4 + 1
@@ -185,4 +188,57 @@ func summarize(ctx context.Context, p llm.Provider, model, prevSummary string, m
 		return "", resp.Usage, fmt.Errorf("empty summary")
 	}
 	return s, resp.Usage, nil
+}
+
+// reasoningContext fingerprints what a reasoning block is bound to besides
+// the messages themselves: the provider, the system prompt, the tool set
+// (bound as a name-sorted set) and the compaction summary, which leads the
+// history. If any of these changes, earlier blocks no longer match.
+func reasoningContext(provider, system string, specs []llm.ToolSpec, summary string) string {
+	sorted := slices.Clone(specs)
+	slices.SortFunc(sorted, func(a, b llm.ToolSpec) int { return strings.Compare(a.Name, b.Name) })
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	_ = enc.Encode([]any{provider, system, summary})
+	for _, t := range sorted {
+		_ = enc.Encode([]any{t.Name, t.Description, t.InputSchema})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:32]
+}
+
+// tagReasoning records the context a response's reasoning was produced under.
+func tagReasoning(m llm.Message, ctxKey string) {
+	for i := range m.Content {
+		if m.Content[i].Type == llm.BlockReasoning {
+			m.Content[i].ReasoningContext = ctxKey
+		}
+	}
+}
+
+// replayableReasoning keeps the reasoning blocks that can still be replayed:
+// the newest run produced under ctxKey. Walking back from the end, the first
+// block from another context (an edited system prompt or tool set, a new
+// summary after compaction, another provider) is dropped together with every
+// earlier block. Providers accept removing a leading run of reasoning blocks,
+// but not one from the middle with later ones kept.
+func replayableReasoning(msgs []llm.Message, ctxKey string) []llm.Message {
+	stale := false
+	out := make([]llm.Message, len(msgs))
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		keep := m.Content[:0:0]
+		for j := len(m.Content) - 1; j >= 0; j-- {
+			b := m.Content[j]
+			if b.Type == llm.BlockReasoning {
+				if stale || b.ReasoningContext != ctxKey {
+					stale = true
+					continue
+				}
+			}
+			keep = append(keep, b)
+		}
+		slices.Reverse(keep)
+		out[i] = llm.Message{Role: m.Role, Content: keep}
+	}
+	return out
 }
