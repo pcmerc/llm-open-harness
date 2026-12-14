@@ -225,7 +225,7 @@ func (r *Runner) Run(ctx context.Context, lease *Lease, user *store.User, userTe
 		}
 
 		resp, err := model.Provider.Complete(ctx, llm.Request{
-			Model: model.Model, System: system, Messages: msgs, Tools: r.Tools.Specs(), MaxTokens: model.MaxTokens,
+			Model: model.Model, System: system, Messages: msgs, Tools: r.Tools.Specs(user.Role), MaxTokens: model.MaxTokens,
 		})
 		if err != nil {
 			return fmt.Errorf("model call failed: %w", err)
@@ -370,7 +370,7 @@ func (r *Runner) executeTool(ctx context.Context, sess *store.Session, user *sto
 		r.emit(ctx, sess.ID, EvToolResult, map[string]any{"tool_use_id": u.ToolUseID, "tool": u.ToolName, "is_error": true, "output": msg})
 		return result
 	}
-	tool, ok := r.Tools.Get(u.ToolName)
+	tool, ok := r.Tools.Get(u.ToolName, user.Role)
 	if !ok {
 		return fail(fmt.Sprintf("unknown tool %q", u.ToolName))
 	}

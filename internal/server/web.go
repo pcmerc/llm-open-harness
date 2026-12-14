@@ -1,0 +1,192 @@
+package server
+
+// Browser support: the embedded web UI, cookie sessions and CSRF defences.
+//
+// The API keeps accepting bearer tokens (CLI, automation). Browsers get a
+// session token in an HttpOnly, SameSite=Strict cookie that scripts cannot
+// read. Every state-changing request authenticated by that cookie must also
+// pass:
+//   - net/http.CrossOriginProtection (Sec-Fetch-Site / Origin checks), and
+//   - a double-submit token: the X-CSRF-Token header must equal the
+//     readable olh_csrf cookie, which a cross-site page cannot read or set
+//     (the __Host- prefix stops subdomains from planting it over HTTPS).
+//
+// The UI is static files with a strict CSP (no inline script, no eval, no
+// third-party origins), and it renders all model and tool output with
+// textContent, never as HTML.
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/pcmerc/llm-open-harness/internal/auth"
+)
+
+//go:embed ui
+var uiFiles embed.FS
+
+const uiCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; " +
+	"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+const oidcStateCookie = "olh_oidc_state"
+
+func (s *Server) secureCookies() bool {
+	return s.Cfg.Server.TLSCertFile != "" || strings.HasPrefix(s.Cfg.Server.PublicURL, "https://")
+}
+
+// Cookie names use the __Host- prefix whenever cookies are Secure.
+func (s *Server) cookieName(base string) string {
+	if s.secureCookies() {
+		return "__Host-" + base
+	}
+	return base
+}
+
+func (s *Server) sessionCookie() string { return s.cookieName("olh_session") }
+func (s *Server) csrfCookie() string    { return s.cookieName("olh_csrf") }
+
+func (s *Server) setLoginCookies(w http.ResponseWriter, token string, exp time.Time) {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	http.SetCookie(w, &http.Cookie{Name: s.sessionCookie(), Value: token, Path: "/", Expires: exp,
+		HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: s.csrfCookie(), Value: hex.EncodeToString(b), Path: "/", Expires: exp,
+		HttpOnly: false, Secure: s.secureCookies(), SameSite: http.SameSiteStrictMode})
+}
+
+func (s *Server) clearLoginCookies(w http.ResponseWriter) {
+	for _, n := range []string{s.sessionCookie(), s.csrfCookie()} {
+		http.SetCookie(w, &http.Cookie{Name: n, Value: "", Path: "/", MaxAge: -1,
+			HttpOnly: n == s.sessionCookie(), Secure: s.secureCookies(), SameSite: http.SameSiteStrictMode})
+	}
+}
+
+func (s *Server) newCrossOrigin() *http.CrossOriginProtection {
+	cop := http.NewCrossOriginProtection()
+	if u, err := url.Parse(s.Cfg.Server.PublicURL); err == nil && u.Scheme != "" && u.Host != "" {
+		// Behind a reverse proxy the Host header may differ from the public origin.
+		if err := cop.AddTrustedOrigin(u.Scheme + "://" + u.Host); err != nil {
+			slog.Warn("cannot trust public_url origin for CSRF checks", "err", err)
+		}
+	}
+	return cop
+}
+
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+// checkCSRF validates a cookie-authenticated request.
+func (s *Server) checkCSRF(r *http.Request) bool {
+	if safeMethod(r.Method) {
+		return true
+	}
+	if s.cop.Check(r) != nil {
+		return false
+	}
+	c, err := r.Cookie(s.csrfCookie())
+	hdr := r.Header.Get("X-CSRF-Token")
+	return err == nil && len(c.Value) == 64 && subtle.ConstantTimeCompare([]byte(c.Value), []byte(hdr)) == 1
+}
+
+// credentials extracts the token and whether it came from the cookie.
+func (s *Server) credentials(r *http.Request) (tok string, cookie bool) {
+	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return t, false
+	}
+	if c, err := r.Cookie(s.sessionCookie()); err == nil {
+		return c.Value, true
+	}
+	return "", false
+}
+
+// webLogin exchanges an API key for a browser session (for deployments
+// without SSO). The key itself is never stored in the browser.
+func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) {
+	if s.cop.Check(r) != nil {
+		writeErr(w, 403, "cross-origin request rejected")
+		return
+	}
+	var in struct {
+		APIKey string `json:"api_key"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	p, err := s.Tokens.Verify(r.Context(), strings.TrimSpace(in.APIKey))
+	if err != nil || p.TokenKind != "api_key" {
+		_ = s.Store.Audit(r.Context(), "", "auth.web_login_failed", "", s.clientIP(r), nil)
+		writeErr(w, 401, "invalid API key")
+		return
+	}
+	tok, exp, err := s.Tokens.IssueSession(r.Context(), p.User.ID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	_ = s.Store.Audit(r.Context(), p.User.ID, "auth.web_login", p.User.ID, s.clientIP(r), nil)
+	s.setLoginCookies(w, tok, exp)
+	writeJSON(w, 200, map[string]any{"user": p.User})
+}
+
+// startWebOIDC binds the OIDC state to this browser so a login started by
+// someone else cannot be completed here (login CSRF).
+func (s *Server) startWebOIDC(w http.ResponseWriter, r *http.Request) {
+	u, err := s.OIDC.LoginURL(r.Context(), r.PathValue("provider"), auth.WebLogin)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	pu, err := url.Parse(u)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	// Lax: the callback is a top-level navigation back from the IdP.
+	http.SetCookie(w, &http.Cookie{Name: oidcStateCookie, Value: pu.Query().Get("state"), Path: "/auth/oidc/callback",
+		MaxAge: 600, HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode})
+	http.Redirect(w, r, u, http.StatusFound)
+}
+
+func (s *Server) finishWebOIDC(w http.ResponseWriter, r *http.Request, state string, res *auth.CallbackResult) {
+	http.SetCookie(w, &http.Cookie{Name: oidcStateCookie, Value: "", Path: "/auth/oidc/callback", MaxAge: -1,
+		HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode})
+	c, err := r.Cookie(oidcStateCookie)
+	if err != nil || state == "" || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
+		_ = s.Store.Audit(r.Context(), res.User.ID, "auth.sso_state_mismatch", res.User.ID, s.clientIP(r), nil)
+		writeErr(w, 403, "login was not started in this browser")
+		return
+	}
+	tok, exp, err := s.OIDC.ExchangeCode(r.Context(), res.LoginCode)
+	if err != nil {
+		writeErr(w, 401, "login expired")
+		return
+	}
+	s.setLoginCookies(w, tok, exp)
+	http.Redirect(w, r, "/ui/", http.StatusFound)
+}
+
+// uiHandler serves the embedded UI with its own CSP.
+func (s *Server) uiHandler() http.Handler {
+	sub, err := fs.Sub(uiFiles, "ui")
+	if err != nil {
+		panic(err)
+	}
+	files := http.StripPrefix("/ui/", http.FileServerFS(sub))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", uiCSP)
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		files.ServeHTTP(w, r)
+	})
+}

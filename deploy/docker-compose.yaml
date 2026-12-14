@@ -14,6 +14,8 @@ services:
     deploy: {replicas: 2}
     environment:
       DB_PASSWORD: ${DB_PASSWORD}
+      # Same value on every replica; changing it invalidates all tokens.
+      HARNESS_TOKEN_PEPPER: ${HARNESS_TOKEN_PEPPER:?set HARNESS_TOKEN_PEPPER (openssl rand -hex 32)}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OKTA_CLIENT_SECRET: ${OKTA_CLIENT_SECRET:-}
       DOCKER_HOST: tcp://docker-proxy:2375

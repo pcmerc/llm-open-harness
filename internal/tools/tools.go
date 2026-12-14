@@ -40,27 +40,57 @@ type Tool interface {
 	Run(ctx context.Context, env *Env, input json.RawMessage) (string, error)
 }
 
+// RoleScoped is implemented by tools that only some roles may use (e.g. MCP
+// tools restricted by the administrator). Tools without it are available to
+// every role.
+type RoleScoped interface {
+	AllowedFor(role string) bool
+}
+
 // Registry holds the tools available to a run.
 type Registry struct{ tools map[string]Tool }
 
 func NewRegistry(ts ...Tool) *Registry {
 	r := &Registry{tools: map[string]Tool{}}
 	for _, t := range ts {
-		r.tools[t.Spec().Name] = t
+		r.Add(t)
 	}
 	return r
 }
 
-func (r *Registry) Get(name string) (Tool, bool) {
-	t, ok := r.tools[name]
-	return t, ok
+// Add registers t. Later registrations never replace earlier ones, so an MCP
+// server cannot shadow a built-in tool.
+func (r *Registry) Add(t Tool) bool {
+	name := t.Spec().Name
+	if _, dup := r.tools[name]; dup {
+		return false
+	}
+	r.tools[name] = t
+	return true
 }
 
-// Specs returns tool specs sorted by name (stable prompts help caching).
-func (r *Registry) Specs() []llm.ToolSpec {
+func allowed(t Tool, role string) bool {
+	rs, ok := t.(RoleScoped)
+	return !ok || rs.AllowedFor(role)
+}
+
+// Get returns the named tool if role may use it.
+func (r *Registry) Get(name, role string) (Tool, bool) {
+	t, ok := r.tools[name]
+	if !ok || !allowed(t, role) {
+		return nil, false
+	}
+	return t, true
+}
+
+// Specs returns the specs of tools role may use, sorted by name (stable
+// prompts help caching).
+func (r *Registry) Specs(role string) []llm.ToolSpec {
 	out := make([]llm.ToolSpec, 0, len(r.tools))
 	for _, t := range r.tools {
-		out = append(out, t.Spec())
+		if allowed(t, role) {
+			out = append(out, t.Spec())
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

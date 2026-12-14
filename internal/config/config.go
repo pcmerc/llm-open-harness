@@ -7,6 +7,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -26,6 +28,43 @@ type Config struct {
 	Tools     Tools            `yaml:"tools"`
 	RateLimit RateLimit        `yaml:"rate_limit"`
 	Policy    Policy           `yaml:"policy"`
+	// MCPServers are Model Context Protocol servers whose tools are offered
+	// to the model. Only administrators (via this file) can add them.
+	MCPServers []MCPServer `yaml:"mcp_servers"`
+}
+
+// MCPServer configures one MCP server. Its tools are exposed as
+// mcp__<name>__<tool> and always go through policy and approval.
+type MCPServer struct {
+	Name      string `yaml:"name"`      // [a-z0-9_-], no "__"
+	Transport string `yaml:"transport"` // http (streamable HTTP) | stdio
+
+	// http: endpoint (https, or http on loopback) and secret headers taken
+	// from environment variables, e.g. {Authorization: GITHUB_MCP_TOKEN}.
+	URL        string            `yaml:"url"`
+	HeadersEnv map[string]string `yaml:"headers_env"`
+
+	// stdio: argv run inside a hardened container from image. The process
+	// gets no workspace mount and no network unless network: bridge.
+	Image   string            `yaml:"image"`
+	Command []string          `yaml:"command"`
+	EnvFrom map[string]string `yaml:"env_from"` // server env var -> host env var
+	Network string            `yaml:"network"`  // none (default) | bridge
+	Memory  string            `yaml:"memory"`
+	CPUs    string            `yaml:"cpus"`
+	// AllowUnsandboxed runs a stdio server directly on the host when
+	// image is empty. Development only.
+	AllowUnsandboxed bool `yaml:"allow_unsandboxed"`
+
+	AllowedRoles []string `yaml:"allowed_roles"` // empty = every role
+	Tools        []string `yaml:"tools"`         // allowlist of server tool names; empty = all
+	// TrustAnnotations honours the server's readOnlyHint, letting policy
+	// auto-allow tools the server claims are read-only. Off by default:
+	// annotations are self-reported by the server.
+	TrustAnnotations bool          `yaml:"trust_annotations"`
+	Timeout          time.Duration `yaml:"timeout"`
+	// Required makes startup fail if the server cannot be reached.
+	Required bool `yaml:"required"`
 }
 
 type Server struct {
@@ -61,6 +100,10 @@ type Auth struct {
 	SessionTTL time.Duration  `yaml:"session_ttl"`
 	// BootstrapAdminEmails are promoted to admin on first login.
 	BootstrapAdminEmails []string `yaml:"bootstrap_admin_emails"`
+	// TokenPepperEnv names the env var holding the secret (>= 32 bytes) used
+	// to HMAC tokens before storage. Default HARNESS_TOKEN_PEPPER. Changing
+	// it invalidates all API keys and sessions.
+	TokenPepperEnv string `yaml:"token_pepper_env"`
 }
 
 type ProviderConfig struct {
@@ -97,7 +140,7 @@ type Agent struct {
 }
 
 type Sandbox struct {
-	Mode          string        `yaml:"mode"` // docker | local | none
+	Mode          string        `yaml:"mode"` // docker | kubernetes | firecracker | local | none
 	Image         string        `yaml:"image"`
 	Memory        string        `yaml:"memory"`
 	CPUs          string        `yaml:"cpus"`
@@ -105,7 +148,38 @@ type Sandbox struct {
 	Network       string        `yaml:"network"` // none (default) | bridge
 	Timeout       time.Duration `yaml:"timeout"`
 	WorkspaceRoot string        `yaml:"workspace_root"`
-	Runtime       string        `yaml:"runtime"` // e.g. runsc (gVisor)
+	Runtime       string        `yaml:"runtime"` // docker --runtime / k8s RuntimeClass, e.g. runsc (gVisor)
+
+	Kubernetes  KubernetesSandbox  `yaml:"kubernetes"`
+	Firecracker FirecrackerSandbox `yaml:"firecracker"`
+}
+
+// KubernetesSandbox runs commands as pods. Workspaces must live on an RWX
+// PersistentVolumeClaim mounted at workspace_root in the server and
+// available to sandbox pods in the same namespace.
+type KubernetesSandbox struct {
+	Namespace      string            `yaml:"namespace"`
+	APIServer      string            `yaml:"api_server"` // default: in-cluster
+	TokenEnv       string            `yaml:"token_env"`  // default: in-cluster service account token
+	TokenFile      string            `yaml:"token_file"`
+	CAFile         string            `yaml:"ca_file"`
+	WorkspacePVC   string            `yaml:"workspace_pvc"`
+	ServiceAccount string            `yaml:"service_account"`
+	NodeSelector   map[string]string `yaml:"node_selector"`
+	RunAsUser      int64             `yaml:"run_as_user"` // default: server uid (65534 if root)
+}
+
+// FirecrackerSandbox runs each command in a microVM. The rootfs image must
+// contain the harness guest agent (cmd/fc-agent) as /sbin/init.
+type FirecrackerSandbox struct {
+	Binary     string `yaml:"binary"`
+	Jailer     string `yaml:"jailer"` // strongly recommended in production
+	Kernel     string `yaml:"kernel"`
+	Rootfs     string `yaml:"rootfs"`
+	ChrootBase string `yaml:"chroot_base"`
+	UID        int    `yaml:"uid"` // jailer uid/gid for the VMM process
+	GID        int    `yaml:"gid"`
+	StateDir   string `yaml:"state_dir"` // sockets and per-VM files (no jailer)
 }
 
 type Tools struct {
@@ -116,10 +190,17 @@ type Tools struct {
 }
 
 type RateLimit struct {
-	RequestsPerMinute int `yaml:"requests_per_minute"`
-	Burst             int `yaml:"burst"`
-	TokensPerDay      int `yaml:"tokens_per_day"`
-	MaxConcurrentRuns int `yaml:"max_concurrent_runs"`
+	// Backend: auto | memory | redis | database. auto = redis when
+	// redis_url_env is set, else database for postgres/mysql, else memory.
+	Backend     string `yaml:"backend"`
+	RedisURLEnv string `yaml:"redis_url_env"` // env var holding redis:// or rediss:// URL
+	// FailClosed rejects requests when the shared backend is unreachable
+	// (default: fail open and log, favoring availability).
+	FailClosed        bool `yaml:"fail_closed"`
+	RequestsPerMinute int  `yaml:"requests_per_minute"`
+	Burst             int  `yaml:"burst"`
+	TokensPerDay      int  `yaml:"tokens_per_day"`
+	MaxConcurrentRuns int  `yaml:"max_concurrent_runs"`
 }
 
 // PolicyRule is evaluated in order; first match wins.
@@ -182,6 +263,9 @@ func (c *Config) applyDefaults() {
 	if c.Database.DSN == "" && c.Database.Driver == "sqlite" {
 		c.Database.DSN = "file:harness.db"
 	}
+	if c.Auth.TokenPepperEnv == "" {
+		c.Auth.TokenPepperEnv = "HARNESS_TOKEN_PEPPER"
+	}
 	if c.Auth.SessionTTL == 0 {
 		c.Auth.SessionTTL = 12 * time.Hour
 	}
@@ -200,6 +284,21 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Sandbox.Mode == "" {
 		c.Sandbox.Mode = "docker"
+	}
+	for i := range c.MCPServers {
+		m := &c.MCPServers[i]
+		if m.Timeout == 0 {
+			m.Timeout = 60 * time.Second
+		}
+		if m.Network == "" {
+			m.Network = "none"
+		}
+		if m.Memory == "" {
+			m.Memory = "512m"
+		}
+		if m.CPUs == "" {
+			m.CPUs = "1"
+		}
 	}
 	if c.Sandbox.Image == "" {
 		c.Sandbox.Image = "alpine:3.20"
@@ -223,6 +322,16 @@ func (c *Config) applyDefaults() {
 	def(&c.RateLimit.RequestsPerMinute, 120)
 	def(&c.RateLimit.Burst, 30)
 	def(&c.RateLimit.MaxConcurrentRuns, 4)
+	if c.RateLimit.Backend == "" || c.RateLimit.Backend == "auto" {
+		switch {
+		case c.RateLimit.RedisURLEnv != "":
+			c.RateLimit.Backend = "redis"
+		case c.Database.Driver != "sqlite":
+			c.RateLimit.Backend = "database"
+		default:
+			c.RateLimit.Backend = "memory"
+		}
+	}
 	if c.Policy.Default == "" {
 		c.Policy.Default = "ask"
 	}
@@ -241,10 +350,32 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("config: unsupported database driver %q", c.Database.Driver)
 	}
+	switch c.RateLimit.Backend {
+	case "memory", "database":
+	case "redis":
+		if c.RateLimit.RedisURLEnv == "" {
+			return fmt.Errorf("config: rate_limit.backend=redis requires redis_url_env")
+		}
+	default:
+		return fmt.Errorf("config: rate_limit.backend must be auto|memory|redis|database")
+	}
 	switch c.Sandbox.Mode {
 	case "docker", "local", "none":
+	case "kubernetes":
+		k := c.Sandbox.Kubernetes
+		if k.Namespace == "" || k.WorkspacePVC == "" {
+			return fmt.Errorf("config: sandbox.kubernetes needs namespace and workspace_pvc")
+		}
+	case "firecracker":
+		f := c.Sandbox.Firecracker
+		if f.Kernel == "" || f.Rootfs == "" {
+			return fmt.Errorf("config: sandbox.firecracker needs kernel and rootfs")
+		}
+		if f.Jailer != "" && (f.UID <= 0 || f.GID <= 0) {
+			return fmt.Errorf("config: sandbox.firecracker.jailer requires a non-root uid and gid")
+		}
 	default:
-		return fmt.Errorf("config: sandbox.mode must be docker|local|none")
+		return fmt.Errorf("config: sandbox.mode must be docker|kubernetes|firecracker|local|none")
 	}
 	if c.Sandbox.Network != "none" && c.Sandbox.Network != "bridge" {
 		return fmt.Errorf("config: sandbox.network must be none|bridge")
@@ -296,6 +427,9 @@ func (c *Config) Validate() error {
 	if len(c.Auth.OIDC) > 0 && c.Server.PublicURL == "" {
 		return fmt.Errorf("config: server.public_url is required for OIDC redirects")
 	}
+	if err := c.validateMCP(); err != nil {
+		return err
+	}
 	for _, r := range c.Policy.Rules {
 		switch r.Decision {
 		case "allow", "ask", "deny":
@@ -322,4 +456,84 @@ func Secret(envName string) string {
 		return ""
 	}
 	return os.Getenv(envName)
+}
+
+var (
+	mcpName    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	envName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	headerName = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]{1,64}$`)
+)
+
+func (c *Config) validateMCP() error {
+	seen := map[string]bool{}
+	for _, m := range c.MCPServers {
+		if !mcpName.MatchString(m.Name) || strings.Contains(m.Name, "__") {
+			return fmt.Errorf("config: mcp server name %q must match [a-z0-9_-]{1,32} without \"__\"", m.Name)
+		}
+		if seen[m.Name] {
+			return fmt.Errorf("config: duplicate mcp server %q", m.Name)
+		}
+		seen[m.Name] = true
+		bad := func(f string, a ...any) error {
+			return fmt.Errorf("config: mcp server %q: "+f, append([]any{m.Name}, a...)...)
+		}
+		for _, r := range m.AllowedRoles {
+			if !validRoles[r] {
+				return bad("unknown role %q", r)
+			}
+		}
+		if m.Timeout < time.Second || m.Timeout > time.Hour {
+			return bad("timeout must be between 1s and 1h")
+		}
+		switch m.Transport {
+		case "http":
+			u, err := url.Parse(m.URL)
+			if err != nil || u.Host == "" {
+				return bad("invalid url")
+			}
+			if u.User != nil {
+				return bad("put credentials in headers_env, not the url")
+			}
+			if u.Scheme != "https" && (u.Scheme != "http" || !loopbackHost(u.Hostname())) {
+				return bad("url must be https (plain http only on loopback)")
+			}
+			for h, e := range m.HeadersEnv {
+				if !headerName.MatchString(h) || !envName.MatchString(e) {
+					return bad("invalid headers_env entry %q", h)
+				}
+			}
+			if len(m.Command) > 0 || m.Image != "" || len(m.EnvFrom) > 0 {
+				return bad("command, image and env_from are for stdio servers")
+			}
+		case "stdio":
+			if len(m.Command) == 0 || m.Command[0] == "" {
+				return bad("stdio needs command")
+			}
+			if m.Image == "" && !m.AllowUnsandboxed {
+				return bad("stdio servers run in a container: set image (or allow_unsandboxed for development)")
+			}
+			if m.Network != "none" && m.Network != "bridge" {
+				return bad("network must be none|bridge")
+			}
+			for k, e := range m.EnvFrom {
+				if !envName.MatchString(k) || !envName.MatchString(e) {
+					return bad("invalid env_from entry %q", k)
+				}
+			}
+			if m.URL != "" || len(m.HeadersEnv) > 0 {
+				return bad("url and headers_env are for http servers")
+			}
+		default:
+			return bad("transport must be http|stdio")
+		}
+	}
+	return nil
+}
+
+func loopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }

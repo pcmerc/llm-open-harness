@@ -1,0 +1,99 @@
+# Sandbox namespace for sandbox.mode: kubernetes.
+#
+#   kubectl apply -f deploy/kubernetes/sandbox.yaml
+#
+# Assumes the harness server runs in namespace "harness" with service
+# account "harness-server", and that both namespaces can mount the RWX
+# workspace volume (adjust storageClassName). Sandbox pods are created in
+# "harness-sandbox".
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: harness-sandbox
+  labels:
+    # The API server itself rejects pods that violate the restricted profile.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+# network: none -> deny all ingress and egress for every pod in the namespace.
+# The harness refuses to start if it can see that this policy is missing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: harness-sandbox
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sandbox-quota
+  namespace: harness-sandbox
+spec:
+  hard:
+    pods: "50"
+    requests.cpu: "50"
+    requests.memory: 100Gi
+    limits.cpu: "50"
+    limits.memory: 100Gi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: sandbox-limits
+  namespace: harness-sandbox
+spec:
+  limits:
+    - type: Container
+      max: {cpu: "4", memory: 8Gi}
+      default: {cpu: "1", memory: 512Mi}
+      defaultRequest: {cpu: 100m, memory: 128Mi}
+---
+# Least privilege for the harness server: manage pods in this namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: harness-sandbox-runner
+  namespace: harness-sandbox
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: harness-sandbox-runner
+  namespace: harness-sandbox
+subjects:
+  - kind: ServiceAccount
+    name: harness-server
+    namespace: harness
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: harness-sandbox-runner
+---
+# Shared workspace volume (must be ReadWriteMany). PVCs are namespaced, so
+# the server namespace needs its own PVC bound to a PV on the SAME backing
+# share (e.g. two PVs pointing at one NFS/EFS/Filestore export), mounted at
+# sandbox.workspace_root. Alternatively run the server in this namespace.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: harness-workspaces
+  namespace: harness-sandbox
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 100Gi
+  # storageClassName: efs-sc | azurefile | filestore | nfs-client

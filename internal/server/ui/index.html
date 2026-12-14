@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>LLM Open Harness</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="#/sessions">LLM Open Harness</a>
+  <nav id="nav" hidden>
+    <a href="#/sessions">Sessions</a>
+    <a href="#/keys">API keys</a>
+    <a href="#/admin" id="nav-admin" hidden>Admin</a>
+    <span id="whoami"></span>
+    <button id="logout" type="button" class="link">Sign out</button>
+  </nav>
+</header>
+<main id="main" aria-live="polite"></main>
+<noscript>This interface needs JavaScript. The CLI and HTTP API work without it.</noscript>
+</body>
+</html>

@@ -12,9 +12,13 @@ The harness has to stay safe when:
 3. **Credentials leak.** Tokens show up in logs, shell history and screenshots.
 4. **Replicas fail mid-run.**
 
-Out of scope for v1: a malicious administrator, a compromised identity
-provider, and kernel escapes from a container. Use `sandbox.runtime: runsc`
-(gVisor) or a microVM executor if that last one matters to you.
+5. **MCP servers are third-party code.** Their tool names, descriptions,
+   schemas, annotations and results are untrusted.
+6. **Browsers visit hostile sites** while signed in to the web UI (CSRF, XSS).
+
+Out of scope: a malicious administrator, a compromised identity provider, and
+kernel escapes from a container. Use `sandbox.runtime: runsc` (gVisor) or the
+Firecracker executor if that last one matters to you.
 
 ## Controls
 
@@ -27,6 +31,21 @@ provider, and kernel escapes from a container. Use `sandbox.runtime: runsc`
 * No server environment variables reach tools. Both executors pass an explicit
   minimal environment, and `TestLocalScrubsEnv` checks this.
 * A timeout kills the container itself (`docker rm -f`), not just the CLI.
+* **Kubernetes** (`sandbox.mode: kubernetes`): one pod per command with no
+  service-account token, non-root UID, read-only root filesystem, all
+  capabilities dropped, seccomp `RuntimeDefault`, resource limits and an
+  optional RuntimeClass (gVisor/Kata). The namespace should enforce the
+  `restricted` Pod Security Standard, and the server refuses to start if the
+  namespace has no NetworkPolicy (see `deploy/kubernetes/sandbox.yaml`, which
+  ships a default-deny policy and a namespace-scoped Role). Pods are deleted
+  after each command and a reaper removes orphans.
+* **Firecracker** (`sandbox.mode: firecracker`): one microVM per command with a
+  separate guest kernel, no network interface at all, a read-only rootfs, and
+  the workspace copied in and out over vsock. The guest is treated as hostile:
+  the host only extracts regular files and directories, rejects absolute,
+  `..`, backslash and NUL names, never follows symlinks, strips setuid bits and
+  caps total size and entry count. Run it under the jailer (chroot, namespaces,
+  non-root uid) in production.
 * `sandbox.mode: local` gives **no isolation** and logs a warning at startup.
   Use it for development only.
 * Give the server access to Docker through a socket proxy that allows only the
@@ -47,6 +66,32 @@ provider, and kernel escapes from a container. Use `sandbox.runtime: runsc`
   and similar ranges, which defeats DNS rebinding. Redirects are re-checked,
   credentials in URLs are rejected, and environment proxies are ignored
   because they would bypass the IP check.
+
+### MCP servers
+* Only administrators can add servers (config file). Tools are namespaced
+  `mcp__<server>__<tool>`, sanitized and length-capped, and can never replace a
+  built-in tool. `allowed_roles` hides a server's tools from other roles
+  entirely; an optional `tools` allowlist limits what is exposed.
+* Descriptions are stripped of control and bidi-override characters and
+  truncated; schemas must be object schemas under 64 KiB; results are capped
+  and prefixed with a notice that they are untrusted data.
+* `readOnlyHint` is ignored unless `trust_annotations: true`, so MCP tools need
+  approval by default. The policy engine never lets a `"*"` allow rule or a
+  permissive `policy.default` auto-allow an MCP tool: an allow rule must name
+  it (e.g. `mcp__github__get_*`).
+* **stdio** servers run in a fresh container per connection: `--network none`
+  unless `network: bridge`, read-only rootfs, all capabilities dropped,
+  `no-new-privileges`, uid 65534, resource limits, no workspace mount. Secrets
+  from `env_from` go through the docker CLI's environment (`-e NAME`), never
+  its argv, and no other server environment is passed. Running on the host
+  requires the explicit `allow_unsandboxed` development flag.
+* **HTTP** servers must use HTTPS (plain HTTP only on loopback). Credentials go
+  in `headers_env`, never the URL, and redirects are refused so secret headers
+  cannot be sent to another origin.
+* The client offers no sampling or elicitation, so a server cannot make the
+  harness call a model or prompt a user. Failed calls are not retried, because
+  tools may not be idempotent; the connection is re-established on the next
+  call.
 
 ### Tool policy and approvals
 * The policy is ordered allow/ask/deny rules, scoped by tool, argument regex
@@ -79,12 +124,35 @@ provider, and kernel escapes from a container. Use `sandbox.runtime: runsc`
   login code valid for 2 minutes travels in the URL, and the CLI exchanges it
   over a POST. Session tokens never appear in URLs or browser history.
 * **Tokens:** 256-bit random values with an identifiable prefix (`olh_k_` /
-  `olh_s_`) so secret scanners can spot them. Only the SHA-256 hash is stored.
+  `olh_s_`) so secret scanners can spot them. Only
+  HMAC-SHA256(pepper, token) is stored. The pepper is a server-side secret
+  (`auth.token_pepper_env`, at least 32 bytes) that never touches the
+  database, so a leaked database can't be used to test guessed or stolen
+  tokens offline. A slow password KDF isn't used: tokens already carry 256
+  bits of entropy, and every request would pay for it. Rotating the pepper
+  invalidates every token.
   API keys expire (90 days by default, 365 at most). Disabling a user or
   changing their role revokes all of their tokens immediately.
 * **RBAC:** permissions are checked for every route. A resource owned by
   someone else returns **404, not 403**, so its existence doesn't leak. Admins
   can't change their own role or disable themselves.
+
+### Web UI
+* Static files embedded in the binary with their own CSP: `script-src 'self'`,
+  no inline scripts or styles, no `eval`, no third-party origins,
+  `frame-ancestors 'none'`, `base-uri 'none'`.
+* All model, tool and user content is rendered with `textContent`. A test
+  fails the build if `app.js` contains an HTML sink such as `innerHTML`.
+* The browser holds a login session (never an API key) in an `HttpOnly`,
+  `SameSite=Strict` cookie, `Secure` with the `__Host-` prefix over HTTPS.
+  Signing in with an API key exchanges it for a session; the key is not kept.
+* Cookie-authenticated requests that change state must pass Go's
+  `CrossOriginProtection` (`Sec-Fetch-Site`/`Origin`) **and** a double-submit
+  CSRF token (`X-CSRF-Token` header equal to the `olh_csrf` cookie). Bearer
+  token clients are unaffected. A cookie can only carry a session token.
+* Browser SSO binds the OIDC `state` to the browser with a short-lived cookie,
+  so a login started elsewhere can't be completed in a victim's browser.
+* Logging out revokes the session server-side, not just the cookie.
 
 ### API hardening
 * Strict JSON decoding (unknown fields are rejected), a body size limit, and
@@ -112,8 +180,12 @@ create/run/cancel/delete, approval decisions, policy denials and user changes
 all go to `audit_log` with actor, target, IP and timestamp.
 
 ## Known limitations / roadmap
-* The rate limiter is in-memory, so its limits apply per replica. A Redis-backed
-  limiter is needed for globally exact limits.
+* Rate limits are shared across replicas only with the `redis` or `database`
+  backend; `memory` is per replica. By default the limiter fails open if Redis
+  or the database is unreachable; set `rate_limit.fail_closed: true` to reject
+  requests instead.
+* MCP tool lists are discovered at startup. A server that is down then stays
+  disabled until restart (set `required: true` to refuse to start instead).
 * SQLite is for a single node. Use Postgres or MySQL for multiple replicas.
 * MySQL ignores inline `REFERENCES`. The store deletes child rows explicitly
   when a session is deleted.

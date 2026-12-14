@@ -53,8 +53,12 @@ type Executor interface {
 var ErrDisabled = errors.New("command execution is disabled (sandbox.mode=none)")
 
 // New picks an executor from config.
-func New(cfg config.Sandbox) (Executor, error) {
+func New(ctx context.Context, cfg config.Sandbox) (Executor, error) {
 	switch cfg.Mode {
+	case "kubernetes":
+		return newKubernetes(ctx, cfg)
+	case "firecracker":
+		return newFirecracker(cfg)
 	case "docker":
 		if _, err := exec.LookPath("docker"); err != nil {
 			return nil, fmt.Errorf("sandbox: docker mode selected but docker CLI not found: %w", err)

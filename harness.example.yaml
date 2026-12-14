@@ -21,6 +21,10 @@ database:
 auth:
   session_ttl: 12h
   bootstrap_admin_emails: [admin@example.com]
+  # Env var with the secret (>= 32 bytes) used to HMAC tokens before they are
+  # stored. Required. Use the same value on every replica; changing it
+  # invalidates all API keys and sessions. Generate: openssl rand -hex 32
+  token_pepper_env: HARNESS_TOKEN_PEPPER
   oidc:
     - name: okta
       issuer: https://example.okta.com/oauth2/default
@@ -75,7 +79,7 @@ agent:
   run_timeout: 1h
 
 sandbox:
-  mode: docker                  # docker (recommended) | local (NO isolation, dev only) | none
+  mode: docker                  # docker | kubernetes | firecracker | local (NO isolation, dev only) | none
   image: harness-sandbox:latest # see sandbox/Dockerfile; any image with sh works
   memory: 1g
   cpus: "2"
@@ -83,7 +87,19 @@ sandbox:
   network: none                 # none | bridge
   timeout: 2m
   workspace_root: ./workspaces
-  # runtime: runsc              # gVisor for a stronger kernel boundary
+  # runtime: runsc              # docker --runtime / k8s RuntimeClass (gVisor, kata) for a stronger kernel boundary
+  kubernetes:                   # mode: kubernetes — apply deploy/kubernetes/sandbox.yaml first
+    namespace: harness-sandbox
+    workspace_pvc: harness-workspaces   # RWX; same share mounted at workspace_root in the server
+    # api_server / token_env / ca_file default to the in-cluster service account
+  firecracker:                  # mode: firecracker — see deploy/firecracker/README.md
+    binary: /usr/local/bin/firecracker
+    jailer: /usr/local/bin/jailer        # recommended; requires uid/gid below
+    uid: 10100
+    gid: 10100
+    chroot_base: /srv/jailer
+    kernel: /var/lib/harness/vmlinux
+    rootfs: /var/lib/harness/sandbox-rootfs.ext4
 
 tools:
   http_fetch:
@@ -91,10 +107,13 @@ tools:
     allowed_hosts: [docs.python.org, "*.golang.org", pkg.go.dev]
 
 rate_limit:
+  backend: auto                 # auto | memory | redis | database (auto: redis if redis_url_env, else database for postgres/mysql)
+  # redis_url_env: REDIS_URL    # env var with rediss://user:pass@host:6380/0 (TLS recommended)
+  fail_closed: false            # true = reject requests when the shared backend is down
   requests_per_minute: 120
   burst: 30
   tokens_per_day: 5000000       # per user, 0 = unlimited
-  max_concurrent_runs: 4        # per user, per replica
+  max_concurrent_runs: 4        # per user (shared across replicas with redis/database)
 
 policy:
   default: ask                  # for non-read-only tools without a matching rule
@@ -103,3 +122,26 @@ policy:
     - {tool: write_file, match: '^\.(github|git)/', decision: deny}
     - {tool: edit_file, match: '^\.(github|git)/', decision: deny}
     - {tool: "*", decision: deny, roles: [viewer]}
+    # MCP tools are never allowed by "*" rules or a permissive default; name them:
+    # - {tool: "mcp__github__get_*", decision: allow}
+
+# Model Context Protocol servers (administrator-configured only). Tools appear
+# as mcp__<name>__<tool>, require approval by default, and their output is
+# labelled untrusted.
+mcp_servers: []
+#  - name: github
+#    transport: http                       # streamable HTTP; https required (http only on loopback)
+#    url: https://api.githubcopilot.com/mcp/
+#    headers_env: {Authorization: GITHUB_MCP_AUTH}   # env var holds "Bearer <token>"
+#    allowed_roles: [admin, operator]      # empty = every role
+#    tools: [get_issue, list_issues, create_issue]   # optional allowlist
+#    timeout: 60s
+#  - name: fetch
+#    transport: stdio                      # runs in a hardened container, never on the host
+#    image: mcp/fetch:latest
+#    command: [mcp-server-fetch]
+#    network: bridge                       # none (default) | bridge
+#    env_from: {}                          # {VAR_IN_CONTAINER: HOST_ENV_VAR}
+#    memory: 256m
+#    trust_annotations: false              # true = honour the server's readOnlyHint
+#    required: false                       # true = refuse to start if unreachable

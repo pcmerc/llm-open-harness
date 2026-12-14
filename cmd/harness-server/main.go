@@ -23,6 +23,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
+	"github.com/pcmerc/llm-open-harness/internal/mcp"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
@@ -56,20 +57,31 @@ func run(cfgPath string, args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	migrateOnly := len(args) > 0 && args[0] == "migrate"
+	pepper := []byte(os.Getenv(cfg.Auth.TokenPepperEnv))
+	if !migrateOnly && len(pepper) < auth.MinPepperBytes {
+		// Checked before opening the store so a misconfigured start changes nothing.
+		return fmt.Errorf("%s must hold a secret of at least %d bytes (generate one with: openssl rand -hex 32)",
+			cfg.Auth.TokenPepperEnv, auth.MinPepperBytes)
+	}
 	st, err := store.Open(ctx, cfg.Database.Driver, cfg.Database.DSN)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	tokens := &auth.Tokens{Store: st, SessionTTL: cfg.Auth.SessionTTL}
+	if migrateOnly {
+		slog.Info("migrations applied")
+		return nil
+	}
+	tokens, err := auth.NewTokens(st, cfg.Auth.SessionTTL, pepper)
+	if err != nil {
+		return err
+	}
 
 	if len(args) > 0 {
 		switch args[0] {
 		case "bootstrap":
 			return bootstrap(ctx, st, tokens, args[1:])
-		case "migrate":
-			slog.Info("migrations applied")
-			return nil
 		default:
 			return fmt.Errorf("unknown subcommand %q (bootstrap|migrate)", args[0])
 		}
@@ -79,7 +91,7 @@ func run(cfgPath string, args []string) error {
 	if err != nil {
 		return err
 	}
-	exec, err := sandbox.New(cfg.Sandbox)
+	exec, err := sandbox.New(ctx, cfg.Sandbox)
 	if err != nil {
 		return err
 	}
@@ -87,9 +99,20 @@ func run(cfgPath string, args []string) error {
 	if cfg.Tools.HTTPFetch.Enabled {
 		allow = cfg.Tools.HTTPFetch.AllowedHosts
 	}
+	toolReg := tools.NewRegistry(tools.Builtins(allow)...)
+	mcpMgr, err := mcp.Start(ctx, cfg.MCPServers, mcp.Options{SandboxRuntime: cfg.Sandbox.Runtime})
+	if err != nil {
+		return err
+	}
+	defer mcpMgr.Close()
+	for _, t := range mcpMgr.Tools() {
+		if !toolReg.Add(t) {
+			slog.Warn("mcp tool name already registered; skipped", "tool", t.Spec().Name)
+		}
+	}
 	host, _ := os.Hostname()
 	runner := &agent.Runner{
-		Store: st, Models: models, Tools: tools.NewRegistry(tools.Builtins(allow)...),
+		Store: st, Models: models, Tools: toolReg,
 		Policy: policy.New(cfg.Policy), Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent,
 		Sandbox: cfg.Sandbox, Budget: cfg.RateLimit.TokensPerDay, Owner: host + "/" + store.NewID()[:8],
 	}
@@ -104,9 +127,13 @@ func run(cfgPath string, args []string) error {
 		}
 	}
 
+	limiter, err := newLimiter(ctx, cfg, st)
+	if err != nil {
+		return err
+	}
 	srv := &server.Server{
 		Cfg: cfg, Store: st, Tokens: tokens, OIDC: oidc, Runner: runner, Models: models,
-		Limiter: ratelimit.NewMemory(cfg.RateLimit.RequestsPerMinute, cfg.RateLimit.Burst, cfg.RateLimit.MaxConcurrentRuns),
+		Limiter: limiter,
 	}
 	hs := &http.Server{
 		Addr:              cfg.Server.Addr,
@@ -144,6 +171,32 @@ func run(cfgPath string, args []string) error {
 	_ = hs.Shutdown(sctx)
 	srv.Shutdown(sctx)
 	return nil
+}
+
+func newLimiter(ctx context.Context, cfg *config.Config, st *store.Store) (ratelimit.Limiter, error) {
+	l := ratelimit.Limits{RequestsPerMinute: cfg.RateLimit.RequestsPerMinute, Burst: cfg.RateLimit.Burst, MaxConcurrent: cfg.RateLimit.MaxConcurrentRuns}
+	switch cfg.RateLimit.Backend {
+	case "redis":
+		url := config.Secret(cfg.RateLimit.RedisURLEnv)
+		if url == "" {
+			return nil, fmt.Errorf("rate_limit: %s is empty", cfg.RateLimit.RedisURLEnv)
+		}
+		if strings.HasPrefix(url, "redis://") && !isLoopbackURL(url) {
+			slog.Warn("redis connection is not TLS (use rediss://)")
+		}
+		return ratelimit.NewRedis(ctx, url, l)
+	case "database":
+		return ratelimit.NewDB(st, l), nil
+	default:
+		if cfg.Database.Driver != "sqlite" {
+			slog.Warn("rate_limit.backend=memory with a shared database: limits apply per replica")
+		}
+		return ratelimit.NewMemory(l), nil
+	}
+}
+
+func isLoopbackURL(u string) bool {
+	return strings.Contains(u, "@127.0.0.1") || strings.Contains(u, "//127.0.0.1") || strings.Contains(u, "localhost")
 }
 
 func isLoopback(addr string) bool {

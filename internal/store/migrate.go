@@ -112,6 +112,23 @@ var migrations = []string{
 	CREATE INDEX audit_time ON audit_log(created_at);`,
 	// 2: rolling conversation summary produced by context compaction
 	`ALTER TABLE sessions ADD COLUMN summary {{TEXT}}`,
+	// 3: shared rate limiting (database backend)
+	`CREATE TABLE rate_windows (
+		rkey {{STR}} NOT NULL,
+		win {{BIG}} NOT NULL,
+		hits {{BIG}} NOT NULL,
+		PRIMARY KEY (rkey, win)
+	);
+	CREATE TABLE rate_slots (
+		id {{ID}} PRIMARY KEY,
+		rkey {{STR}} NOT NULL,
+		expires_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX rate_slots_key ON rate_slots(rkey, expires_at);`,
+	// 4: tokens are now stored as HMAC-SHA256(pepper, token). Old SHA-256
+	// hashes can never match, so remove them; users sign in again and
+	// re-create API keys.
+	`DELETE FROM tokens`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

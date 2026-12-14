@@ -5,6 +5,8 @@
 //  1. Configured rules, first match wins (rules can be scoped to roles).
 //  2. If no rule matches: read-only tools are allowed, everything else falls
 //     to policy.default (ask by default).
+//     MCP tools (prefix "mcp__") are never allowed by a "*" rule or a
+//     permissive default: they need a rule naming them, else approval.
 //  3. A session's auto_approve list may upgrade "ask" to "allow" but can
 //     never override "deny".
 //
@@ -88,8 +90,14 @@ func (e *Engine) Decide(in Input) Result {
 }
 
 func (e *Engine) evaluate(in Input) Result {
+	mcpTool := strings.HasPrefix(in.Tool, MCPPrefix)
 	for _, r := range e.rules {
-		if r.tool != "*" && r.tool != in.Tool {
+		if !toolMatches(r.tool, in.Tool) {
+			continue
+		}
+		if mcpTool && r.decision == Allow && !strings.HasPrefix(r.tool, MCPPrefix) {
+			// Third-party MCP tools are only allowed by rules that name them
+			// (or their server) explicitly; a blanket "*" allow never applies.
 			continue
 		}
 		if len(r.roles) > 0 && !slices.Contains(r.roles, in.Role) {
@@ -113,5 +121,23 @@ func (e *Engine) evaluate(in Input) Result {
 	if in.ReadOnly {
 		return Result{Allow, "read-only tool"}
 	}
+	if mcpTool && e.def == Allow {
+		return Result{Ask, "MCP tools require approval unless a rule allows them"}
+	}
 	return Result{e.def, "policy default"}
+}
+
+// MCPPrefix namespaces tools provided by MCP servers.
+const MCPPrefix = "mcp__"
+
+// toolMatches reports whether a rule's tool pattern matches name. Patterns
+// are an exact name, "*", or a prefix ending in "*" (e.g. "mcp__github__*").
+func toolMatches(pattern, name string) bool {
+	if pattern == "*" || pattern == name {
+		return true
+	}
+	if p, ok := strings.CutSuffix(pattern, "*"); ok && p != "" {
+		return strings.HasPrefix(name, p)
+	}
+	return false
 }

@@ -13,6 +13,9 @@ jobs:
         env: {POSTGRES_PASSWORD: testpw, POSTGRES_DB: harness}
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
       mysql:
         image: mysql:8.4
         env: {MYSQL_ROOT_PASSWORD: testpw, MYSQL_DATABASE: harness}
@@ -21,11 +24,33 @@ jobs:
     env:
       HARNESS_TEST_POSTGRES_DSN: postgres://postgres:testpw@127.0.0.1:5432/harness?sslmode=disable
       HARNESS_TEST_MYSQL_DSN: root:testpw@tcp(127.0.0.1:3306)/harness
+      HARNESS_TEST_REDIS_URL: redis://127.0.0.1:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: {go-version-file: go.mod}
       - run: docker pull alpine:3.20
+      - name: Build MCP stdio probe image
+        run: |
+          CGO_ENABLED=0 go build -o probe ./internal/mcp/testdata/stdioserver
+          printf 'FROM scratch\nCOPY probe /probe\n' | docker build -t olh-mcp-probe -f - .
+          rm probe
+          echo HARNESS_TEST_MCP_DOCKER_IMAGE=olh-mcp-probe >> "$GITHUB_ENV"
       - run: make lint
       - run: make test
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  kubernetes-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Install kind
+        run: |
+          sudo curl -sSLo /usr/local/bin/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64
+          sudo chmod +x /usr/local/bin/kind
+      - name: Create cluster and run sandbox e2e
+        run: |
+          eval "$(deploy/kubernetes/e2e-setup.sh)"
+          go test -count=1 -v -run TestKubernetesE2E ./internal/sandbox/

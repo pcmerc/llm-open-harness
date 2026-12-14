@@ -33,3 +33,48 @@ func TestPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPToolsNeedExplicitRules(t *testing.T) {
+	e := New(config.Policy{Default: "allow", Rules: []config.PolicyRule{
+		{Tool: "*", Decision: "allow"},
+	}})
+	if d := e.Decide(Input{Role: "admin", Tool: "mcp__gh__create_issue"}); d.Decision != Ask {
+		t.Fatalf("wildcard allow applied to MCP tool: %+v", d)
+	}
+	if d := e.Decide(Input{Role: "admin", Tool: "read_file"}); d.Decision != Allow {
+		t.Fatalf("wildcard allow should still apply to built-ins: %+v", d)
+	}
+
+	e = New(config.Policy{Default: "allow"})
+	if d := e.Decide(Input{Role: "admin", Tool: "mcp__gh__x"}); d.Decision != Ask {
+		t.Fatalf("permissive default applied to MCP tool: %+v", d)
+	}
+	if d := e.Decide(Input{Role: "admin", Tool: "mcp__gh__x", ReadOnly: true}); d.Decision != Allow {
+		t.Fatalf("trusted read-only MCP tool: %+v", d)
+	}
+
+	e = New(config.Policy{Default: "ask", Rules: []config.PolicyRule{
+		{Tool: "*", Decision: "deny", Roles: []string{"viewer"}},
+		{Tool: "mcp__gh__get_*", Decision: "allow"},
+		{Tool: "mcp__gh__*", Match: `"repo":"secret`, Decision: "deny"},
+	}})
+	cases := []struct {
+		role, tool, subject string
+		want                Decision
+	}{
+		{"operator", "mcp__gh__get_issue", `{}`, Allow},
+		{"operator", "mcp__gh__create_issue", `{"repo":"public"}`, Ask},
+		{"operator", "mcp__gh__create_issue", `{"repo":"secret-x"}`, Deny},
+		{"viewer", "mcp__gh__get_issue", `{}`, Deny},
+		{"operator", "mcp__other__get_issue", `{}`, Ask},
+	}
+	for _, c := range cases {
+		if d := e.Decide(Input{Role: c.role, Tool: c.tool, Subject: c.subject}); d.Decision != c.want {
+			t.Errorf("%s %s %s = %s, want %s", c.role, c.tool, c.subject, d.Decision, c.want)
+		}
+	}
+	if d := e.Decide(Input{Role: "operator", Tool: "mcp__gh__create_issue", Subject: `{"repo":"secret"}`,
+		AutoApprove: []string{"mcp__gh__create_issue"}}); d.Decision != Deny {
+		t.Fatal("auto-approve must not override deny")
+	}
+}

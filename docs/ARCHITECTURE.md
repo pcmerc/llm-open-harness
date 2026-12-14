@@ -43,13 +43,16 @@
 | `internal/llm/{anthropic,openai,ollama,bedrock,vertex,langchain}` | Wire-format adapters. Bedrock does its own SigV4 signing, checked against AWS's test vector. Vertex uses Google ADC. |
 | `internal/llm/registry` | Builds providers from config and resolves model aliases plus per-role model access. |
 | `internal/agent` | The loop: compaction and summarization, history repair, approval waits, the verification loop, budgets, leases and events. |
-| `internal/tools` | Tool interface and built-ins: `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `http_fetch`. |
-| `internal/sandbox` | Command execution: hardened Docker (production), local (dev only), or disabled. |
+| `internal/tools` | Tool interface, role-scoped registry, and built-ins: `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `http_fetch`. |
+| `internal/mcp` | MCP client: connects to admin-configured servers (streamable HTTP, or stdio inside a hardened container) and exposes their tools as `mcp__<server>__<tool>`. |
+| `internal/sandbox` | Command execution: hardened Docker, Kubernetes pods, Firecracker microVMs, local (dev only), or disabled. |
+| `internal/sandbox/fcproto` | Host↔guest protocol for Firecracker (framed JSON + tar over vsock), with hostile-archive checks. |
+| `cmd/fc-agent` | Guest init for the Firecracker rootfs: runs one command and powers off. |
 | `internal/policy` | Ordered allow/ask/deny rules scoped by tool, argument regex and role. |
 | `internal/auth` | RBAC, API keys and login sessions (hashed opaque tokens), and OIDC SSO (Okta, Entra, Google, any compliant IdP). |
 | `internal/store` | Portable SQL persistence and migrations, users, tokens, sessions, messages, events, approvals, usage and audit. |
-| `internal/ratelimit` | Per-IP and per-user token buckets, plus a per-user concurrent-run cap. |
-| `internal/server` | HTTP API, SSE streaming, and admin endpoints. |
+| `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
+| `internal/server` | HTTP API, SSE streaming, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection). |
 | `bridges/langchain` | Python sidecar that exposes any LangChain chat model over the neutral protocol. |
 
 ## How each harness concern is handled
@@ -57,8 +60,10 @@
 **Tools and execution.** Tools are typed by JSON Schema and inputs are decoded
 strictly (unknown fields are rejected). File tools go through `os.Root`, which
 blocks `..`, absolute paths and symlink escapes at the syscall level. `bash`
-runs only through a `sandbox.Executor`. Output is capped, and timeouts kill the
-container rather than just the CLI process.
+runs only through a `sandbox.Executor` (Docker, Kubernetes or Firecracker).
+Output is capped, and timeouts kill the container, pod or VM rather than just
+the client process. MCP servers add tools at startup; they are filtered by
+role per run and always pass through the same policy and approval path.
 
 **Context management.**
 * *Persistence:* every message and event is written to the DB as it happens, so
@@ -105,7 +110,10 @@ instead of crashing the run. A `max_tokens` stop makes the model continue.
 * Workspaces must be on shared storage (an NFS or EFS volume, or a PVC with
   RWX) if runs for one session can land on different replicas. Otherwise,
   use sticky routing by session.
-* Rate-limit state is per-replica. The `ratelimit.Limiter` interface is where
-  a Redis implementation would go.
-* For high sandbox throughput, point `DOCKER_HOST` at dedicated sandbox hosts,
-  or swap `sandbox.Executor` for a Kubernetes Job or Firecracker backend.
+* Rate limits are shared across replicas with `rate_limit.backend: redis`
+  (atomic Lua scripts using Redis time) or `database` (fixed windows and
+  expiring run slots). `auto` picks Redis when configured, else the database
+  for Postgres/MySQL. Run slots expire, so a crashed replica can't hold them.
+* For sandbox throughput, use `sandbox.mode: kubernetes` (pods scheduled across
+  the cluster; workspaces on an RWX PVC) or `firecracker` on KVM hosts, or
+  point `DOCKER_HOST` at dedicated sandbox hosts.

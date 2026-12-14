@@ -86,7 +86,7 @@ func TestCompactionAcrossTurns(t *testing.T) {
 	cfg, _ := config.Parse([]byte("sandbox:\n  mode: none\n  workspace_root: " + filepath.Join(dir, "ws") + "\nagent:\n  keep_recent_messages: 2\n"))
 	p := &summarizing{}
 	reg := registry.New([]registry.Model{{ModelConfig: config.ModelConfig{Alias: "m", Model: "m", MaxTokens: 100, ContextWindow: 2000}, Provider: p}})
-	exec, _ := sandbox.New(cfg.Sandbox)
+	exec, _ := sandbox.New(context.Background(), cfg.Sandbox)
 	r := &Runner{Store: st, Models: reg, Tools: tools.NewRegistry(), Policy: policy.New(cfg.Policy), Exec: exec, Bus: NewBus(),
 		Cfg: cfg.Agent, Sandbox: cfg.Sandbox, Owner: "t", LeaseTTL: time.Minute}
 	u := &store.User{Email: "a@b.c", Role: "operator"}
