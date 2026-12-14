@@ -45,6 +45,7 @@
 | `internal/agent` | The loop: compaction and summarization, history repair, approval waits, the verification loop, budgets, leases and events. |
 | `internal/tools` | Tool interface, role-scoped registry, and built-ins: `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `http_fetch`. |
 | `internal/mcp` | MCP client: connects to admin-configured servers (streamable HTTP, or stdio inside a hardened container) and exposes their tools as `mcp__<server>__<tool>`. |
+| `internal/egress` | Sandbox egress proxy (`sandbox.network: proxy`): signed per-command grants, host/port allowlist checks, public-address-only dialing, audit; plus the `egress-relay` TCP forwarder. |
 | `internal/sandbox` | Command execution: hardened Docker, Kubernetes pods, Firecracker microVMs, local (dev only), or disabled. |
 | `internal/archive` | Confined tar packing and extraction for workspaces (uploads, downloads, Firecracker transfers): no `..`, absolute paths, links or special files; size and entry limits. |
 | `internal/sandbox/fcproto` | Host↔guest protocol for Firecracker (framed JSON + tar over vsock). |
@@ -52,6 +53,7 @@
 | `internal/policy` | Ordered allow/ask/deny rules scoped by tool, argument regex and role. |
 | `internal/auth` | RBAC, API keys and login sessions (hashed opaque tokens), and OIDC SSO (Okta, Entra, Google, any compliant IdP). |
 | `internal/store` | Portable SQL persistence and migrations, users, tokens, sessions, messages, events, approvals, usage and audit. |
+| `internal/seal` | AES-256-GCM encryption at rest with key ids for rotation; values are bound to their table, column and row (or session and path). Used by `store` and `changes` when `encryption.key_env` is set. |
 | `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
 | `internal/server` | HTTP API, SSE streaming, workspace file transfer, projects, library, search, schedules, session-rail endpoints, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection) with its help (`ui/help.json`). |
 | `internal/changes` | Per-session change tracking: a bounded baseline snapshot outside the workspace, summaries with line counts, and line diffs. |
@@ -64,9 +66,14 @@
 strictly (unknown fields are rejected). File tools go through `os.Root`, which
 blocks `..`, absolute paths and symlink escapes at the syscall level. `bash`
 runs only through a `sandbox.Executor` (Docker, Kubernetes or Firecracker).
+With `sandbox.network: proxy` each command gets a signed grant in its
+`HTTP(S)_PROXY` URL; the egress proxy in the server checks every connection
+against the admin host list and the project's narrowing.
 Output is capped, and timeouts kill the container, pod or VM rather than just
-the client process. MCP servers add tools at startup; they are filtered by
-role per run and always pass through the same policy and approval path.
+the client process. MCP servers add tools at startup (a server that is down then
+is retried in the background and adds its tools when it connects); they are
+filtered by role per run and always pass through the same policy and
+approval path.
 
 **Context management.**
 * *Persistence:* every message and event is written to the DB as it happens, so

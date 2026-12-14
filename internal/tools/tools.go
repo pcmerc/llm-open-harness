@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -27,6 +28,9 @@ type Env struct {
 	RootPath  string   // absolute host path (for sandbox mounts only)
 	Exec      sandbox.Executor
 	MaxOutput int
+	// ProxyURL, when set, issues the egress proxy URL (with a grant valid
+	// for about timeout) for one sandboxed command.
+	ProxyURL func(timeout time.Duration) (string, error)
 }
 
 // Tool is a capability exposed to the model.
@@ -47,8 +51,13 @@ type RoleScoped interface {
 	AllowedFor(role string) bool
 }
 
-// Registry holds the tools available to a run.
-type Registry struct{ tools map[string]Tool }
+// Registry holds the tools available to a run. It is safe for concurrent
+// use: MCP servers that come up after startup add their tools while runs
+// are in progress. Tools are never removed.
+type Registry struct {
+	mu    sync.RWMutex
+	tools map[string]Tool
+}
 
 func NewRegistry(ts ...Tool) *Registry {
 	r := &Registry{tools: map[string]Tool{}}
@@ -62,6 +71,8 @@ func NewRegistry(ts ...Tool) *Registry {
 // server cannot shadow a built-in tool.
 func (r *Registry) Add(t Tool) bool {
 	name := t.Spec().Name
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, dup := r.tools[name]; dup {
 		return false
 	}
@@ -76,7 +87,9 @@ func allowed(t Tool, role string) bool {
 
 // Get returns the named tool if role may use it.
 func (r *Registry) Get(name, role string) (Tool, bool) {
+	r.mu.RLock()
 	t, ok := r.tools[name]
+	r.mu.RUnlock()
 	if !ok || !allowed(t, role) {
 		return nil, false
 	}
@@ -86,12 +99,14 @@ func (r *Registry) Get(name, role string) (Tool, bool) {
 // Specs returns the specs of tools role may use, sorted by name (stable
 // prompts help caching).
 func (r *Registry) Specs(role string) []llm.ToolSpec {
+	r.mu.RLock()
 	out := make([]llm.ToolSpec, 0, len(r.tools))
 	for _, t := range r.tools {
 		if allowed(t, role) {
 			out = append(out, t.Spec())
 		}
 	}
+	r.mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }

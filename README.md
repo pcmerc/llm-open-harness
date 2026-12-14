@@ -19,7 +19,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **MCP** | Admin-configured Model Context Protocol servers over streamable HTTP or stdio (run in a hardened container). Tools are role-scoped, need approval by default, and their output is treated as untrusted. |
 | **Sandbox** | Each command runs in a fresh, isolated environment: a **Docker** container, a **Kubernetes** pod, or a **Firecracker** microVM. No network, read-only rootfs, all capabilities dropped, non-root, resource-limited. gVisor is optional. |
 | **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, and per-tool output caps. |
-| **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database), a concurrent-run cap, daily token budgets, and model access by role. |
+| **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, and model access by role. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
 | **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
 | **Projects** | Group sessions with shared instructions, user-edited memory, a default model, verify commands, auto-approved and disabled tools. |
@@ -27,6 +27,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
+| **Encryption at rest** | Optional AES-256-GCM encryption of messages, tool output, events, approvals, queued messages, summaries and change-tracking baselines (`encryption.key_env`), with key rotation and `harness-server reencrypt`. |
 | **Users** | OIDC SSO (Okta, Entra ID, Google, any OIDC IdP) with group→role mapping, API keys, admin/operator/viewer roles, and an audit log. |
 | **Scale** | Stateless replicas with SQLite, Postgres or MySQL. Session leases give one runner per session across the cluster, and events stream over SSE from any replica. |
 
@@ -151,6 +152,40 @@ menu.
 | `firecracker` | microVM per command | Needs `/dev/kvm`, a kernel and a rootfs with `cmd/fc-agent` as init. See `deploy/firecracker/README.md`. |
 | `local` | None | Development only. |
 
+`sandbox.network` controls what commands can reach: `none` (default),
+`bridge` (anything), or `proxy` (Docker and Kubernetes): only the hosts in
+`sandbox.egress.allowed_hosts`, through an egress proxy built into the
+server that checks each request, refuses internal addresses and audits
+access. Projects can narrow the list or turn network access off. Setup:
+
+* **Docker:** create the network with
+  `docker network create --internal -o com.docker.network.bridge.inhibit_ipv4=true harness-egress`
+  and run the relay container (`harness-server egress-relay -to <server>:3128`)
+  on that network and one where the server's port 3128 is reachable;
+  `deploy/docker-compose.yaml` does both (`--profile egress`). Set
+  `sandbox.egress.proxy_address: egress-relay:3128`.
+* **Kubernetes:** apply `deploy/kubernetes/sandbox-egress.yaml` and set
+  `proxy_address` to the `harness-egress` Service.
+
+## Encryption at rest
+
+Set `encryption.key_env` to the name of an environment variable holding a
+32-byte key (`openssl rand -hex 32`). Messages, tool output, events, approval
+inputs, queued messages, compaction summaries and change-tracking baselines
+are then stored encrypted (AES-256-GCM), each bound to its row or path.
+Existing plaintext stays readable. To rotate, list the old variable under
+`previous_key_envs`, set the new key, stop the servers and run:
+
+```bash
+./bin/harness-server -config harness.yaml reencrypt
+```
+
+Afterwards, vacuum the database: old values can linger in free pages and in
+earlier backups. Workspace files, the library, project instructions and memory, session
+titles and the audit log are not encrypted: keep those volumes and the
+database on encrypted storage too. With encryption on, search covers each
+user's newest 2,000 messages. See [docs/SECURITY.md](docs/SECURITY.md#encryption-at-rest).
+
 ## Streaming and prompt caching
 
 Model output streams to the CLI and web UI as `assistant_delta` events while
@@ -195,7 +230,9 @@ Administrators add MCP servers under `mcp_servers` (see
 `harness.example.yaml`). Their tools appear as `mcp__<server>__<tool>`, can be
 restricted with `allowed_roles`, and need approval unless a policy rule names
 them, for example `{tool: "mcp__github__get_*", decision: allow}`. stdio
-servers run in a locked-down container, never directly on the host.
+servers run in a locked-down container, never directly on the host. A server
+that is unreachable at startup is retried in the background and its tools
+appear once it connects (set `required: true` to refuse to start instead).
 
 ## SSO login
 

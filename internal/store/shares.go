@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -137,14 +138,14 @@ func (s *Store) EnqueueMessage(ctx context.Context, q *QueuedMessage) error {
 	q.ID = NewID()
 	q.CreatedAt = time.Now().UTC()
 	_, err := s.exec(ctx, `INSERT INTO queued_messages (id, session_id, user_id, body, created_at) VALUES (?,?,?,?,?)`,
-		q.ID, q.SessionID, q.UserID, q.Text, ms(q.CreatedAt))
+		q.ID, q.SessionID, q.UserID, s.Keys.SealString(aadQueued(q.ID), q.Text), ms(q.CreatedAt))
 	return err
 }
 
 // RequeueMessage puts back a message PopQueued removed, keeping its place.
 func (s *Store) RequeueMessage(ctx context.Context, q *QueuedMessage) error {
 	_, err := s.exec(ctx, `INSERT INTO queued_messages (id, session_id, user_id, body, created_at) VALUES (?,?,?,?,?)`,
-		q.ID, q.SessionID, q.UserID, q.Text, ms(q.CreatedAt))
+		q.ID, q.SessionID, q.UserID, s.Keys.SealString(aadQueued(q.ID), q.Text), ms(q.CreatedAt))
 	return err
 }
 
@@ -162,6 +163,10 @@ func (s *Store) ListQueue(ctx context.Context, sessionID string) ([]QueuedMessag
 		var c int64
 		if err := rows.Scan(&q.ID, &q.SessionID, &q.UserID, &q.Text, &c); err != nil {
 			return nil, err
+		}
+		var err error
+		if q.Text, err = s.Keys.OpenString(aadQueued(q.ID), q.Text); err != nil {
+			return nil, fmt.Errorf("queued message %s: %w", q.ID, err)
 		}
 		q.CreatedAt = fromMS(c)
 		out = append(out, q)
@@ -209,6 +214,9 @@ func (s *Store) LatestEvent(ctx context.Context, sessionID, typ string) (*Event,
 	}
 	if err != nil {
 		return nil, err
+	}
+	if data, err = s.Keys.OpenString(aadEvent(sessionID, e.Seq), data); err != nil {
+		return nil, fmt.Errorf("event %d: %w", e.Seq, err)
 	}
 	e.Data, e.CreatedAt = json.RawMessage(data), fromMS(c)
 	return &e, nil

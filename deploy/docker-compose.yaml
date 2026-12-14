@@ -25,9 +25,32 @@ services:
       - ./harness.yaml:/etc/harness/harness.yaml:ro
       - workspaces:/data/workspaces
     depends_on: [db, docker-proxy]
-  # Restricts the server to the Docker API calls it needs.
+  # Restricts the server to the Docker API calls it needs. NETWORKS lets
+  # it check the egress network (sandbox.network: proxy); set it to 0 if
+  # you don't use proxy mode.
   docker-proxy:
     image: tecnativa/docker-socket-proxy
-    environment: {CONTAINERS: 1, POST: 1, IMAGES: 0, NETWORKS: 0, VOLUMES: 0, EXEC: 0}
+    environment: {CONTAINERS: 1, POST: 1, IMAGES: 0, NETWORKS: 1, VOLUMES: 0, EXEC: 0}
     volumes: [/var/run/docker.sock:/var/run/docker.sock:ro]
+  # sandbox.network: proxy (start with --profile egress). Sandboxes join
+  # harness-egress, which has no route out and no host address; this relay
+  # is the only thing on it they can reach, and it forwards only to the
+  # harness egress proxy (not the API). In harness.yaml set
+  # sandbox.egress.proxy_address: egress-relay:3128.
+  egress-relay:
+    profiles: [egress]
+    build: ..
+    command: ["egress-relay", "-listen", ":3128", "-to", "harness:3128"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      default: {}
+      harness-egress: {aliases: [egress-relay]}
+networks:
+  harness-egress:
+    name: harness-egress
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
 volumes: {pgdata: {}, workspaces: {}}

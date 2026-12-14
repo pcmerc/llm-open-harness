@@ -198,3 +198,20 @@ func TestFirecrackerVMConfigHasNoNetwork(t *testing.T) {
 		t.Fatal("bridge networking must be refused")
 	}
 }
+
+func TestKubernetesProxyEnv(t *testing.T) {
+	k := NewKubernetesForTest(config.Sandbox{Image: "alpine:3.25", Memory: "128m", CPUs: "1", Network: "proxy", WorkspaceRoot: "/ws",
+		Kubernetes: config.KubernetesSandbox{Namespace: "sbx", WorkspacePVC: "pvc"}}, "http://unused", nil, "")
+	spec, err := k.PodSpec(Request{Workspace: "/ws/s1", Command: "true", ProxyURL: "http://harness:g@10.0.0.9:3128", Timeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(spec)
+	if !strings.Contains(string(b), `"name":"HTTPS_PROXY","value":"http://harness:g@10.0.0.9:3128"`) {
+		t.Fatalf("pod env lacks the proxy: %s", b)
+	}
+	spec, _ = k.PodSpec(Request{Workspace: "/ws/s1", Command: "true", Timeout: time.Minute})
+	if b, _ := json.Marshal(spec); strings.Contains(string(b), "PROXY") {
+		t.Fatalf("no grant, no proxy env: %s", b)
+	}
+}

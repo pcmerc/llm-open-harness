@@ -1,0 +1,70 @@
+# Sandbox network access through the harness egress proxy
+# (sandbox.network: proxy). Apply after sandbox.yaml:
+#
+#   kubectl apply -f deploy/kubernetes/sandbox-egress.yaml
+#
+# Sandbox pods keep the default-deny policy from sandbox.yaml; this adds a
+# single exception: TCP 3128 to the harness server pods, where the egress
+# proxy checks every connection against sandbox.egress.allowed_hosts.
+# Sandboxes get no DNS: the server resolves the proxy address itself and
+# hands pods an IP. Set in harness.yaml:
+#
+#   sandbox:
+#     network: proxy
+#     egress:
+#       proxy_address: harness-egress.harness.svc.cluster.local:3128
+#
+# Assumes the server pods are labelled app.kubernetes.io/name: harness-server
+# in namespace "harness" (adjust both selectors to match your Deployment).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-proxy
+  namespace: harness-sandbox
+spec:
+  podSelector:
+    matchLabels: {llm-open-harness/sandbox: "true"}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: harness}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: harness-server}
+      ports:
+        - {protocol: TCP, port: 3128}
+---
+# The proxy port on the server pods. Only the proxy listens on 3128; the API
+# port is not exposed to sandboxes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: harness-egress
+  namespace: harness
+spec:
+  selector: {app.kubernetes.io/name: harness-server}
+  ports:
+    - {name: egress-proxy, protocol: TCP, port: 3128, targetPort: 3128}
+# If (and only if) the harness namespace already restricts ingress with
+# NetworkPolicies, also allow sandbox pods to reach port 3128 on the server
+# pods. Don't apply this to a namespace without ingress policies: selecting
+# the server pods in an Ingress policy denies all other ingress to them,
+# including the API.
+#
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: allow-sandbox-to-egress-proxy
+#   namespace: harness
+# spec:
+#   podSelector:
+#     matchLabels: {app.kubernetes.io/name: harness-server}
+#   policyTypes: [Ingress]
+#   ingress:
+#     - from:
+#         - namespaceSelector:
+#             matchLabels: {kubernetes.io/metadata.name: harness-sandbox}
+#           podSelector:
+#             matchLabels: {llm-open-harness/sandbox: "true"}
+#       ports:
+#         - {protocol: TCP, port: 3128}

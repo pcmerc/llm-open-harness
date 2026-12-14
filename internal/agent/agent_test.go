@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/egress"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
@@ -151,5 +153,64 @@ func TestLeaseExclusive(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 	if ok, _ := st.AcquireLease(ctx, s.ID, "replica-a", time.Minute); !ok {
 		t.Fatal("a should take over an expired lease")
+	}
+}
+
+func TestProxyURLGrants(t *testing.T) {
+	key := egress.DeriveKey([]byte("k"))
+	r := &Runner{Egress: &egress.Issuer{Key: key, Address: "relay:3128"}, Sandbox: config.Sandbox{Timeout: time.Minute}}
+	grant := func(p *store.Project) (egress.Grant, string) {
+		t.Helper()
+		f := r.proxyURL("s1", "u1", p)
+		u, err := f(10 * time.Hour) // longer than the sandbox allows: capped
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u == "" {
+			return egress.Grant{}, ""
+		}
+		pu, _ := url.Parse(u)
+		pw, _ := pu.User.Password()
+		g, err := egress.Open(key, pw, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.Exp > time.Now().Add(4*time.Minute).Unix() {
+			t.Fatalf("grant outlives the sandbox timeout: %v", time.Until(time.Unix(g.Exp, 0)))
+		}
+		return g, u
+	}
+	if g, _ := grant(nil); g.Narrow || g.Session != "s1" || g.User != "u1" {
+		t.Fatalf("no project: %+v", g)
+	}
+	hosts := []string{"pypi.org"}
+	if g, _ := grant(&store.Project{Config: store.ProjectConfig{EgressHosts: &hosts}}); !g.Narrow || len(g.Hosts) != 1 {
+		t.Fatalf("narrowed: %+v", g)
+	}
+	none := []string{}
+	if _, u := grant(&store.Project{Config: store.ProjectConfig{EgressHosts: &none}}); u != "" {
+		t.Fatalf("network off must issue no grant, got %q", u)
+	}
+	if (&Runner{}).proxyURL("s", "u", nil) != nil {
+		t.Fatal("no issuer, no proxy")
+	}
+}
+
+func TestNetworkNote(t *testing.T) {
+	r := &Runner{Sandbox: config.Sandbox{Egress: config.Egress{AllowedHosts: []string{"pypi.org", "*.github.com"}, AllowedPorts: []int{443}}}}
+	if r.networkNote(nil) != "" {
+		t.Fatal("no proxy, no note")
+	}
+	r.Egress = &egress.Issuer{}
+	if n := r.networkNote(nil); !strings.Contains(n, "pypi.org, *.github.com") || !strings.Contains(n, "ports 443") {
+		t.Fatalf("admin list: %q", n)
+	}
+	h := []string{"pypi.org"}
+	if n := r.networkNote(&store.Project{Config: store.ProjectConfig{EgressHosts: &h}}); strings.Contains(n, "github") {
+		t.Fatalf("project narrowing: %q", n)
+	}
+	none := []string{}
+	if n := r.networkNote(&store.Project{Config: store.ProjectConfig{EgressHosts: &none}}); !strings.Contains(n, "no network access") {
+		t.Fatalf("off: %q", n)
 	}
 }

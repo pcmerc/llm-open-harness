@@ -11,6 +11,10 @@ type ProjectConfig struct {
 	VerifyCommands []string `json:"verify_commands,omitempty"`
 	AutoApprove    []string `json:"auto_approve,omitempty"`
 	DisabledTools  []string `json:"disabled_tools,omitempty"`
+	// EgressHosts narrows sandbox.egress.allowed_hosts for the project's
+	// sessions (sandbox.network: proxy). nil uses the admin list; an empty
+	// list turns network access off.
+	EgressHosts *[]string `json:"egress_hosts,omitempty"`
 }
 
 // Project groups sessions and carries shared instructions and memory that

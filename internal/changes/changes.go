@@ -9,6 +9,10 @@
 //
 // Everything read from the workspace is untrusted: the walk uses os.Root,
 // skips symlinks and special files, and is bounded in entries and bytes.
+//
+// With a keyring set, the baseline copies and the manifest are encrypted,
+// each bound to its session and path so a copy can't be swapped for
+// another. Baselines written without a key still read.
 package changes
 
 import (
@@ -28,6 +32,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/pcmerc/llm-open-harness/internal/seal"
 )
 
 // Limits.
@@ -74,7 +80,8 @@ type Summary struct {
 
 // Tracker stores baselines under Dir/<session id>.
 type Tracker struct {
-	Dir string
+	Dir  string
+	Keys *seal.Keyring // encrypts baselines at rest; nil stores plaintext
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -101,15 +108,24 @@ func safeRel(p string) bool {
 		!strings.HasPrefix(p, "../") && !strings.ContainsAny(p, "\\\x00")
 }
 
+// fileAAD and manifestAAD bind encrypted baseline data to its session
+// and path.
+func fileAAD(sid, p string) string  { return "baseline|" + sid + "|file|" + p }
+func manifestAAD(sid string) string { return "baseline|" + sid + "|manifest" }
+
 // readStored reads the baseline copy of p through a root, so p can't
 // reach outside the baseline's files/ directory.
-func readStored(dir, p string) ([]byte, error) {
+func readStored(keys *seal.Keyring, sid, dir, p string) ([]byte, error) {
 	store, err := os.OpenRoot(filepath.Join(dir, "files"))
 	if err != nil {
 		return nil, err
 	}
 	defer store.Close()
-	return store.ReadFile(filepath.FromSlash(p))
+	b, err := store.ReadFile(filepath.FromSlash(p))
+	if err != nil {
+		return nil, err
+	}
+	return keys.OpenFile(fileAAD(sid, p), b)
 }
 
 func validID(sid string) bool {
@@ -123,12 +139,15 @@ func (t *Tracker) dir(sid string) (string, error) {
 	return filepath.Join(t.Dir, sid), nil
 }
 
-func (t *Tracker) load(dir string) (*manifest, error) {
+func (t *Tracker) load(sid, dir string) (*manifest, error) {
 	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoBaseline
 	}
 	if err != nil {
+		return nil, err
+	}
+	if b, err = t.Keys.OpenFile(manifestAAD(sid), b); err != nil {
 		return nil, err
 	}
 	var m manifest
@@ -141,8 +160,9 @@ func (t *Tracker) load(dir string) (*manifest, error) {
 	return &m, nil
 }
 
-func save(dir string, m *manifest) error {
+func (t *Tracker) save(sid, dir string, m *manifest) error {
 	b, _ := json.Marshal(m)
+	b = t.Keys.SealFile(manifestAAD(sid), b)
 	tmp := filepath.Join(dir, "manifest.json.tmp")
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
@@ -157,10 +177,10 @@ func (t *Tracker) Ensure(sid string, ws *os.Root) error {
 		return err
 	}
 	defer t.lock(sid)()
-	if _, err := t.load(dir); err == nil {
+	if _, err := t.load(sid, dir); err == nil {
 		return nil
 	}
-	return t.snapshot(dir, ws)
+	return t.snapshot(sid, dir, ws)
 }
 
 // Reset takes a fresh baseline ("mark as reviewed").
@@ -170,7 +190,7 @@ func (t *Tracker) Reset(sid string, ws *os.Root) error {
 		return err
 	}
 	defer t.lock(sid)()
-	return t.snapshot(dir, ws)
+	return t.snapshot(sid, dir, ws)
 }
 
 // Remove deletes a session's baseline.
@@ -183,7 +203,7 @@ func (t *Tracker) Remove(sid string) error {
 	return os.RemoveAll(dir)
 }
 
-func (t *Tracker) snapshot(dir string, ws *os.Root) error {
+func (t *Tracker) snapshot(sid, dir string, ws *os.Root) error {
 	tmp := dir + ".new"
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
@@ -203,7 +223,7 @@ func (t *Tracker) snapshot(dir string, ws *os.Root) error {
 			m.Partial = true
 			return fs.SkipAll
 		}
-		e, err := copyIn(ws, p, info, store, &total)
+		e, err := copyIn(t.Keys, sid, ws, p, info, store, &total)
 		if err != nil {
 			return nil // vanished or unreadable mid-walk: skip
 		}
@@ -217,7 +237,7 @@ func (t *Tracker) snapshot(dir string, ws *os.Root) error {
 		os.RemoveAll(tmp)
 		return err
 	}
-	if err := save(tmp, m); err != nil {
+	if err := t.save(sid, tmp, m); err != nil {
 		os.RemoveAll(tmp)
 		return err
 	}
@@ -242,7 +262,7 @@ func (t *Tracker) Update(sid string, ws *os.Root, paths []string) error {
 		return err
 	}
 	defer t.lock(sid)()
-	m, err := t.load(dir)
+	m, err := t.load(sid, dir)
 	if errors.Is(err, ErrNoBaseline) {
 		return nil
 	}
@@ -273,11 +293,11 @@ func (t *Tracker) Update(sid string, ws *os.Root, paths []string) error {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if e, err := copyIn(ws, p, info, store, &total); err == nil {
+		if e, err := copyIn(t.Keys, sid, ws, p, info, store, &total); err == nil {
 			m.Files[p] = e
 		}
 	}
-	return save(dir, m)
+	return t.save(sid, dir, m)
 }
 
 // walk visits regular files under ws (symlinks and special files skipped).
@@ -308,8 +328,8 @@ func walk(ws *os.Root, fn func(p string, info fs.FileInfo) error) error {
 
 // copyIn hashes p and, when small enough and within the byte budget,
 // stores a copy in store (the baseline's files/ directory, opened as a root
-// so no path can reach outside it).
-func copyIn(ws *os.Root, p string, info fs.FileInfo, store *os.Root, total *int64) (*entry, error) {
+// so no path can reach outside it), encrypted when keys is set.
+func copyIn(keys *seal.Keyring, sid string, ws *os.Root, p string, info fs.FileInfo, store *os.Root, total *int64) (*entry, error) {
 	f, err := ws.Open(p)
 	if err != nil {
 		return nil, err
@@ -330,17 +350,28 @@ func copyIn(ws *os.Root, p string, info fs.FileInfo, store *os.Root, total *int6
 			return nil, err
 		}
 	}
+	// Read once (bounded), so the hash and the stored copy are of the
+	// same bytes even if the file changes meanwhile.
+	data, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	n := int64(len(data))
+	if n > MaxFileBytes {
+		return nil, errors.New("changes: file grew during copy")
+	}
+	h.Write(data)
 	out, err := store.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(f, MaxFileBytes+1))
+	_, err = out.Write(keys.SealFile(fileAAD(sid, p), data))
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil || n > MaxFileBytes {
+	if err != nil {
 		store.Remove(dst)
-		return nil, errors.Join(err, errors.New("changes: file grew during copy"))
+		return nil, err
 	}
 	e.Size, e.SHA256, e.Stored = n, hex.EncodeToString(h.Sum(nil)), true
 	*total += n
@@ -385,7 +416,7 @@ func (t *Tracker) Summarize(sid string, ws *os.Root) (*Summary, error) {
 		return nil, err
 	}
 	defer t.lock(sid)()
-	m, err := t.load(dir)
+	m, err := t.load(sid, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +442,7 @@ func (t *Tracker) Summarize(sid string, ws *os.Root) (*Summary, error) {
 		if old == nil {
 			fc.Status = "added"
 		}
-		t.count(dir, ws, p, old, &fc)
+		t.count(sid, dir, ws, p, old, &fc)
 		s.Files = append(s.Files, fc)
 		return nil
 	})
@@ -423,7 +454,7 @@ func (t *Tracker) Summarize(sid string, ws *os.Root) (*Summary, error) {
 			continue
 		}
 		fc := FileChange{Path: p, Status: "deleted"}
-		t.count(dir, ws, p, old, &fc)
+		t.count(sid, dir, ws, p, old, &fc)
 		s.Files = append(s.Files, fc)
 	}
 	sort.Slice(s.Files, func(i, j int) bool { return s.Files[i].Path < s.Files[j].Path })
@@ -436,13 +467,13 @@ func (t *Tracker) Summarize(sid string, ws *os.Root) (*Summary, error) {
 
 // contents returns the baseline and current text of p. ok=false means the
 // file can't be diffed (binary or too large); fc is annotated accordingly.
-func (t *Tracker) contents(dir string, ws *os.Root, p string, old *entry, status string, fc *FileChange) (a, b string, ok bool) {
+func (t *Tracker) contents(sid, dir string, ws *os.Root, p string, old *entry, status string, fc *FileChange) (a, b string, ok bool) {
 	if old != nil {
 		if !old.Stored {
 			fc.TooLarge = true
 			return "", "", false
 		}
-		raw, err := readStored(dir, p)
+		raw, err := readStored(t.Keys, sid, dir, p)
 		if err != nil {
 			fc.TooLarge = true
 			return "", "", false
@@ -468,8 +499,8 @@ func (t *Tracker) contents(dir string, ws *os.Root, p string, old *entry, status
 	return a, b, true
 }
 
-func (t *Tracker) count(dir string, ws *os.Root, p string, old *entry, fc *FileChange) {
-	a, b, ok := t.contents(dir, ws, p, old, fc.Status, fc)
+func (t *Tracker) count(sid, dir string, ws *os.Root, p string, old *entry, fc *FileChange) {
+	a, b, ok := t.contents(sid, dir, ws, p, old, fc.Status, fc)
 	if ok {
 		fc.Added, fc.Removed = Count(splitLines(a), splitLines(b))
 	}
@@ -492,7 +523,7 @@ func (t *Tracker) Diff(sid string, ws *os.Root, p string) (*FileDiff, error) {
 		return nil, fs.ErrNotExist
 	}
 	defer t.lock(sid)()
-	m, err := t.load(dir)
+	m, err := t.load(sid, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +540,7 @@ func (t *Tracker) Diff(sid string, ws *os.Root, p string) (*FileDiff, error) {
 	case !exists:
 		d.Status = "deleted"
 	}
-	a, b, ok := t.contents(dir, ws, p, old, d.Status, &d.FileChange)
+	a, b, ok := t.contents(sid, dir, ws, p, old, d.Status, &d.FileChange)
 	if !ok {
 		return d, nil
 	}

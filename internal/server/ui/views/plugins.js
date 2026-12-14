@@ -18,8 +18,16 @@ route(/^#\/plugins$/, async () => {
     s.allowed_roles ? el("p", { class: "muted sm", text: `Roles: ${s.allowed_roles.length ? s.allowed_roles.join(", ") : "all"}` }) : null,
     el("div", { class: "tool-list" }, data.tools.filter((t) => t.server === s.name).map(toolRow)))))
     : emptyState("plug", "No MCP servers", isAdmin() ? "Add servers under mcp.servers in the server config. See Admin help." : "Your administrator hasn't connected any MCP servers.");
+  const net = data.sandbox_network || { mode: "none" };
+  const netText = { none: "Commands in the sandbox have no network access.", bridge: "Commands in the sandbox have full network access.",
+    proxy: `Commands in the sandbox can reach only these hosts (ports ${(net.allowed_ports || []).join(", ")}). Projects can narrow this list.` };
+  const network = el("div", { class: "card" },
+    el("div", { class: "card-head" }, el("div", { class: "card-icon" }, icon("shield")), el("h3", { text: "Sandbox network" }), badge(net.mode)),
+    el("p", { class: "muted sm", text: netText[net.mode] || net.mode }),
+    net.mode === "proxy" ? el("div", { class: "host-list" }, (net.allowed_hosts || []).map((h) => el("code", { text: h }))) : null);
   setMain(page("Plugins", [helpLink("plugins")],
     el("p", { class: "lead", text: `Tools the agent can call. The policy decides whether each call runs, asks you first or is blocked (default for unlisted tools: ${data.policy_default}). MCP tools always go through the same policy.` }),
     el("section", {}, el("h2", { text: "Built-in tools" }), el("div", { class: "tool-list card" }, builtin.map(toolRow))),
+    el("section", {}, el("h2", { text: "Sandbox network" }), network),
     el("section", {}, el("h2", { text: "MCP servers" }), servers)));
 });

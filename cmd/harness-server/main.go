@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,6 +26,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/egress"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/mcp"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
@@ -46,6 +48,14 @@ func main() {
 	}
 	slog.SetDefault(slog.New(h))
 
+	if args := flag.Args(); len(args) > 0 && args[0] == "egress-relay" {
+		// Needs no config, database or secrets: it only forwards TCP.
+		if err := relay(args[1:]); err != nil {
+			slog.Error("fatal", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(*cfgPath, flag.Args()); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
@@ -61,20 +71,38 @@ func run(cfgPath string, args []string) error {
 	defer stop()
 
 	migrateOnly := len(args) > 0 && args[0] == "migrate"
+	reencrypt := len(args) > 0 && args[0] == "reencrypt"
 	pepper := []byte(os.Getenv(cfg.Auth.TokenPepperEnv))
-	if !migrateOnly && len(pepper) < auth.MinPepperBytes {
+	if !migrateOnly && !reencrypt && len(pepper) < auth.MinPepperBytes {
 		// Checked before opening the store so a misconfigured start changes nothing.
 		return fmt.Errorf("%s must hold a secret of at least %d bytes (generate one with: openssl rand -hex 32)",
 			cfg.Auth.TokenPepperEnv, auth.MinPepperBytes)
+	}
+	// Like the pepper, keys are checked before the store opens. A key_env
+	// that is set but empty or malformed stops the start: running without
+	// it would quietly write new data in plaintext.
+	keys, err := cfg.Encryption.Keyring()
+	if err != nil {
+		return err
+	}
+	if keys != nil {
+		slog.Info("encryption at rest enabled", "key_id", keys.KeyID(), "previous_keys", len(cfg.Encryption.PreviousKeyEnvs))
 	}
 	st, err := store.Open(ctx, cfg.Database.Driver, cfg.Database.DSN)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	st.Keys = keys
 	if migrateOnly {
 		slog.Info("migrations applied")
 		return nil
+	}
+	// Baselines live beside the session workspaces, never inside one, so
+	// sandboxed commands can't see or alter them.
+	tracker := &changes.Tracker{Dir: filepath.Join(cfg.Sandbox.WorkspaceRoot, ".baselines"), Keys: keys}
+	if reencrypt {
+		return reencryptAll(ctx, st, tracker)
 	}
 	tokens, err := auth.NewTokens(st, cfg.Auth.SessionTTL, pepper)
 	if err != nil {
@@ -86,7 +114,7 @@ func run(cfgPath string, args []string) error {
 		case "bootstrap":
 			return bootstrap(ctx, st, tokens, args[1:])
 		default:
-			return fmt.Errorf("unknown subcommand %q (bootstrap|migrate)", args[0])
+			return fmt.Errorf("unknown subcommand %q (bootstrap|migrate|reencrypt|egress-relay)", args[0])
 		}
 	}
 
@@ -108,19 +136,30 @@ func run(cfgPath string, args []string) error {
 		return err
 	}
 	defer mcpMgr.Close()
-	for _, t := range mcpMgr.Tools() {
-		if !toolReg.Add(t) {
-			slog.Warn("mcp tool name already registered; skipped", "tool", t.Spec().Name)
+	addMCP := func(ts []tools.Tool) []string {
+		var added []string
+		for _, t := range ts {
+			if !toolReg.Add(t) {
+				slog.Warn("mcp tool name already registered; skipped", "tool", t.Spec().Name)
+				continue
+			}
+			added = append(added, t.Spec().Name)
 		}
+		return added
 	}
+	addMCP(mcpMgr.Tools())
+	// Servers that were down at startup are retried in the background; their
+	// tools become available (and are audited) once they connect.
+	go mcpMgr.RetryDown(ctx, func(server string, ts []tools.Tool) {
+		added := addMCP(ts)
+		_ = st.Audit(context.WithoutCancel(ctx), "", "mcp.server_connected", server, "", map[string]any{"tools": added})
+	})
 	host, _ := os.Hostname()
 	runner := &agent.Runner{
 		Store: st, Models: models, Tools: toolReg,
 		Policy: policy.New(cfg.Policy), Exec: exec, Bus: agent.NewBus(), Cfg: cfg.Agent,
 		Sandbox: cfg.Sandbox, Budget: cfg.RateLimit.TokensPerDay, Owner: host + "/" + store.NewID()[:8],
-		// Baselines live beside the session workspaces, never inside one, so
-		// sandboxed commands can't see or alter them.
-		Changes: &changes.Tracker{Dir: filepath.Join(cfg.Sandbox.WorkspaceRoot, ".baselines")},
+		Changes: tracker,
 	}
 
 	var oidc *auth.OIDC
@@ -142,6 +181,12 @@ func run(cfgPath string, args []string) error {
 		Limiter: limiter,
 	}
 	srv.StartScheduler(ctx)
+	var egressSrv *http.Server
+	if cfg.Sandbox.Network == "proxy" {
+		if egressSrv, err = startEgressProxy(cfg, st, runner, pepper); err != nil {
+			return err
+		}
+	}
 	hs := &http.Server{
 		Addr:              cfg.Server.Addr,
 		Handler:           srv.Handler(),
@@ -176,8 +221,60 @@ func run(cfgPath string, args []string) error {
 	sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = hs.Shutdown(sctx)
+	if egressSrv != nil {
+		_ = egressSrv.Shutdown(sctx)
+	}
 	srv.Shutdown(sctx)
 	return nil
+}
+
+// startEgressProxy serves the sandbox egress proxy (sandbox.network: proxy)
+// and lets the runner issue grants for it.
+func startEgressProxy(cfg *config.Config, st *store.Store, runner *agent.Runner, pepper []byte) (*http.Server, error) {
+	e := cfg.Sandbox.Egress
+	key := egress.DeriveKey(pepper)
+	runner.Egress = &egress.Issuer{Key: key, Address: e.ProxyAddress, Resolve: cfg.Sandbox.Mode == "kubernetes"}
+	p := &egress.Proxy{Key: key, Allowed: e.AllowedHosts, Ports: e.AllowedPorts, MaxConns: e.MaxConnections,
+		Audit: func(d egress.Decision) {
+			action := "sandbox.egress_allowed"
+			detail := map[string]any{"host": d.Host, "port": d.Port}
+			if !d.Allowed {
+				action = "sandbox.egress_blocked"
+				detail["reason"] = d.Reason
+			}
+			if err := st.Audit(context.Background(), d.Grant.User, action, d.Grant.Session, d.Remote, detail); err != nil {
+				slog.Warn("audit egress", "err", err)
+			}
+		}}
+	ln, err := net.Listen("tcp", e.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox egress proxy: %w", err)
+	}
+	hs := egress.NewServer(e.Listen, p)
+	go func() {
+		if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("sandbox egress proxy stopped", "err", err)
+		}
+	}()
+	slog.Info("sandbox egress proxy listening", "addr", ln.Addr().String(), "proxy_address", e.ProxyAddress, "hosts", len(e.AllowedHosts))
+	return hs, nil
+}
+
+// relay runs "harness-server egress-relay -listen :3128 -to harness:3128".
+func relay(args []string) error {
+	fs := flag.NewFlagSet("egress-relay", flag.ContinueOnError)
+	listen := fs.String("listen", ":3128", "address sandboxes connect to")
+	to := fs.String("to", "", "host:port of the harness egress proxy")
+	maxConns := fs.Int("max-connections", 1024, "concurrent connections")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if _, _, err := net.SplitHostPort(*to); err != nil {
+		return fmt.Errorf("egress-relay: -to must be host:port")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return egress.Relay(ctx, *listen, *to, *maxConns)
 }
 
 func newLimiter(ctx context.Context, cfg *config.Config, st *store.Store) (ratelimit.Limiter, error) {
@@ -240,5 +337,35 @@ func bootstrap(ctx context.Context, st *store.Store, tokens *auth.Tokens, args [
 	_ = st.Audit(ctx, u.ID, "apikey.bootstrap", rec.ID, "local", nil)
 	fmt.Fprintf(os.Stderr, "Admin %s ready. API key (shown once, expires in 30 days):\n", e)
 	fmt.Println(key)
+	return nil
+}
+
+// reencryptAll seals stored conversation data and workspace baselines with
+// the current key: plaintext written before encryption was turned on, and
+// data sealed with a previous key. Stop the servers first: baselines are
+// rewritten in place.
+func reencryptAll(ctx context.Context, st *store.Store, tr *changes.Tracker) error {
+	if st.Keys == nil {
+		return errors.New("reencrypt needs encryption.key_env to be set")
+	}
+	ds, err := st.Reencrypt(ctx, func(s store.ReencryptStats) {
+		slog.Info("reencrypting database", "sessions", s.Sessions, "rewritten", s.Rewritten)
+	})
+	if err != nil {
+		return err
+	}
+	slog.Info("database reencrypted", "sessions", ds.Sessions, "rewritten", ds.Rewritten, "unreadable", ds.Skipped)
+	bs, err := tr.Reencrypt(ctx)
+	if err != nil {
+		return err
+	}
+	slog.Info("baselines reencrypted", "baselines", bs.Baselines, "rewritten", bs.Rewritten, "unreadable", bs.Skipped)
+	if ds.Skipped > 0 || bs.Skipped > 0 {
+		return fmt.Errorf("%d values could not be read with the configured keys; keep the previous keys configured until they are resolved", ds.Skipped+bs.Skipped)
+	}
+	slog.Info("done; vacuum the database to clear old values from free pages, and expire older backups")
+	_ = st.Audit(ctx, "", "data.reencrypted", "", "", map[string]any{
+		"key_id": st.Keys.KeyID(), "db_rewritten": ds.Rewritten, "baseline_files_rewritten": bs.Rewritten,
+	})
 	return nil
 }

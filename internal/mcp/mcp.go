@@ -71,10 +71,19 @@ type Options struct {
 	SandboxRuntime string // optional docker --runtime (e.g. runsc) for stdio servers
 }
 
+// Retry backoff for servers that were unreachable at startup.
+var (
+	retryMin = 15 * time.Second
+	retryMax = 5 * time.Minute
+)
+
 // Manager owns the connections to all configured MCP servers.
 type Manager struct {
-	servers []*server
+	mu      sync.Mutex
+	servers []*server // connected
+	down    []*server // unreachable at startup; retried by RetryDown
 	tools   []tools.Tool
+	closed  bool
 }
 
 type server struct {
@@ -112,7 +121,8 @@ func start(ctx context.Context, cfgs []config.MCPServer, dialers []Dialer) (*Man
 				m.Close()
 				return nil, fmt.Errorf("mcp server %q: %w", c.Name, err)
 			}
-			slog.Warn("mcp server unavailable; its tools are disabled until restart", "server", c.Name, "err", err)
+			slog.Warn("mcp server unavailable; retrying in the background", "server", c.Name, "err", err)
+			m.down = append(m.down, s)
 			continue
 		}
 		m.servers = append(m.servers, s)
@@ -122,18 +132,88 @@ func start(ctx context.Context, cfgs []config.MCPServer, dialers []Dialer) (*Man
 	return m, nil
 }
 
-// Tools returns the discovered tools.
-func (m *Manager) Tools() []tools.Tool { return m.tools }
+// Tools returns the tools discovered at startup.
+func (m *Manager) Tools() []tools.Tool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.tools)
+}
+
+// RetryDown keeps retrying the servers that were unreachable at startup,
+// with exponential backoff, until each connects or ctx ends. When one
+// connects, onUp receives its name and tools (filtered and validated
+// exactly as at startup) so the caller can register them.
+//
+// Servers that connected at startup are never re-listed: their tool
+// definitions stay as first seen, so a compromised server cannot swap a
+// tool's description or schema later.
+func (m *Manager) RetryDown(ctx context.Context, onUp func(server string, ts []tools.Tool)) {
+	m.mu.Lock()
+	pending := slices.Clone(m.down)
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, s := range pending {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.retry(ctx, s, onUp)
+		}()
+	}
+	wg.Wait()
+}
+
+func (m *Manager) retry(ctx context.Context, s *server, onUp func(string, []tools.Tool)) {
+	wait := retryMin
+	for attempt := 1; ; attempt++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		ts, err := s.discover(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			wait = min(wait*2, retryMax)
+			slog.Warn("mcp server still unavailable", "server", s.cfg.Name, "attempt", attempt, "next_retry", wait, "err", err)
+			continue
+		}
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			s.close()
+			return
+		}
+		m.down = slices.DeleteFunc(m.down, func(x *server) bool { return x == s })
+		m.servers = append(m.servers, s)
+		m.tools = append(m.tools, ts...)
+		m.mu.Unlock()
+		slog.Info("mcp server connected after retry", "server", s.cfg.Name, "tools", len(ts), "attempt", attempt)
+		if onUp != nil {
+			onUp(s.cfg.Name, ts)
+		}
+		return
+	}
+}
+
+func (s *server) close() {
+	s.mu.Lock()
+	if s.sess != nil {
+		_ = s.sess.Close()
+		s.sess = nil
+	}
+	s.mu.Unlock()
+}
 
 // Close disconnects all servers (stopping stdio containers).
 func (m *Manager) Close() {
-	for _, s := range m.servers {
-		s.mu.Lock()
-		if s.sess != nil {
-			_ = s.sess.Close()
-			s.sess = nil
-		}
-		s.mu.Unlock()
+	m.mu.Lock()
+	m.closed = true
+	servers := slices.Clone(m.servers)
+	m.mu.Unlock()
+	for _, s := range servers {
+		s.close()
 	}
 }
 

@@ -20,6 +20,8 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
+
+	"github.com/pcmerc/llm-open-harness/internal/seal"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -31,7 +33,22 @@ var ErrLimit = errors.New("limit reached")
 type Store struct {
 	db      *sql.DB
 	dialect string
+	// Keys, when set, encrypts message content, events, approval inputs,
+	// queued messages and compaction summaries at rest. Set it right after
+	// Open, before the store is used.
+	Keys *seal.Keyring
 }
+
+// Additional authenticated data binding each sealed value to its row.
+func aadMessage(sid string, seq int64) string {
+	return "messages|" + sid + "|" + strconv.FormatInt(seq, 10)
+}
+func aadEvent(sid string, seq int64) string {
+	return "events|" + sid + "|" + strconv.FormatInt(seq, 10)
+}
+func aadApproval(col, id string) string { return "approvals|" + col + "|" + id }
+func aadQueued(id string) string        { return "queued_messages|" + id }
+func aadSummary(sid string) string      { return "sessions|summary|" + sid }
 
 // Open connects and runs migrations.
 func Open(ctx context.Context, driver, dsn string) (*Store, error) {

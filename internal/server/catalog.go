@@ -102,7 +102,13 @@ func (s *Server) plugins(w http.ResponseWriter, r *http.Request) {
 		}
 		servers = append(servers, si)
 	}
-	writeJSON(w, 200, map[string]any{"tools": tools, "servers": servers, "policy_default": s.Cfg.Policy.Default})
+	// What sandboxed commands can reach: projects narrow allowed_hosts.
+	network := map[string]any{"mode": s.Cfg.Sandbox.Network}
+	if s.Cfg.Sandbox.Network == "proxy" {
+		network["allowed_hosts"] = s.Cfg.Sandbox.Egress.AllowedHosts
+		network["allowed_ports"] = s.Cfg.Sandbox.Egress.AllowedPorts
+	}
+	writeJSON(w, 200, map[string]any{"tools": tools, "servers": servers, "policy_default": s.Cfg.Policy.Default, "sandbox_network": network})
 }
 
 // explore lists models and starter templates.

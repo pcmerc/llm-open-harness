@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/pcmerc/llm-open-harness/internal/egress"
+	"github.com/pcmerc/llm-open-harness/internal/seal"
 )
 
 type Config struct {
@@ -37,6 +40,52 @@ type Config struct {
 	// Templates are starter tasks shown in Explore, in addition to the
 	// built-in ones.
 	Templates []Template `yaml:"templates"`
+	// Encryption encrypts conversation data and workspace baselines at
+	// rest. Off unless key_env is set.
+	Encryption Encryption `yaml:"encryption"`
+}
+
+// Encryption names the env vars holding data-encryption keys (32 bytes,
+// as 64 hex characters or base64). New data is sealed with key_env;
+// previous_key_envs are only used to read data sealed before a rotation.
+type Encryption struct {
+	KeyEnv          string   `yaml:"key_env"`
+	PreviousKeyEnvs []string `yaml:"previous_key_envs"`
+}
+
+// Enabled reports whether encryption at rest is configured.
+func (e Encryption) Enabled() bool { return e.KeyEnv != "" }
+
+// Keyring loads the keys from the environment. It returns nil, nil when
+// encryption is off. Errors name the env var, never its value.
+func (e Encryption) Keyring() (*seal.Keyring, error) {
+	if !e.Enabled() {
+		return nil, nil
+	}
+	load := func(name string) ([]byte, error) {
+		v := os.Getenv(name)
+		if v == "" {
+			return nil, fmt.Errorf("config: encryption key env var %s is not set", name)
+		}
+		k, err := seal.ParseKey(v)
+		if err != nil {
+			return nil, fmt.Errorf("config: env var %s: %w", name, err)
+		}
+		return k, nil
+	}
+	cur, err := load(e.KeyEnv)
+	if err != nil {
+		return nil, err
+	}
+	var prev [][]byte
+	for _, n := range e.PreviousKeyEnvs {
+		k, err := load(n)
+		if err != nil {
+			return nil, err
+		}
+		prev = append(prev, k)
+	}
+	return seal.New(cur, prev...)
 }
 
 // Library stores users' saved prompts and files.
@@ -213,13 +262,29 @@ type Sandbox struct {
 	Memory        string        `yaml:"memory"`
 	CPUs          string        `yaml:"cpus"`
 	PidsLimit     int           `yaml:"pids_limit"`
-	Network       string        `yaml:"network"` // none (default) | bridge
+	Network       string        `yaml:"network"` // none (default) | bridge | proxy
 	Timeout       time.Duration `yaml:"timeout"`
 	WorkspaceRoot string        `yaml:"workspace_root"`
 	Runtime       string        `yaml:"runtime"` // docker --runtime / k8s RuntimeClass, e.g. runsc (gVisor)
 
 	Kubernetes  KubernetesSandbox  `yaml:"kubernetes"`
 	Firecracker FirecrackerSandbox `yaml:"firecracker"`
+	Egress      Egress             `yaml:"egress"`
+}
+
+// Egress configures network: proxy. Sandboxes then have no route out
+// except the harness egress proxy, which allows only these hosts and ports.
+type Egress struct {
+	AllowedHosts []string `yaml:"allowed_hosts"` // host names, IPs or "*.example.com"
+	AllowedPorts []int    `yaml:"allowed_ports"` // default [443]
+	Listen       string   `yaml:"listen"`        // proxy listen address in the server, default ":3128"
+	// ProxyAddress is the host:port sandboxes connect to: the egress relay
+	// container (docker) or the harness egress Service (kubernetes).
+	ProxyAddress string `yaml:"proxy_address"`
+	// DockerNetwork is the internal network docker sandboxes join. It must
+	// exist, be internal, and have no host gateway (inhibit_ipv4).
+	DockerNetwork  string `yaml:"docker_network"`
+	MaxConnections int    `yaml:"max_connections"` // concurrent connections per command, default 32
 }
 
 // KubernetesSandbox runs commands as pods. Workspaces must live on an RWX
@@ -262,14 +327,19 @@ type RateLimit struct {
 	// redis_url_env is set, else database for postgres/mysql, else memory.
 	Backend     string `yaml:"backend"`
 	RedisURLEnv string `yaml:"redis_url_env"` // env var holding redis:// or rediss:// URL
-	// FailClosed rejects requests when the shared backend is unreachable
-	// (default: fail open and log, favoring availability).
-	FailClosed        bool `yaml:"fail_closed"`
-	RequestsPerMinute int  `yaml:"requests_per_minute"`
-	Burst             int  `yaml:"burst"`
-	TokensPerDay      int  `yaml:"tokens_per_day"`
-	MaxConcurrentRuns int  `yaml:"max_concurrent_runs"`
+	// FailClosed rejects requests when the shared backend is unreachable.
+	// Unset means true: an outage must not lift the limits. Set it to false
+	// to favour availability (requests are then allowed and logged).
+	FailClosed        *bool `yaml:"fail_closed"`
+	RequestsPerMinute int   `yaml:"requests_per_minute"`
+	Burst             int   `yaml:"burst"`
+	TokensPerDay      int   `yaml:"tokens_per_day"`
+	MaxConcurrentRuns int   `yaml:"max_concurrent_runs"`
 }
+
+// FailsClosed reports whether requests are rejected while the shared
+// limiter backend is unreachable. It defaults to true.
+func (r RateLimit) FailsClosed() bool { return r.FailClosed == nil || *r.FailClosed }
 
 // PolicyRule is evaluated in order; first match wins.
 type PolicyRule struct {
@@ -387,6 +457,16 @@ func (c *Config) applyDefaults() {
 	if c.Sandbox.Network == "" {
 		c.Sandbox.Network = "none"
 	}
+	if len(c.Sandbox.Egress.AllowedPorts) == 0 {
+		c.Sandbox.Egress.AllowedPorts = []int{443}
+	}
+	if c.Sandbox.Egress.Listen == "" {
+		c.Sandbox.Egress.Listen = ":3128"
+	}
+	if c.Sandbox.Egress.DockerNetwork == "" {
+		c.Sandbox.Egress.DockerNetwork = "harness-egress"
+	}
+	def(&c.Sandbox.Egress.MaxConnections, 32)
 	if c.Sandbox.Timeout == 0 {
 		c.Sandbox.Timeout = 2 * time.Minute
 	}
@@ -495,8 +575,14 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("config: sandbox.mode must be docker|kubernetes|firecracker|local|none")
 	}
-	if c.Sandbox.Network != "none" && c.Sandbox.Network != "bridge" {
-		return fmt.Errorf("config: sandbox.network must be none|bridge")
+	switch c.Sandbox.Network {
+	case "none", "bridge":
+	case "proxy":
+		if err := c.Sandbox.Egress.validate(c.Sandbox.Mode); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("config: sandbox.network must be none|bridge|proxy")
 	}
 	if c.Scheduler.MinInterval < time.Minute || c.Scheduler.PollInterval < time.Second {
 		return fmt.Errorf("config: scheduler.min_interval must be >= 1m and poll_interval >= 1s")
@@ -615,6 +701,27 @@ func (c *Config) validateEnvNames() error {
 			return err
 		}
 	}
+	if err := check("encryption.key_env", c.Encryption.KeyEnv); err != nil {
+		return err
+	}
+	e := c.Encryption
+	if len(e.PreviousKeyEnvs) > 0 && e.KeyEnv == "" {
+		return fmt.Errorf("config: encryption.previous_key_envs requires encryption.key_env")
+	}
+	if len(e.PreviousKeyEnvs) > 16 {
+		return fmt.Errorf("config: encryption.previous_key_envs allows at most 16 entries")
+	}
+	for i, n := range e.PreviousKeyEnvs {
+		if n == "" {
+			return fmt.Errorf("config: encryption.previous_key_envs[%d] is empty", i)
+		}
+		if err := check(fmt.Sprintf("encryption.previous_key_envs[%d]", i), n); err != nil {
+			return err
+		}
+		if n == e.KeyEnv || slices.Contains(e.PreviousKeyEnvs[:i], n) {
+			return fmt.Errorf("config: encryption.previous_key_envs[%d] repeats %s", i, n)
+		}
+	}
 	return nil
 }
 
@@ -704,4 +811,37 @@ func loopbackHost(h string) bool {
 	}
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
+}
+
+func (e Egress) validate(mode string) error {
+	if mode != "docker" && mode != "kubernetes" {
+		return fmt.Errorf("config: sandbox.network: proxy needs sandbox.mode docker or kubernetes")
+	}
+	if len(e.AllowedHosts) == 0 {
+		return fmt.Errorf("config: sandbox.network: proxy needs sandbox.egress.allowed_hosts")
+	}
+	if len(e.AllowedHosts) > 500 {
+		return fmt.Errorf("config: sandbox.egress.allowed_hosts: at most 500 entries")
+	}
+	for _, h := range e.AllowedHosts {
+		if err := egress.ValidPattern(h); err != nil {
+			return fmt.Errorf("config: sandbox.egress.allowed_hosts: %w", err)
+		}
+	}
+	for _, p := range e.AllowedPorts {
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("config: sandbox.egress.allowed_ports: invalid port %d", p)
+		}
+	}
+	if _, _, err := net.SplitHostPort(e.Listen); err != nil {
+		return fmt.Errorf("config: sandbox.egress.listen: %w", err)
+	}
+	host, port, err := net.SplitHostPort(e.ProxyAddress)
+	if err != nil || host == "" || port == "" {
+		return fmt.Errorf("config: sandbox.egress.proxy_address must be host:port")
+	}
+	if e.MaxConnections < 1 {
+		return fmt.Errorf("config: sandbox.egress.max_connections must be positive")
+	}
+	return nil
 }
