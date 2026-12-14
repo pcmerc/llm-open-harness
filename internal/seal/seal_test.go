@@ -30,7 +30,14 @@ func TestSealString(t *testing.T) {
 		t.Fatalf("moved ciphertext: %v", err)
 	}
 	// Tampering fails.
-	tampered := s[:len(s)-2] + "AA"
+	// Flip a character in the middle: the last base64 characters can carry
+	// unused bits, so changing them does not always change the ciphertext.
+	i := len(s) / 2
+	c := byte('A')
+	if s[i] == 'A' {
+		c = 'B'
+	}
+	tampered := s[:i] + string(c) + s[i+1:]
 	if _, err := k.OpenString("messages|s1|1", tampered); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("tampered: %v", err)
 	}
