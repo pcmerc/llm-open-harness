@@ -21,17 +21,26 @@ type User struct {
 	OIDCSubject string    `json:"-"`
 	CreatedAt   time.Time `json:"created_at"`
 	LastLoginAt time.Time `json:"last_login_at"`
+	// DeleteAfter is set while the account waits to be deleted: it is
+	// disabled and its data is purged after this time unless restored.
+	DeleteAfter *time.Time `json:"delete_after,omitempty"`
+	// DeleteRequestedBy is the administrator who scheduled the deletion.
+	DeleteRequestedBy string `json:"-"`
 }
 
-const userCols = `id, email, name, role, disabled, oidc_issuer, oidc_subject, created_at, last_login_at`
+const userCols = `id, email, name, role, disabled, oidc_issuer, oidc_subject, created_at, last_login_at, delete_after, delete_requested_by`
 
 func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 	var u User
-	var dis, c, l int64
-	if err := sc.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &dis, &u.OIDCIssuer, &u.OIDCSubject, &c, &l); err != nil {
+	var dis, c, l, del int64
+	if err := sc.Scan(&u.ID, &u.Email, &u.Name, &u.Role, &dis, &u.OIDCIssuer, &u.OIDCSubject, &c, &l, &del, &u.DeleteRequestedBy); err != nil {
 		return nil, notFound(err)
 	}
 	u.Disabled, u.CreatedAt, u.LastLoginAt = dis != 0, fromMS(c), fromMS(l)
+	if del > 0 {
+		t := fromMS(del)
+		u.DeleteAfter = &t
+	}
 	return &u, nil
 }
 
@@ -40,7 +49,7 @@ func (s *Store) CreateUser(ctx context.Context, u *User) error {
 		u.ID = NewID()
 	}
 	u.CreatedAt = time.Now().UTC()
-	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+	_, err := s.exec(ctx, `INSERT INTO users (`+userCols+`) VALUES (?,?,?,?,?,?,?,?,?,0,'')`,
 		u.ID, u.Email, u.Name, u.Role, b2i(u.Disabled), u.OIDCIssuer, u.OIDCSubject, ms(u.CreatedAt), ms(u.LastLoginAt))
 	if isUniqueViolation(err) {
 		return ErrConflict

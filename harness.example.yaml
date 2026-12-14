@@ -305,3 +305,13 @@ metrics:
 
 usage:
   currency: USD               # label for estimated costs (models[].price)
+
+# Deleted users are disabled at once and erased after the grace period.
+# The other limits are off (0) by default: nothing is deleted automatically.
+retention:
+  deletion_grace_days: 30
+  chat_days: 0                # delete chats nobody changed for N days
+  session_days: 0             # delete idle coding sessions and their workspaces
+  audit_days: 0               # 0 keeps the audit log; otherwise at least 30
+  usage_days: 0               # delete usage records older than N days
+  interval: 1h                # how often the clean-up runs

@@ -381,6 +381,10 @@ var migrations = []string{
 		PRIMARY KEY (user_id, day, model, source)
 	);
 	CREATE INDEX usage_models_day ON usage_models(day)`,
+	// 16: offboarding. A user being deleted is disabled at once and purged
+	// after delete_after unless an administrator restores them.
+	`ALTER TABLE users ADD COLUMN delete_after {{BIG}} NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN delete_requested_by {{ID}} NOT NULL DEFAULT ''`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

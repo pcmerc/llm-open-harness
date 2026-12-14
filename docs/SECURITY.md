@@ -613,13 +613,37 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   2,000 label sets, so neither a model nor a client can grow memory without
   bound. Metrics never carry user names, emails, ids, prompts or paths.
 
+### Deleting users, export and retention
+* Deleting a user (`DELETE /v1/admin/users/{id}`, `users:manage`) disables the
+  account and revokes its tokens and sign-in sessions in the same request,
+  then stops its running sessions and chats. Admins can't delete themselves.
+  While a deletion is pending the account can't be re-enabled or given a new
+  role; it must be restored first.
+* After the grace period every replica's janitor erases the user's rows and
+  their workspaces and library files on disk. Each step is idempotent, so a
+  purge cut off half way is finished on the next pass. The audit log is kept
+  as the record of what happened; it names the user by id.
+* Removing a coding session now removes its workspace directory too (through
+  `os.Root`, so a crafted id can't reach outside the workspace root).
+* The export (`GET /v1/me/export`) contains only rows the caller owns, read
+  with their own user id; nothing shared with them and no workspace files.
+  Every name in the zip is cleaned (no `..`, slashes, drive letters or control
+  characters), library files are decrypted for the owner only, and
+  formula-like cells in `usage.csv` are prefixed with `'`. One export runs at
+  a time per user and at most one every 5 minutes, which bounds the cost of a
+  stolen session. Each export is audited with counts.
+* Retention limits are off by default. Running sessions, sessions waiting for
+  approval or cancelling, sessions held by a live lease and sessions a
+  schedule runs in are never removed; chats still answering are skipped.
+  `audit_days` can't be under 30, so a mistake can't wipe the recent log.
+
 ### Audit
 Logins (including failures), API key create and revoke, session
 create/update/run/queue/cancel/delete/share/unshare, changes marked reviewed, workspace uploads
 and downloads, approval decisions, policy denials, project, library and
 schedule changes, scheduled runs, sandbox network access, MCP servers that
-connect late, re-encryption runs, notification settings, test emails and
-user changes all go to `audit_log` with
+connect late, re-encryption runs, notification settings, test emails,
+user changes, deletions, purges, data exports and retention clean-ups all go to `audit_log` with
 actor, target, IP and timestamp. The full list is in the admin help.
 
 ## Known limitations / roadmap

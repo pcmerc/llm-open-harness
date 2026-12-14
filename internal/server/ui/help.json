@@ -130,7 +130,7 @@
      "h": "Account menu"
     },
     {
-     "p": "Your name and role are shown at the bottom of the sidebar. Click them for API keys, Notifications, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
+     "p": "Your name and role are shown at the bottom of the sidebar. Click them for API keys, Notifications, Your data, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
     }
    ]
   },
@@ -714,6 +714,21 @@
    ]
   },
   {
+   "id": "your-data",
+   "title": "Your data",
+   "blocks": [
+    {
+     "p": "Open **Your data** from the account menu to download everything you own in one zip file: your account and settings, chats with their files (as JSON and Markdown), chat projects, memories, coding-session transcripts, projects, schedules, library, your own skills and your token usage. `harness export` does the same."
+    },
+    {
+     "p": "Workspace files aren't included: download them from each session's Files panel. Chats, sessions and skills that other people shared with you aren't included either. You can download once every few minutes."
+    },
+    {
+     "p": "The page also says how long the server keeps chats and coding sessions you no longer use, if your administrator has set a limit. If an administrator deletes your account, you are signed out at once and your data is erased after a grace period, unless they restore it."
+    }
+   ]
+  },
+  {
    "id": "keys",
    "title": "API keys and the CLI",
    "blocks": [
@@ -853,12 +868,24 @@
         "Change a user's role or disable them (admin)."
        ],
        [
+        "harness user-delete ID",
+        "Admin: delete a user after the grace period (disables them now)."
+       ],
+       [
+        "harness user-restore ID",
+        "Admin: cancel a scheduled deletion."
+       ],
+       [
         "harness audit",
         "Show the audit log (admin)."
        ],
        [
         "harness usage [-from DAY] [-to DAY] [-by user|model|day|source] [-source chat|code] [-user ID] [-model ALIAS] [-csv]",
         "Administrators: token usage and estimated cost over a range of days (default the last 30), as a table or CSV."
+       ],
+       [
+        "harness export [FILE.zip]",
+        "Download everything you own as a zip. Never overwrites an existing file."
        ],
        [
         "harness version",
@@ -980,7 +1007,7 @@
       "rows": [
        [
         "Users",
-        "Create users, change roles (viewer, operator, admin) and disable accounts. Disabling a user or changing their role revokes their tokens."
+        "Create users, change roles (viewer, operator, admin), disable accounts and delete them. Disabling a user or changing their role revokes their tokens. **Delete** disables the account and signs it out at once, stops its running work, and deletes its data after the grace period (`retention.deletion_grace_days`, default 30); **Restore** undoes it until then."
        ],
        [
         "Audit log",
@@ -1979,6 +2006,30 @@
        [
         "usage.currency",
         "Currency label for estimated costs in the usage report. Default `USD`."
+       ],
+       [
+        "retention.deletion_grace_days",
+        "Days between deleting a user and erasing their data; the account stays disabled meanwhile and can be restored. 1 to 365, default 30."
+       ],
+       [
+        "retention.chat_days",
+        "Delete chats nobody has changed for this many days (with their attachments and shares). 0, the default, keeps them."
+       ],
+       [
+        "retention.session_days",
+        "Delete coding sessions not used for this many days, with their workspaces. Running sessions, sessions waiting for approval and sessions that a schedule runs in are kept. 0 keeps them."
+       ],
+       [
+        "retention.audit_days",
+        "Delete audit log entries older than this. 0 (default) keeps them; otherwise at least 30."
+       ],
+       [
+        "retention.usage_days",
+        "Delete usage records (Admin → Usage and the daily budget counts) older than this many days. 0 keeps them."
+       ],
+       [
+        "retention.interval",
+        "How often the clean-up runs. Default `1h`; `1m` to `24h`."
        ]
       ]
      }
@@ -2138,6 +2189,39 @@
    ]
   },
   {
+   "id": "data-admin",
+   "title": "Deleting users and keeping data",
+   "blocks": [
+    {
+     "h": "Deleting a user"
+    },
+    {
+     "p": "**Admin → Users → Delete** (or `harness user-delete ID`) disables the account, revokes its API keys and sign-in sessions, and stops its running sessions and chats at once. After the grace period (`retention.deletion_grace_days`, default 30) the server erases the user's chats, attachments, chat projects, memories, coding sessions with their workspaces, projects, schedules, library, skills, preferences, queued email and usage records, then the account itself. Until then **Restore** (or `harness user-restore ID`) cancels it; the account stays disabled until you enable it."
+    },
+    {
+     "p": "Skills the user shared with everyone are kept and pass to the admin who deleted them (if that admin's account still exists; otherwise they are deleted too). Shares other people had of the user's chats and sessions go with them. The audit log keeps its entries, which name the user by id."
+    },
+    {
+     "h": "Retention"
+    },
+    {
+     "p": "Nothing is deleted automatically unless you set it. The clean-up runs on every replica every `retention.interval`, in batches, and records what it removed as `retention.purge`."
+    },
+    {
+     "code": "retention:\n  deletion_grace_days: 30\n  chat_days: 365      # chats nobody changed for a year\n  session_days: 90    # idle coding sessions and their workspaces\n  audit_days: 730\n  usage_days: 400"
+    },
+    {
+     "p": "Sessions that are running, waiting for approval or used by a schedule are never removed. Users see the chat and session limits on their **Your data** page."
+    },
+    {
+     "h": "Data export"
+    },
+    {
+     "p": "Every user can download what they own from **Your data** in the account menu, with `harness export` or `GET /v1/me/export`. Workspace files and content others shared with them aren't included. Each export is recorded as `user.export` with counts, never contents."
+    }
+   ]
+  },
+  {
    "id": "security",
    "title": "Security model",
    "blocks": [
@@ -2161,7 +2245,8 @@
       "Model providers must use https unless they are on a loopback address; plain http to another host needs `allow_insecure_http` and logs a warning at startup. Model listing (Admin → Models) contacts only a configured provider's own address, is admin-only and audited, and never passes the provider's error text back. Reasoning returned by a model is stored for display only and is never sent back to any model.",
       "Notification emails contain fixed wording and a link only, never user or model content, and go to the user's own address. The SMTP connection must use TLS with a verified certificate (plain SMTP only to a loopback relay), STARTTLS can't be stripped, and the password is sent only over TLS. Recipients that aren't a bare address are refused, so headers and SMTP commands can't be injected. Each user gets at most `mail.max_per_user_hour` emails an hour, and the admin test email goes only to the admin's own address.",
       "`*_env` settings must name an environment variable. If a secret is pasted there by mistake, startup fails with an error that names the setting but never prints the value.",
-      "Prometheus metrics are off by default and served on their own address, which must be loopback unless a scrape token is set. They carry no user names, ids, prompts or paths; the usage report with per-user totals is for administrators only."
+      "Prometheus metrics are off by default and served on their own address, which must be loopback unless a scrape token is set. They carry no user names, ids, prompts or paths; the usage report with per-user totals is for administrators only.",
+      "Deleting a user signs them out and disables them at once; their data is erased after the grace period, from the database and from disk (workspaces and library files). The data export holds only what the caller owns, file names in it are cleaned so they can't escape the folder they are unpacked into, and spreadsheet-formula cells in `usage.csv` are made inert."
      ]
     }
    ]
@@ -2184,7 +2269,8 @@
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
       "`skill.create`, `skill.update`, `skill.delete`, `skill.import` (a skill made, changed, deleted or imported from a zip: its name, never its text), `skill.share` (shared or unshared, also when an owner's edit unshared it), `skill.install` (installed from GitHub: the name and origin repository@commit:folder, file and script counts), `skill.script` (a skill script ran: the skill, script, number of arguments and whether it worked; `where` is chat, while Code sessions record tool calls as usual)",
       "`schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run_now`, `schedule.run`",
-      "`user.create` (with `invited` when an invitation was queued), `user.update`",
+      "`user.create` (with `invited` when an invitation was queued), `user.update`, `user.delete` (scheduled, with `delete_after`), `user.restore`, `user.purged` (the server erased a deleted user's data; counts), `user.export` (a user downloaded their data; counts)",
+      "`retention.purge` (the retention clean-up removed old data: numbers of chats, sessions, audit entries and usage rows)",
       "`notifications.update` (a user changed which emails they get), `mail.test` (an admin sent a test email; ok, or the failing stage and code)",
       "`provider.list_models` (an admin listed a provider's models; ok, and the count)",
       "`data.reencrypted` (the `reencrypt` command finished; key id and counts)",
@@ -2251,7 +2337,7 @@
        ],
        [
         "GET /v1/me",
-        "Current user, auth method, token usage today, and which features are on (chat, skills, skill_scripts, skills_github)."
+        "Current user, auth method, token usage today, which features are on (chat, skills, skill_scripts, skills_github) and `retention` (`chat_days`, `session_days`)."
        ],
        [
         "GET /v1/me/prefs",
@@ -2264,6 +2350,10 @@
        [
         "GET /v1/me/notifications",
         "Whether email is set up, and which notification emails the caller gets: `{available, events: [{kind, label, enabled}]}`."
+       ],
+       [
+        "GET /v1/me/export",
+        "Download everything the caller owns as a zip: account and settings, chats (JSON and Markdown, with their files), chat projects, memories, coding sessions (full history), projects, schedules, library, own skills and token usage. No workspace files and nothing shared with the caller. One export at a time per user and one per 5 minutes, otherwise 429 with `Retry-After`."
        ],
        [
         "PUT /v1/me/notifications",
@@ -2659,7 +2749,15 @@
        ],
        [
         "PATCH /v1/admin/users/{id}",
-        "Change a user's role or disable them (revokes their tokens)."
+        "Change a user's role or disable them (revokes their tokens). 409 while the user is scheduled for deletion."
+       ],
+       [
+        "DELETE /v1/admin/users/{id}",
+        "Delete a user: disables them and revokes their tokens now, stops their running sessions and chats, and erases their data after `retention.deletion_grace_days`. Returns the user with `delete_after`. You can't delete yourself; 409 if already scheduled. Needs users:manage."
+       ],
+       [
+        "POST /v1/admin/users/{id}/restore",
+        "Cancel a scheduled deletion. The user stays disabled until you enable them. 404 if no deletion is scheduled. Needs users:manage."
        ],
        [
         "GET /v1/admin/audit",

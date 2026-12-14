@@ -211,6 +211,7 @@ func run(cfgPath string, args []string) error {
 		}
 	}
 	srv.StartScheduler(ctx)
+	srv.StartJanitor(ctx)
 	var egressSrv *http.Server
 	if cfg.Sandbox.Network == "proxy" {
 		if egressSrv, err = startEgressProxy(cfg, st, runner, exec, pepper); err != nil {

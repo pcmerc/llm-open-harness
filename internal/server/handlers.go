@@ -134,7 +134,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	used, _ := s.Store.UsageToday(r.Context(), p.User.ID)
 	writeJSON(w, 200, map[string]any{"user": p.User, "auth": p.TokenKind, "tokens_used_today": used,
 		"tokens_per_day": s.Cfg.RateLimit.TokensPerDay, "chat": !s.Cfg.Chat.Disabled, "skills": !s.Cfg.Skills.Disabled,
-		"skill_scripts": s.skillScripts != nil, "skills_github": !s.Cfg.Skills.Disabled && !s.Cfg.Skills.GitHub.Disabled})
+		"skill_scripts": s.skillScripts != nil, "skills_github": !s.Cfg.Skills.Disabled && !s.Cfg.Skills.GitHub.Disabled,
+		// Users see how long their chats and sessions are kept (0 = kept).
+		"retention": map[string]int{"chat_days": s.Cfg.Retention.ChatDays, "session_days": s.Cfg.Retention.SessionDays}})
 }
 
 // ---------- models ----------
@@ -352,9 +354,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	if s.Runner.Changes != nil {
-		_ = s.Runner.Changes.Remove(sess.ID)
-	}
+	s.removeWorkspace(sess.ID)
 	s.audit(r, "session.delete", sess.ID, nil)
 	w.WriteHeader(204)
 }
@@ -716,6 +716,10 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	if u.ID == p.User.ID {
 		writeErr(w, 400, "admins cannot change their own role or status")
+		return
+	}
+	if u.DeleteAfter != nil {
+		writeErr(w, 409, "this account is scheduled for deletion; restore it first")
 		return
 	}
 	revoke := false

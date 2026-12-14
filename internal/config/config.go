@@ -55,6 +55,29 @@ type Config struct {
 	Metrics Metrics `yaml:"metrics"`
 	// Usage sets how token usage is reported to administrators.
 	Usage Usage `yaml:"usage"`
+	// Retention deletes old data automatically and sets how long a
+	// deleted account can be restored. Every rule is off by default.
+	Retention Retention `yaml:"retention"`
+}
+
+// Retention configures automatic deletion. A day count of 0 keeps data
+// forever.
+type Retention struct {
+	// DeletionGraceDays is how long an account an administrator deleted
+	// stays disabled, and can be restored, before its data is purged.
+	// Default 30.
+	DeletionGraceDays int `yaml:"deletion_grace_days"`
+	// ChatDays deletes chats not used for this many days.
+	ChatDays int `yaml:"chat_days"`
+	// SessionDays deletes idle coding sessions, with their workspaces, not
+	// used for this many days. Sessions a schedule continues are kept.
+	SessionDays int `yaml:"session_days"`
+	// AuditDays deletes audit entries older than this. At least 30.
+	AuditDays int `yaml:"audit_days"`
+	// UsageDays deletes usage records older than this.
+	UsageDays int `yaml:"usage_days"`
+	// Interval is how often the cleanup runs. Default 1h.
+	Interval time.Duration `yaml:"interval"`
 }
 
 // Metrics serves Prometheus metrics. They never name users: labels are
@@ -679,6 +702,12 @@ func (c *Config) applyDefaults() {
 	if c.Usage.Currency == "" {
 		c.Usage.Currency = "USD"
 	}
+	if c.Retention.DeletionGraceDays == 0 {
+		c.Retention.DeletionGraceDays = 30
+	}
+	if c.Retention.Interval == 0 {
+		c.Retention.Interval = time.Hour
+	}
 	if c.Database.DSN == "" && c.Database.Driver == "sqlite" {
 		c.Database.DSN = "file:harness.db"
 	}
@@ -1089,6 +1118,21 @@ func (c *Config) validateMetrics() error {
 		if m.TokenEnv != "" && len(Secret(m.TokenEnv)) < 16 {
 			return fmt.Errorf("config: metrics.token_env names %s, which must hold a token of at least 16 characters", m.TokenEnv)
 		}
+	}
+	r := c.Retention
+	if r.DeletionGraceDays < 1 || r.DeletionGraceDays > 365 {
+		return fmt.Errorf("config: retention.deletion_grace_days must be between 1 and 365")
+	}
+	for name, d := range map[string]int{"chat_days": r.ChatDays, "session_days": r.SessionDays, "usage_days": r.UsageDays, "audit_days": r.AuditDays} {
+		if d < 0 || d > 36500 {
+			return fmt.Errorf("config: retention.%s must be between 0 (keep) and 36500", name)
+		}
+	}
+	if r.AuditDays > 0 && r.AuditDays < 30 {
+		return fmt.Errorf("config: retention.audit_days must be 0 (keep) or at least 30")
+	}
+	if r.Interval < time.Minute || r.Interval > 24*time.Hour {
+		return fmt.Errorf("config: retention.interval must be between 1m and 24h")
 	}
 	if len(c.Usage.Currency) > 8 || strings.ContainsFunc(c.Usage.Currency, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return fmt.Errorf("config: usage.currency must be a short label such as USD")

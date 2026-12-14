@@ -119,6 +119,22 @@ route(/^#\/notifications$/, async () => {
   try { show(await api("GET", "/v1/me/notifications")); } catch (e) { body.replaceChildren(el("p", { class: "error", text: errorText(e) })); }
 });
 
+// Your data: download everything you own, and how long it is kept.
+route(/^#\/data$/, async () => {
+  const r = state.me.retention || {};
+  const kept = [];
+  if (r.chat_days) kept.push(`Chats you haven't used for ${r.chat_days} days are deleted automatically.`);
+  if (r.session_days) kept.push(`Coding sessions you haven't used for ${r.session_days} days are deleted automatically, with their workspace files.`);
+  if (!kept.length) kept.push("This server doesn't delete your chats or sessions automatically.");
+  setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Your data" }), helpLink("your-data")), null,
+    el("div", { class: "card" }, el("h2", { text: "Download your data" }),
+      el("p", { text: "One zip file with your chats (with their files), coding-session transcripts, projects, memories, library, skills, settings and token usage, as JSON and Markdown. Workspace files aren't included: download them from each session." }),
+      el("p", { class: "muted sm", text: "You can download once every few minutes. Large libraries take a while." }),
+      el("div", { class: "row-actions" }, el("a", { class: "btn primary", href: "/v1/me/export", download: "" }, icon("download"), el("span", { text: "Download my data" })))),
+    el("div", { class: "card" }, el("h2", { text: "How long your data is kept" }), ...kept.map((t) => el("p", { text: t })),
+      el("p", { class: "muted sm", text: "When an administrator deletes your account, it is disabled at once and your data is deleted after a grace period, unless they restore it." }))));
+});
+
 // ---------- admin ----------
 
 route(/^#\/admin$/, async (_, q) => {
@@ -134,11 +150,28 @@ route(/^#\/admin$/, async (_, q) => {
     };
     async function load() {
       const us = await api("GET", "/v1/admin/users");
-      rows.replaceChildren(...us.map((u) => el("tr", {},
-        el("td", { text: u.email }), el("td", { text: u.name }),
-        el("td", {}, roleSelect(u.role, { "aria-label": `Role for ${u.email}`, onchange: (ev) => patch(u, { role: ev.target.value }) })),
-        el("td", {}, el("label", { class: "switch" }, el("input", { type: "checkbox", checked: u.disabled, "aria-label": `Disable ${u.email}`, onchange: (ev) => patch(u, { disabled: ev.target.checked }) }), el("span", {}))),
-        el("td", { text: relTime(u.last_login_at) }))));
+      const me = state.me.user.id;
+      const del = async (u) => {
+        if (!await confirmDialog(`Delete ${u.email}?`, "The account is disabled and signed out now, and its running work is stopped. Its chats, sessions, workspaces, library, memories and skills are deleted after the grace period, unless you restore it before then. Skills it shared with everyone are kept and become yours.", "Delete account", true)) return;
+        try { const x = await api("DELETE", `/v1/admin/users/${seg(u.id)}`); toast(`Scheduled for deletion on ${fmtTime(x.delete_after)}`); } catch (e) { toast(errorText(e), "error"); }
+        await load();
+      };
+      const restore = async (u) => {
+        try { await api("POST", `/v1/admin/users/${seg(u.id)}/restore`); toast("Account restored and enabled"); } catch (e) { toast(errorText(e), "error"); }
+        await load();
+      };
+      rows.replaceChildren(...us.map((u) => {
+        const pending = !!u.delete_after;
+        return el("tr", {},
+          el("td", {}, el("span", { text: u.email }), pending ? el("div", { class: "muted sm", text: `Deleted on ${fmtTime(u.delete_after)}` }) : null),
+          el("td", { text: u.name }),
+          el("td", {}, roleSelect(u.role, { "aria-label": `Role for ${u.email}`, disabled: pending, onchange: (ev) => patch(u, { role: ev.target.value }) })),
+          el("td", {}, el("label", { class: "switch" }, el("input", { type: "checkbox", checked: u.disabled, disabled: pending, "aria-label": `Disable ${u.email}`, onchange: (ev) => patch(u, { disabled: ev.target.checked }) }), el("span", {}))),
+          el("td", { text: relTime(u.last_login_at) }),
+          el("td", { class: "right" }, u.id === me ? null : pending
+            ? el("button", { type: "button", class: "btn sm", text: "Restore", onclick: () => restore(u) })
+            : el("button", { type: "button", class: "btn sm danger-ghost", text: "Delete", "aria-label": `Delete ${u.email}`, onclick: () => del(u) })));
+      }));
     }
     load().catch((e) => toast(errorText(e), "error"));
     const invite = el("label", { class: "check-row", hidden: true }, el("input", { name: "invite", type: "checkbox", checked: true }), el("span", { text: "Email an invitation" }));
@@ -151,7 +184,7 @@ route(/^#\/admin$/, async (_, q) => {
         await load();
       }, field("Email", el("input", { name: "email", type: "email", required: true })), field("Name", el("input", { name: "uname" })),
       field("Role", roleSelect("viewer", { name: "role" })), invite, el("button", { type: "submit", class: "btn primary", text: "Add user" }))),
-      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Email", "Name", "Role", "Disabled", "Last sign-in"].map((h) => el("th", { text: h })))), rows)));
+      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Email", "Name", "Role", "Disabled", "Last sign-in", ""].map((h) => el("th", { text: h })))), rows)));
   };
 
   const auditTab = () => {

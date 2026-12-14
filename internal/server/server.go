@@ -44,6 +44,10 @@ type Server struct {
 	Mailer mail.Sender
 	// Chat writes Chat answers; built from Cfg when nil.
 	Chat *chat.Runner
+	// exports limits how often each user exports their data.
+	exports exportGate
+	// clock, when set, replaces time.Now in the janitor (tests).
+	clock func() time.Time
 	// office converts Office 97-2003 uploads with LibreOffice
 	// (chat.attachments.libreoffice); nil when off or not installed.
 	office *docs.Office
@@ -135,6 +139,7 @@ func (s *Server) routes() []route {
 		a("POST", "/auth/logout", "", s.logout),
 		a("GET", "/v1/me", "", s.me),
 		a("GET", "/v1/me/prefs", "", s.getPrefs),
+		a("GET", "/v1/me/export", "", s.exportMe),
 		a("PUT", "/v1/me/prefs", "", s.putPrefs),
 		a("GET", "/v1/me/notifications", "", s.getNotifications),
 		a("PUT", "/v1/me/notifications", "", s.putNotifications),
@@ -200,6 +205,8 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/users", auth.PermUsersManage, s.adminListUsers),
 		a("POST", "/v1/admin/users", auth.PermUsersManage, s.adminCreateUser),
 		a("PATCH", "/v1/admin/users/{id}", auth.PermUsersManage, s.adminUpdateUser),
+		a("DELETE", "/v1/admin/users/{id}", auth.PermUsersManage, s.adminDeleteUser),
+		a("POST", "/v1/admin/users/{id}/restore", auth.PermUsersManage, s.adminRestoreUser),
 		a("GET", "/v1/admin/audit", auth.PermAuditRead, s.adminAudit),
 		a("GET", "/v1/admin/usage", auth.PermUsersManage, s.adminUsage),
 		a("GET", "/v1/admin/providers", auth.PermUsersManage, s.adminProviders),
