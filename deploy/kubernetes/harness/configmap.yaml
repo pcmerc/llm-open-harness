@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: harness-config
+data:
+  harness.yaml: |
+    # See harness.example.yaml and the admin help for every option.
+    server:
+      addr: 0.0.0.0:8080
+      public_url: https://harness.example.com     # your ingress host
+    database:
+      driver: postgres
+      # ${DB_PASSWORD} comes from the harness-secrets Secret.
+      dsn: postgres://harness:${DB_PASSWORD}@postgres.example.internal:5432/harness?sslmode=verify-full
+    sandbox:
+      mode: kubernetes
+      image: ghcr.io/pcmerc/llm-open-harness/sandbox:latest   # pin a release
+      network: none
+      workspace_root: /workspaces
+      kubernetes:
+        namespace: harness-sandbox
+        workspace_pvc: harness-workspaces
+    providers:
+      - {name: anthropic, type: anthropic, api_key_env: ANTHROPIC_API_KEY}
+      # A model server in the cluster, over the pod network:
+      # - {name: ollama, type: ollama, base_url: "http://ollama.models.svc.cluster.local:11434", allow_insecure_http: true}
+      # - {name: vllm, type: vllm, base_url: "http://vllm.models.svc.cluster.local:8000/v1", allow_insecure_http: true}
+    models:
+      - {alias: claude, provider: anthropic, model: claude-sonnet-5-5, max_tokens: 8192, context_window: 200000}

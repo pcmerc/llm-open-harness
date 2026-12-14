@@ -6,7 +6,7 @@
 #
 #   docker build -t harness-langchain-bridge bridges/langchain
 
-ARG PY_IMAGE=python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+ARG PY_IMAGE=public.ecr.aws/docker/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 FROM ${PY_IMAGE} AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
@@ -24,7 +24,7 @@ LABEL org.opencontainers.image.title="llm-open-harness LangChain bridge" \
 RUN groupadd -r -g 10001 bridge && useradd -r -u 10001 -g bridge -d /app -s /usr/sbin/nologin bridge
 COPY --from=build /venv /venv
 COPY server.py /app/
-ENV PATH=/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 BRIDGE_REQUIRE_SECRET=1
+ENV PATH=/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 BRIDGE_STRICT=1
 WORKDIR /app
 USER 10001:10001
 EXPOSE 8765

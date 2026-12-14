@@ -1,0 +1,13 @@
+# Workspaces, shared with the sandbox pods. Must be ReadWriteMany and backed
+# by the SAME share as harness-workspaces in harness-sandbox (see
+# ../sandbox.yaml), e.g. two PVs pointing at one NFS/EFS/Filestore export.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: harness-workspaces
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 100Gi
+  # storageClassName: efs-sc | azurefile | filestore | nfs-client

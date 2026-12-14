@@ -7,12 +7,14 @@
 #   docker build -t harness-server .
 #   docker build --target server-minimal -t harness-server:minimal .
 #
-# Base images are pinned by digest; Dependabot keeps them current.
+# Base images come from public.ecr.aws (Docker's official images, same
+# digests as Docker Hub) and gcr.io, pinned by digest; Dependabot keeps them
+# current.
 
 # Override to build from a registry mirror; keep the same digests.
-ARG GO_IMAGE=golang:1.27-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
+ARG GO_IMAGE=public.ecr.aws/docker/library/golang:1.27-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 ARG DISTROLESS_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
-ARG DOCKER_CLI_IMAGE=docker:29-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08
+ARG DOCKER_CLI_IMAGE=public.ecr.aws/docker/library/docker:29-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG TARGETOS TARGETARCH

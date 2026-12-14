@@ -1,0 +1,111 @@
+# Single-node quick start: one server with SQLite, Docker sandboxes through a
+# restricted socket proxy, and an optional local model server: Ollama
+# (--profile ollama) or llama.cpp (--profile llamacpp). Listens on
+# 127.0.0.1:8080 only; put a TLS reverse proxy in front to expose it.
+# Images come from ghcr.io, except Ollama, which publishes only to Docker Hub.
+#
+#   cd deploy/quickstart
+#   export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)   # keep it: changing it invalidates all tokens
+#   docker pull ghcr.io/pcmerc/llm-open-harness/sandbox:${HARNESS_VERSION:-latest}
+#   docker compose --profile ollama up -d
+#   docker compose exec ollama ollama pull qwen3:8b
+#     (or: docker compose --profile llamacpp up -d   # downloads its model on first start)
+#   docker compose run --rm harness -config /etc/harness/harness.yaml bootstrap -email you@example.com
+#
+# Then open http://127.0.0.1:8080 and sign in with the printed API key.
+#
+# Workspaces are bind-mounted at the SAME absolute path inside the server as
+# on the host, because the server hands that path to Docker when it starts a
+# sandbox. Keep sandbox.workspace_root in harness.yaml equal to it.
+name: llm-open-harness
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+
+services:
+  # Gives the workspace folder to the server's user (10001) once, then exits.
+  init:
+    image: ghcr.io/pcmerc/llm-open-harness/server:${HARNESS_VERSION:-latest}
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c", "chown 10001:10001 /var/lib/llm-open-harness/workspaces"]
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - /var/lib/llm-open-harness/workspaces:/var/lib/llm-open-harness/workspaces
+
+  harness:
+    <<: *hardening
+    image: ghcr.io/pcmerc/llm-open-harness/server:${HARNESS_VERSION:-latest}
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      HARNESS_TOKEN_PEPPER: ${HARNESS_TOKEN_PEPPER:?set HARNESS_TOKEN_PEPPER (openssl rand -hex 32)}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DOCKER_HOST: tcp://docker-proxy:2375
+    volumes:
+      - ./harness.yaml:/etc/harness/harness.yaml:ro
+      - data:/data
+      - /var/lib/llm-open-harness/workspaces:/var/lib/llm-open-harness/workspaces
+    tmpfs: ["/tmp:size=64m,noexec,nosuid,nodev"]
+    networks: [default, docker-api]
+    pids_limit: 512
+    mem_limit: 1g
+    depends_on:
+      init: {condition: service_completed_successfully}
+      docker-proxy: {condition: service_started}
+
+  # Only the Docker API calls the server needs: containers, no images
+  # (pull the sandbox image yourself), volumes, exec or swarm.
+  docker-proxy:
+    image: ghcr.io/linuxserver/socket-proxy:3.4.9-r0-ls109@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    environment: {CONTAINERS: 1, POST: 1, IMAGES: 0, NETWORKS: 0, VOLUMES: 0, EXEC: 0, INFO: 0}
+    tmpfs: ["/run"]
+    volumes: [/var/run/docker.sock:/var/run/docker.sock:ro]
+    networks: [docker-api]
+
+  # Local models. The server reaches them over the compose network with plain
+  # http, which harness.yaml allows with allow_insecure_http; they publish no
+  # ports. For a GPU, give the service the device (see each project's docs).
+  #
+  # Ollama (docker compose --profile ollama up -d), then pull models with
+  # docker compose exec ollama ollama pull qwen3:8b
+  ollama:
+    profiles: [ollama]
+    image: ollama/ollama:0.40.22@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    volumes: [ollama:/root/.ollama]
+
+  # llama.cpp's OpenAI-compatible server (docker compose --profile llamacpp
+  # up -d) with Qwen3 8B, downloaded from Hugging Face on first start. For a
+  # GPU, use the server-cuda or server-vulkan image.
+  llm:
+    profiles: [llamacpp]
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:5fc51507788384a3ff965ce5a9e970a26e6d2d8a869c10447834c320018f5f2a
+    command: ["-hf", "Qwen/Qwen3-8B-GGUF:Q4_K_M", "--jinja", "-c", "32768", "--host", "0.0.0.0", "--port", "8080"]
+    environment: {LLAMA_CACHE: /models}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    volumes: [models:/models]
+
+networks:
+  # Internal: the socket proxy has no route out and is reachable only by
+  # the server.
+  docker-api:
+    internal: true
+volumes:
+  data: {}
+  ollama: {}
+  models: {}

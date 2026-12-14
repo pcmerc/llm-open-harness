@@ -730,6 +730,39 @@
      "p": "Several replicas can share one Postgres or MySQL database. Use the redis or database rate-limit backend so limits are shared. Each due schedule fires once across replicas."
     },
     {
+     "h": "Releases and container images"
+    },
+    {
+     "p": "Each `vX.Y.Z` tag publishes release archives for `harness` (Linux, macOS, Windows), `harness-server` (Linux, macOS) and `fc-agent` (Linux), on amd64 and arm64, with `SHA256SUMS` signed by Sigstore, an SPDX SBOM and build provenance. `harness version` and `harness-server -version` print the version and commit."
+    },
+    {
+     "ul": [
+      "`ghcr.io/pcmerc/llm-open-harness/server`: server and CLI with the docker CLI, for `sandbox.mode: docker`. Runs as uid 10001.",
+      "`ghcr.io/pcmerc/llm-open-harness/server-minimal`: server and CLI on distroless, no shell. Runs as uid 65532. For Kubernetes, Firecracker or no sandbox.",
+      "`ghcr.io/pcmerc/llm-open-harness/sandbox`: the default `sandbox.image`.",
+      "`ghcr.io/pcmerc/llm-open-harness/langchain-bridge`: the LangChain bridge; it won't start without a `BRIDGE_SECRET` of 32 or more characters."
+     ]
+    },
+    {
+     "p": "Images are built for linux/amd64 and linux/arm64, scanned before they are pushed, cosign-signed and carry SBOM and provenance attestations. Pin a version or digest rather than `latest`. Both server images work with a read-only root filesystem and no capabilities; `harness-server healthcheck` is their health check."
+    },
+    {
+     "code": "cosign verify ghcr.io/pcmerc/llm-open-harness/server:X.Y.Z \\\n  --certificate-identity-regexp '^https://github.com/pcmerc/llm-open-harness/.github/workflows/release.yml@refs/tags/v' \\\n  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+    },
+    {
+     "h": "Docker Compose and Kubernetes"
+    },
+    {
+     "ul": [
+      "`deploy/quickstart/`: one server with SQLite and Docker sandboxes, on 127.0.0.1:8080. Add a local model with `--profile ollama` or `--profile llamacpp`.",
+      "`deploy/docker-compose.yaml`: two replicas with PostgreSQL, read-only containers and internal networks for the database and the Docker API.",
+      "`deploy/kubernetes/harness/`: a Deployment under the restricted Pod Security profile, with a Service, NetworkPolicies and a PodDisruptionBudget. Apply `deploy/kubernetes/sandbox.yaml` first and create the `harness-secrets` Secret yourself."
+     ]
+    },
+    {
+     "p": "In Compose, the server reaches Docker through a socket proxy that allows only container calls, never the raw socket. Docker mounts workspaces by the server's path, so mount the workspace folder at the same absolute path in the server container as on the host, and set `sandbox.workspace_root` to it. The folder must belong to the server's uid (the `init` service sets that). Pull the sandbox image on the host: the proxy doesn't allow image pulls."
+    },
+    {
      "h": "Encryption at rest"
     },
     {

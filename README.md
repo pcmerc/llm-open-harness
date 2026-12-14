@@ -104,6 +104,69 @@ Or open <http://127.0.0.1:8080/> in a browser and sign in with the API key (or
 SSO, if configured). The key is exchanged for a browser session and isn't
 stored in the browser.
 
+## Releases and container images
+
+Each `vX.Y.Z` tag publishes a GitHub release and container images
+(`vX.Y.Z-rc.N` tags are pre-releases). Release archives:
+
+| Binary | Platforms |
+|---|---|
+| `harness` (CLI) | Linux, macOS, Windows on amd64 and arm64 |
+| `harness-server` | Linux and macOS on amd64 and arm64 |
+| `fc-agent` (Firecracker guest agent) | Linux on amd64 and arm64 |
+
+Images on GitHub Container Registry, for linux/amd64 and linux/arm64:
+
+| Image | Use |
+|---|---|
+| `ghcr.io/pcmerc/llm-open-harness/server` | Server, CLI and the docker CLI, for `sandbox.mode: docker` |
+| `ghcr.io/pcmerc/llm-open-harness/server-minimal` | Server and CLI on distroless (no shell), for Kubernetes, Firecracker or no sandbox |
+| `ghcr.io/pcmerc/llm-open-harness/sandbox` | Default tool-execution image (`sandbox.image`) |
+| `ghcr.io/pcmerc/llm-open-harness/langchain-bridge` | The LangChain bridge; needs `BRIDGE_SECRET` (32+ characters) |
+
+Builds are static and reproducible (`scripts/build-release.sh`). Every release
+ships `SHA256SUMS` signed with Sigstore (keyless, from the release workflow), an
+SPDX SBOM, and build provenance attestations for every archive; images carry
+SBOM and provenance attestations, are cosign-signed by digest, and are scanned
+with Trivy before they are pushed. Verify a download:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+```bash
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity https://github.com/pcmerc/llm-open-harness/.github/workflows/release.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+```
+
+```bash
+gh attestation verify harness_X.Y.Z_linux_amd64.tar.gz --repo pcmerc/llm-open-harness
+```
+
+Check the version of a binary with `harness version` or `harness-server -version`.
+
+### Deploying
+
+- **Single node:** `deploy/quickstart/` runs one server with SQLite, Docker
+  sandboxes behind a socket proxy that allows only container calls, and an
+  optional local model: Ollama (`--profile ollama`) or llama.cpp
+  (`--profile llamacpp`). It listens on 127.0.0.1:8080; see the comments in
+  `compose.yaml`.
+- **Several replicas:** `deploy/docker-compose.yaml` runs two replicas and
+  PostgreSQL with read-only root filesystems, no capabilities,
+  `no-new-privileges`, health checks, and internal networks for the database
+  and the Docker API proxy.
+- **Kubernetes:** apply `deploy/kubernetes/sandbox.yaml`, create the
+  `harness-secrets` Secret, then `kubectl apply -k deploy/kubernetes/harness`
+  (Deployment with the restricted Pod Security profile, Service,
+  NetworkPolicies, PodDisruptionBudget; sandboxes run as pods).
+
+With Docker sandboxes, bind-mount the workspace folder at the same absolute
+path inside the server container as on the host and set
+`sandbox.workspace_root` to it: the server passes that path to Docker. Pull the
+sandbox image yourself; the socket proxy doesn't allow image pulls.
+
 ## Web UI
 
 The UI lives at `/ui/`. The **left sidebar** holds New, Search, Projects, Your

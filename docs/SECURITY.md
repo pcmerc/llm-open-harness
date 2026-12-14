@@ -258,6 +258,27 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   request headers.
 * Every query is parameterized. No SQL is ever built from input.
 
+### Releases and images
+* Release builds come only from `vX.Y.Z` tags on commits that are on `main`,
+  in a workflow whose actions are pinned to commits and which uses no build
+  caches. Binaries are static and reproducible.
+* `SHA256SUMS` is signed with Sigstore (keyless, GitHub OIDC); every archive
+  has a build provenance attestation; an SPDX SBOM is attached.
+* Images are scanned with Trivy before they are pushed (the release fails on
+  a fixable critical vulnerability), then cosign-signed by digest with SBOM
+  and provenance attestations. CI builds and scans every image on each push,
+  and scans the Dockerfiles and Kubernetes manifests for misconfigurations.
+* Base images are pinned by digest and come from public.ecr.aws (Docker's
+  official images) and gcr.io; Dependabot keeps them, the actions and the
+  dependencies current. The LangChain bridge's Python dependencies are
+  locked with hashes.
+* The server images run as non-root (10001, or 65532 on distroless) and work
+  with a read-only root filesystem. The bridge image refuses to start
+  without a `BRIDGE_SECRET` of at least 32 characters. The sandbox image
+  runs as nobody.
+* `.dockerignore` allowlists keep `harness.yaml`, `.env`, databases,
+  workspaces and `.git` out of image build contexts.
+
 ### Secrets handling
 * Config files hold no secrets. `*_env` fields name environment variables, and
   `${VAR}` expansion works only in the database DSN.

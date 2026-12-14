@@ -1,0 +1,30 @@
+# The harness server on Kubernetes, with sandboxes as pods
+# (sandbox.mode: kubernetes). Apply ../sandbox.yaml first for the sandbox
+# namespace, then:
+#
+#   kubectl create namespace harness   # or let namespace.yaml create it
+#   kubectl -n harness create secret generic harness-secrets \
+#     --from-literal=HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32) \
+#     --from-literal=DB_PASSWORD=... --from-literal=ANTHROPIC_API_KEY=...
+#   kubectl apply -k deploy/kubernetes/harness
+#
+# Edit configmap.yaml (harness.yaml) and set the image tag below to the
+# release you run. The Secret is not part of these manifests, so values
+# never land in git.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: harness
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+  - pdb.yaml
+images:
+  - name: ghcr.io/pcmerc/llm-open-harness/server-minimal
+    newTag: latest   # pin a release, e.g. 1.2.3, or a digest
+labels:
+  - pairs: {app.kubernetes.io/part-of: llm-open-harness}
