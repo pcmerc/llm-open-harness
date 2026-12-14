@@ -26,6 +26,12 @@ kind create cluster --name "$CLUSTER" --config "$OUT/kind.yaml" --wait 180s >&2
 printf 'FROM public.ecr.aws/docker/library/alpine:3.25\n' | docker build -q -t alpine:3.25 - >&2
 kind load docker-image alpine:3.25 --name "$CLUSTER" >&2
 
+# kindnet doesn't enforce NetworkPolicy, so the sandbox's default-deny
+# would be ignored. Add the SIG Network policy controller (pinned to the
+# v1.1.3 tag's commit; image from registry.k8s.io).
+kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/d3fc697c1acaa0c8872c262ff3e04d8299eac6b3/install.yaml >&2
+kubectl -n kube-system rollout status ds/kube-network-policies --timeout=180s >&2
+
 # Static RWX volume backed by the shared host directory.
 kubectl apply -f - >&2 <<EOF
 apiVersion: v1
@@ -43,8 +49,7 @@ kubectl -n harness create serviceaccount harness-server >&2
 sed 's|^  # storageClassName:.*|  storageClassName: ""|' "$(dirname "$0")/sandbox.yaml" | kubectl apply -f - >&2
 
 # The sandbox's network isolation is the CNI enforcing default-deny-all.
-# Wait until it does (kindnet programs policies shortly after it starts)
-# and fail if it never does, so the e2e test can't pass or fail on timing.
+# Wait until it does and fail if it never does, so the e2e test can't pass or fail on timing.
 probe() {
   kubectl -n harness-sandbox delete pod netprobe --ignore-not-found --wait >&2
   kubectl apply -f - >&2 <<'PROBE'
