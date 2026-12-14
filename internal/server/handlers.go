@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -462,6 +465,19 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	if ms == nil {
 		ms = []store.StoredMessage{}
+	}
+	// Reasoning blocks are opaque provider data kept for replay; clients
+	// (and read-only guests) don't need them.
+	for i := range ms {
+		if !bytes.Contains(ms[i].Content, []byte(`"reasoning"`)) {
+			continue
+		}
+		var blocks []llm.ContentBlock
+		if json.Unmarshal(ms[i].Content, &blocks) == nil {
+			if raw, err := json.Marshal(llm.WithoutReasoning(blocks)); err == nil {
+				ms[i].Content = raw
+			}
+		}
 	}
 	writeJSON(w, 200, ms)
 }

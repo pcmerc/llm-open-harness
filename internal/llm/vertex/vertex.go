@@ -104,26 +104,30 @@ func (p *ClaudeProvider) prepare(req llm.Request, stream bool, method string) (s
 }
 
 func (p *ClaudeProvider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
-	u, headers, body, err := p.prepare(req, false, "rawPredict")
-	if err != nil {
-		return nil, err
-	}
-	var out json.RawMessage
-	if err := llm.DoJSON(ctx, p.client, p.name, u, headers, body, &out); err != nil {
-		return nil, err
-	}
-	return anthropic.ParseResponse(out)
+	return anthropic.RecoverThinking(p.name, req, func(req llm.Request) (*llm.Response, error) {
+		u, headers, body, err := p.prepare(req, false, "rawPredict")
+		if err != nil {
+			return nil, err
+		}
+		var out json.RawMessage
+		if err := llm.DoJSON(ctx, p.client, p.name, u, headers, body, &out); err != nil {
+			return nil, err
+		}
+		return anthropic.ParseResponse(out)
+	})
 }
 
 // Stream implements llm.Streamer via streamRawPredict (Anthropic SSE format).
 func (p *ClaudeProvider) Stream(ctx context.Context, req llm.Request, fn llm.DeltaFunc) (*llm.Response, error) {
-	u, headers, body, err := p.prepare(req, true, "streamRawPredict")
-	if err != nil {
-		return nil, err
-	}
-	sp := anthropic.NewStreamParser(p.name, fn)
-	if err := llm.DoStream(ctx, p.client, p.name, u, headers, body, llm.SSE, sp.Handle); err != nil {
-		return nil, err
-	}
-	return sp.Response()
+	return anthropic.RecoverThinking(p.name, req, func(req llm.Request) (*llm.Response, error) {
+		u, headers, body, err := p.prepare(req, true, "streamRawPredict")
+		if err != nil {
+			return nil, err
+		}
+		sp := anthropic.NewStreamParser(p.name, fn)
+		if err := llm.DoStream(ctx, p.client, p.name, u, headers, body, llm.SSE, sp.Handle); err != nil {
+			return nil, err
+		}
+		return sp.Response()
+	})
 }

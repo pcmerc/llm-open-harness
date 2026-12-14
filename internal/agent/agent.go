@@ -292,6 +292,11 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 			}
 		}
 
+		// Reasoning blocks are bound to the prefix they were produced under;
+		// replay only those that still match it.
+		ctxKey := reasoningContext(model.ModelConfig.Provider, system, toolSpecs, summary)
+		msgs = replayableReasoning(msgs, ctxKey)
+
 		resp, err := r.callModel(ctx, sessionID, model, llm.Request{
 			Model: model.Model, System: system, Messages: msgs, Tools: toolSpecs, MaxTokens: model.MaxTokens,
 			PromptCache: model.Cache, Effort: model.Effort(sess.Config.Effort),
@@ -300,13 +305,16 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 			return fmt.Errorf("model call failed: %w", err)
 		}
 		r.recordUsage(ctx, sessionID, user.ID, resp.Usage)
-		if len(resp.Message.Content) == 0 {
-			resp.Message.Content = []llm.ContentBlock{{Type: llm.BlockText, Text: "(no content)"}}
+		if len(llm.WithoutReasoning(resp.Message.Content)) == 0 {
+			// Keep the turn non-empty even when its reasoning is later dropped.
+			resp.Message.Content = append(resp.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: "(no content)"})
 		}
+		tagReasoning(resp.Message, ctxKey)
 		if err := r.appendMessage(ctx, sessionID, resp.Message); err != nil {
 			return err
 		}
-		r.emit(ctx, sessionID, EvAssistant, map[string]any{"content": resp.Message.Content, "stop_reason": resp.StopReason, "usage": resp.Usage})
+		// Reasoning blocks are opaque and can be large; clients don't need them.
+		r.emit(ctx, sessionID, EvAssistant, map[string]any{"content": llm.WithoutReasoning(resp.Message.Content), "stop_reason": resp.StopReason, "usage": resp.Usage})
 
 		uses := resp.Message.ToolUses()
 		if len(uses) == 0 {

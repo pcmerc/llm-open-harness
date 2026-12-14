@@ -28,7 +28,14 @@ const (
 	BlockText       BlockType = "text"
 	BlockToolUse    BlockType = "tool_use"
 	BlockToolResult BlockType = "tool_result"
+	// BlockReasoning is a provider's reasoning block (Claude's thinking and
+	// redacted_thinking), kept so it can be sent back unchanged.
+	BlockReasoning BlockType = "reasoning"
 )
+
+// ReasoningAnthropic marks reasoning in the Messages API format, as returned
+// by the Claude API and Vertex AI. Other adapters don't send it.
+const ReasoningAnthropic = "anthropic"
 
 // ContentBlock is one part of a message.
 type ContentBlock struct {
@@ -45,6 +52,15 @@ type ContentBlock struct {
 	// Tool result (harness -> assistant). ToolUseID links back to the call.
 	ToolOutput string `json:"tool_output,omitempty"`
 	IsError    bool   `json:"is_error,omitempty"`
+
+	// Reasoning (assistant). Raw is the provider's block exactly as
+	// returned: its signature binds it to the conversation, so it is replayed
+	// byte for byte and never edited. Format says which adapters may send it.
+	ReasoningFormat string          `json:"reasoning_format,omitempty"`
+	ReasoningRaw    json.RawMessage `json:"reasoning_raw,omitempty"`
+	// ReasoningContext fingerprints the request prefix the block was produced
+	// under (provider, system prompt, tools, summary); set by the agent.
+	ReasoningContext string `json:"reasoning_context,omitempty"`
 }
 
 // Message is a single conversational turn.
@@ -78,6 +94,38 @@ func (m Message) ToolUses() []ContentBlock {
 		}
 	}
 	return out
+}
+
+// WithoutReasoning returns the blocks other than reasoning blocks.
+func WithoutReasoning(blocks []ContentBlock) []ContentBlock {
+	out := make([]ContentBlock, 0, len(blocks))
+	for _, b := range blocks {
+		if b.Type != BlockReasoning {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// StripReasoning returns msgs with every reasoning block removed.
+func StripReasoning(msgs []Message) []Message {
+	out := make([]Message, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, Message{Role: m.Role, Content: WithoutReasoning(m.Content)})
+	}
+	return out
+}
+
+// HasReasoning reports whether any message carries a reasoning block.
+func HasReasoning(msgs []Message) bool {
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.Type == BlockReasoning {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ToolSpec describes a tool to the model. InputSchema is JSON Schema.
