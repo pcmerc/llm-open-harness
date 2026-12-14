@@ -173,6 +173,8 @@
     {
      "ul": [
       "**Send**: type in the box at the bottom and press Enter. Shift+Enter adds a new line.",
+      "**Attach files**: the paper clip uploads files into the workspace and attaches them to your next message (shown as chips above the box; the × only detaches, the file stays). The agent can work on them with its tools, and the message also gives it what tools can't read: the text of documents (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, email and text files, up to 100,000 characters each) and pictures, for models that can see them. For models that can't, a vision model describes the picture when your administrator set one up; otherwise the picture is refused. Pictures are read from the workspace each time the model is called, so a picture you delete or replace is no longer shown. Attachments can't be queued: send them when the run ends.",
+      "**Search** (when your administrator turned it on for coding sessions): lets the agent search the web for this message with the `web_search` tool, for documentation, error messages or release notes. It is off in each session until you turn it on. Only the agent's search queries go to the search service, never your files, but they leave the server even when the sandbox has no network. Results are treated as untrusted. A queued message keeps the Search setting it was queued with.",
       "**Queue**: while the agent is working, press Enter (or the queue button) to queue a follow-up instead of waiting. Ctrl+Enter (⌘↵) queues at any time. Queued messages appear above the box and run in order, each after the previous turn finishes. Remove one with its ×. If a turn fails or you press **Stop**, the queue pauses; click **Run next** to continue. Up to 20 messages can wait.",
       "**Attach** (+ icon): upload files into the workspace root. They become the starting point for change tracking, so they don't show as changes.",
       "**Saved prompt** (book icon): insert a prompt from Your library.",
@@ -629,7 +631,7 @@
    "title": "Plugins",
    "blocks": [
     {
-     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking), `read_tool_output` (reads back earlier tool output that was shortened to save tokens; only this session's, without asking), `use_skill` and `read_skill_file` (load your skills; offered only when you have some, without asking), `run_skill_script` (when skill scripts are on: runs a skill's script in the sandbox without network) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
+     "p": "Lists every tool the agent can call. Built-in tools are `bash` (run a command in the sandbox), `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `update_plan` (publishes the agent's plan; it touches no files, so it runs without asking), `read_tool_output` (reads back earlier tool output that was shortened to save tokens; only this session's, without asking), `use_skill` and `read_skill_file` (load your skills; offered only when you have some, without asking), `run_skill_script` (when skill scripts are on: runs a skill's script in the sandbox without network) `web_search` (searches the web from the server, only for messages sent with **Search** on, when your administrator enabled it) and, if enabled, `http_fetch`. MCP servers add more tools named `mcp__server__tool`. A server that is down shows as unavailable; the harness keeps retrying it, and its tools appear here once it connects."
     },
     {
      "p": "**Sandbox network** shows what commands in the sandbox can reach: nothing, anything, or only the listed hosts. A blocked host fails with an HTTP 403 from the harness egress proxy; ask your administrator to add it, or check the project's **Network access** setting."
@@ -1403,6 +1405,10 @@
         "Turn off token streaming."
        ],
        [
+        "agent.web_search",
+        "Offer coding sessions a `web_search` tool through the service in chat.web_search, for messages sent with Search on (and not disabled for the session or project). Default false: search queries leave the server even when the sandbox has no network, so a prompt injection could send workspace contents to the search service in a query. Results are marked untrusted; at most 10 searches per run."
+       ],
+       [
         "sandbox.mode",
         "docker (default), kubernetes, firecracker, local (no isolation; development only) or none (no commands)."
        ],
@@ -2166,7 +2172,7 @@
        ],
        [
         "POST /v1/sessions/{id}/messages",
-        "Send a message and start a run (409 if one is active)."
+        "Send a message and start a run (409 if one is active): `{text, attachments?, web_search?}`. `attachments` are up to chat.attachments.max_per_message workspace paths (each at most chat.attachments.max_bytes); the message also carries a document's text, a picture for models that take pictures (stored by path and read from the workspace for each request) or a vision model's description of it, and other files are named for the agent to read. 400 with the reason when a file can't be attached. `web_search: true` offers the web_search tool for this run when agent.web_search is on. Audited as `session.run` with the number of attachments and whether search was on."
        ],
        [
         "POST /v1/sessions/{id}/cancel",
@@ -2186,7 +2192,7 @@
        ],
        [
         "POST /v1/sessions/{id}/queue",
-        "Queue a message ({text}). Starts at once if the session is idle; otherwise runs after the current turn finishes successfully. At most 20 per session."
+        "Queue a message (`{text, web_search?}`; files can't be queued). Starts at once if the session is idle; otherwise runs after the current turn finishes successfully. At most 20 per session."
        ],
        [
         "POST /v1/sessions/{id}/queue/next",
@@ -2218,7 +2224,7 @@
        ],
        [
         "GET /v1/sessions/{id}/environment",
-        "Session rail: sandbox, workspace, model, instructions, memory and tools."
+        "Session rail: sandbox, workspace, model (with the kinds of files it takes itself, `attachments`, and those a vision model reads for it, `read_by_vision`), instructions, memory and tools; `attachments` (max_bytes, max_per_message) and `web_search` (the search service's name when web search can be offered in this session, else \"\")."
        ],
        [
         "GET /v1/sessions/{id}/context",

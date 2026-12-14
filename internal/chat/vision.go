@@ -255,3 +255,9 @@ func PDFRenderer() func(ctx context.Context, pdf []byte, page int) ([]byte, erro
 		return os.ReadFile(out + ".jpg")
 	}
 }
+
+// Picture has the vision model describe one picture; coding sessions use
+// it for pictures attached for models that can't see them.
+func (d *Describer) Picture(ctx context.Context, data []byte, mediaType, name string) (string, llm.Usage, error) {
+	return d.look(ctx, data, mediaType, name, describePicture)
+}

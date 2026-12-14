@@ -467,6 +467,11 @@ type Agent struct {
 	// ToolOutputHistory shortens older tool output in what is sent to the
 	// model.
 	ToolOutputHistory ToolOutputHistory `yaml:"tool_output_history"`
+	// WebSearch offers coding sessions a web_search tool, through the
+	// service in chat.web_search, for messages sent with Search on. Off by
+	// default: queries leave the server even when the sandbox has no
+	// network, so a workspace's contents could reach the search service.
+	WebSearch bool `yaml:"web_search"`
 }
 
 // ToolOutputHistory controls how earlier tool output is sent to the model.

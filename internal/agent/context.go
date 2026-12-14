@@ -23,6 +23,9 @@ func EstimateTokens(system string, msgs []llm.Message) int {
 			if b.Type == llm.BlockThought {
 				continue // shown to users, never sent to the model
 			}
+			if b.Type == llm.BlockMedia {
+				n += mediaTokens * 4
+			}
 			n += len(b.Text) + len(b.ToolInput) + len(b.ToolOutput) + len(b.ToolName) + len(b.ReasoningRaw) + 16
 		}
 	}

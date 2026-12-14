@@ -104,6 +104,7 @@ agent:
   approval_timeout: 15m
   run_timeout: 1h
   disable_streaming: false      # true: one response per model call instead of token streaming
+  web_search: false             # true: web_search tool (chat.web_search's service) for Code messages sent with Search on
   # Older tool output is sent to the model as a short preview with an id;
   # the model reads the rest with read_tool_output. Saves input tokens in
   # long sessions. Stored messages keep the full output.

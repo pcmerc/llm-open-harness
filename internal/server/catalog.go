@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"io"
 	"net/http"
 	"sort"
@@ -56,6 +57,13 @@ func (s *Server) toolsFor(role string, autoApprove []string) []toolInfo {
 		d := s.Runner.Policy.Decide(policy.Input{Role: role, Tool: sp.Name, ReadOnly: t.ReadOnly(), AutoApprove: autoApprove})
 		ti.Decision, ti.Reason = string(d.Decision), d.Reason
 		out = append(out, ti)
+	}
+	if s.Runner.Search != nil {
+		// Offered only for messages sent with Search on.
+		t := agent.WebSearchTool(s.Runner.Search)
+		sp := t.Spec()
+		d := s.Runner.Policy.Decide(policy.Input{Role: role, Tool: sp.Name, ReadOnly: true, AutoApprove: autoApprove})
+		out = append(out, toolInfo{Name: sp.Name, Description: sp.Description, Source: "built-in", ReadOnly: true, Decision: string(d.Decision), Reason: d.Reason})
 	}
 	return out
 }

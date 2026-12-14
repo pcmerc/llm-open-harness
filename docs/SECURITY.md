@@ -419,6 +419,18 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   Result URLs join the fetch allowlist for that chat: the search service
   chose them, not the model, so they can't carry chat data out. Searches
   are audited as `chat.web_search` (never the query).
+* **Web search and attachments in coding sessions.** `web_search` is off
+  unless `agent.web_search` is set, and then offered only for messages sent
+  with Search on (default off in each session) and not disabled for the
+  session or project. It runs on the server, outside the sandbox and its
+  egress rules, so a prompt injection could put workspace data in a query:
+  that is why it is opt-in twice. Results are framed as untrusted; at most
+  10 searches per run. Attached files are workspace paths, opened through
+  the workspace root (no escapes), size-capped, and read only while the
+  workspace is held (no run can change them meanwhile). Pictures are stored
+  by path, not bytes, and re-read with a size cap and a type check for each
+  request; document text and vision descriptions are framed in tags whose
+  closing tag is escaped.
 * **Skills** (`skills`, also used by coding sessions). A skill is text the
   user (or an administrator) chose to give their models, so it is
   instructions, not untrusted data; that is why sharing is controlled:

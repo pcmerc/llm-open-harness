@@ -363,6 +363,9 @@ var migrations = []string{
 		decided_at {{BIG}} NOT NULL DEFAULT 0
 	);
 	CREATE INDEX chat_approvals_chat ON chat_approvals(chat_id, status)`,
+	// 14: a queued coding-session message remembers whether it was sent
+	// with web search on.
+	`ALTER TABLE queued_messages ADD COLUMN web_search {{BIG}} NOT NULL DEFAULT 0`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes
