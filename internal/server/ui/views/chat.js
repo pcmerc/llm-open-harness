@@ -54,7 +54,7 @@ function composer(opts) {
   const sendBtn = el("button", { type: "submit", class: "send-btn", title: "Send (Enter)", "aria-label": "Send" }, icon("send"));
   const stopBtn = el("button", { type: "button", class: "send-btn stop", title: "Stop", "aria-label": "Stop", onclick: () => opts.onStop && opts.onStop() }, icon("stop"));
   const modelSel = el("select", { class: "chip-select", "aria-label": "Model" },
-    models.map((m) => el("option", { value: m.alias, text: m.alias + (m.tools ? "" : " (text only)") })));
+    models.map((m) => el("option", { value: m.alias, text: m.alias })));
   const effortSel = el("select", { class: "chip-select", "aria-label": "Effort" });
 
   const refreshTools = () => {
@@ -279,6 +279,22 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
     },
     onStop: () => api("POST", `${base}/stop`).catch((e) => toast(errorText(e), "error")) });
 
+  // Remember saves (an edited part of) a message to memory, with any model:
+  // the user writes the memory, not the model.
+  const canRemember = () => canCreate() && settings.memory_available && settings.memory_enabled;
+  const remember = async (text) => {
+    const max = settings.memory_max_chars || 500;
+    const saved = await modal("Save to memory", (close) => form({}, async (f) => {
+      const content = f.elements.content.value.trim();
+      if (!content) return;
+      try { close(await api("POST", "/v1/chat/memories", { content })); } catch (e) { toast(errorText(e), "error"); }
+    },
+    field("Memory", el("textarea", { name: "content", value: text.trim().slice(0, max), rows: 4, maxlength: max, required: true, autofocus: true }),
+      `Shorten it to the fact worth keeping (up to ${max} characters). It's given to the model in all your chats.`),
+    el("div", { class: "actions" }, el("button", { type: "submit", class: "btn primary", text: "Save" }))));
+    if (saved) toast("Saved to memory");
+  };
+
   // ---------- rendering ----------
 
   const versionNav = (m, sibs) => {
@@ -349,6 +365,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id]) => {
       const node = el("div", { class: "msg user", "data-id": m.id }, bubble,
         el("div", { class: "msg-actions" }, versionNav(m, sibs),
           el("button", { type: "button", class: "icon-btn sm", title: "Copy", "aria-label": "Copy message", onclick: () => copyText(text) }, icon("copy")),
+          canRemember() && text ? el("button", { type: "button", class: "icon-btn sm", title: "Remember…", "aria-label": "Save to memory", onclick: () => remember(text) }, icon("brain")) : null,
           canCreate() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Edit", "aria-label": "Edit message", onclick: edit }, icon("edit")) : null));
       return node;
     }

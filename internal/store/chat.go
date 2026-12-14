@@ -219,6 +219,16 @@ func (s *Store) AddChatMessage(ctx context.Context, userID string, m *ChatMessag
 		return err
 	}
 	defer tx.Rollback()
+	// Keep a chat's messages in insertion order even within a millisecond:
+	// listings sort by time, and the newest of several versions is the last.
+	var last sql.NullInt64
+	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT MAX(created_at) FROM chat_messages WHERE chat_id=?`), m.ChatID).Scan(&last); err != nil {
+		return err
+	}
+	if last.Valid && ms(m.CreatedAt) <= last.Int64 {
+		m.CreatedAt = time.UnixMilli(last.Int64 + 1).UTC()
+		m.UpdatedAt = m.CreatedAt
+	}
 	for _, a := range m.Attachments {
 		res, err := tx.ExecContext(ctx, s.rebind(`UPDATE chat_attachments SET chat_id=?, message_id=? WHERE id=? AND user_id=? AND message_id=''`),
 			m.ChatID, m.ID, a, userID)

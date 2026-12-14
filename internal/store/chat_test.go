@@ -252,3 +252,43 @@ func TestChatStore(t *testing.T) {
 		})
 	}
 }
+
+// Messages added within one millisecond still list in the order added.
+func TestChatMessageOrder(t *testing.T) {
+	for driver, dsn := range dialects(t) {
+		t.Run(driver, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := Open(ctx, driver, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			u := &User{Email: NewID() + "@example.com", Role: "operator"}
+			if err := s.CreateUser(ctx, u); err != nil {
+				t.Fatal(err)
+			}
+			c := &Chat{UserID: u.ID, Model: "m"}
+			if err := s.CreateChat(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			parent := ""
+			for range 20 {
+				m := &ChatMessage{ChatID: c.ID, ParentID: parent, Role: ChatUser, Content: "{}", Status: ChatDone}
+				if err := s.AddChatMessage(ctx, u.ID, m); err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, m.ID)
+			}
+			all, err := s.ListChatMessages(ctx, c.ID)
+			if err != nil || len(all) != len(ids) {
+				t.Fatalf("%d messages: %v", len(all), err)
+			}
+			for i, m := range all {
+				if m.ID != ids[i] {
+					t.Fatalf("message %d out of order", i)
+				}
+			}
+		})
+	}
+}

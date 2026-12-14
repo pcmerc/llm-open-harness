@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -50,10 +51,10 @@ func NewFetcher(maxBytes int64, maxChars int, timeout time.Duration) *Fetcher {
 	f := &Fetcher{MaxBytes: maxBytes, MaxChars: maxChars}
 	f.dialCheck = func(ip netip.Addr, port string) error {
 		if !egress.PublicIP(ip) {
-			return fmt.Errorf("refusing to connect to non-public address %s", ip)
+			return fmt.Errorf("%w %s", errPrivateAddr, ip)
 		}
 		if !allowedPorts[port] {
-			return fmt.Errorf("refusing to connect to port %s", port)
+			return fmt.Errorf("%w %s", errPort, port)
 		}
 		return nil
 	}
@@ -82,7 +83,7 @@ func NewFetcher(maxBytes int64, maxChars int, timeout time.Duration) *Fetcher {
 		// it, not the model, so it can't carry conversation data.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
-				return errors.New("too many redirects")
+				return errRedirects
 			}
 			if _, ok := NormalizeURL(req.URL.String()); !ok {
 				return fmt.Errorf("redirect to a URL that can't be fetched")
@@ -91,6 +92,39 @@ func NewFetcher(maxBytes int64, maxChars int, timeout time.Duration) *Fetcher {
 		},
 	}
 	return f
+}
+
+var (
+	errPrivateAddr = errors.New("refusing to connect to non-public address")
+	errPort        = errors.New("refusing to connect to port")
+	errRedirects   = errors.New("too many redirects")
+)
+
+// FetchErrorText says why a page couldn't be read, in words fit for the
+// user and the model. It never includes network details of this server
+// (resolver addresses, local ports).
+func FetchErrorText(err error) string {
+	var dns *net.DNSError
+	var ne net.Error
+	switch {
+	case errors.Is(err, errPrivateAddr):
+		return "it's on a private or local network address, which chat never reads"
+	case errors.Is(err, errPort):
+		return "only ports 80, 443, 8080 and 8443 are read"
+	case errors.Is(err, errRedirects):
+		return "the site redirected too many times"
+	case errors.As(err, &dns):
+		return "the site's name wasn't found"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return "the site took too long to answer"
+	case errors.Is(err, context.Canceled):
+		return "stopped"
+	}
+	var ce *tls.CertificateVerificationError
+	if errors.As(err, &ce) {
+		return "the site's certificate isn't valid"
+	}
+	return "the site couldn't be reached"
 }
 
 // Fetch downloads rawURL and returns its text.

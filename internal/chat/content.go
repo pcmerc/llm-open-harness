@@ -15,6 +15,8 @@ import (
 type Stored struct {
 	Text string        `json:"text,omitempty"`
 	Turn []llm.Message `json:"turn,omitempty"`
+	// Sources (answers only) is what the app gathered before the model ran.
+	Sources []Source `json:"sources,omitempty"`
 }
 
 // Decode reads a stored message; bad content reads as empty.
@@ -95,7 +97,10 @@ func MakeView(m *store.ChatMessage, atts map[string]AttachmentInfo) View {
 		v.Parts = append(v.Parts, Part{Type: "text", Text: st.Text})
 		return v
 	}
-	v.Parts = TurnParts(st.Turn)
+	for _, src := range st.Sources {
+		v.Parts = append(v.Parts, sourcePart(src))
+	}
+	v.Parts = append(v.Parts, TurnParts(st.Turn)...)
 	return v
 }
 

@@ -361,6 +361,35 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * Search escapes `%`, `_` and the escape character in user input and returns
   only the caller's data unless an admin explicitly asks for everything.
 
+### Chat
+* **Owner only.** Chats, their attachments, chat projects, knowledge files and
+  memories belong to one user; everyone else, admins included, gets 404.
+  Message content, attachments and knowledge files are sealed at rest.
+* **Rendering.** Model answers are Markdown rendered by building DOM nodes
+  with `textContent`; no model text is ever parsed as HTML. Images in answers
+  become links and are never loaded (no tracking pixels or data exfiltration
+  through image URLs), and links only allow `http:`, `https:` and `mailto:`,
+  open in a new tab with `noopener noreferrer` and no referrer.
+* **Attachments** are sniffed from their bytes (PNG, JPEG, GIF, WebP, PDF;
+  anything else is refused), size- and count-capped, and downloaded with a
+  `sandbox` CSP; PDFs always download as attachments.
+* **Reading web pages.** Only URLs the user wrote in the conversation, or on
+  hosts in `chat.web_fetch.allowed_hosts`, are read; a model can't make up a
+  URL that carries conversation data out. Pages the user links are read before
+  the model runs, for every model (up to 3 per message); models that call
+  tools can also use `web_fetch` within the same rule, and an unlisted URL
+  needs the user's click. The fetcher dials public addresses only (checked on
+  every connection, redirects included), ports 80/443/8080/8443, no proxy, no
+  keep-alive, size and time limits. Errors shown to users and models never
+  include this server's network details. Page text is framed as untrusted
+  data and cut to fit the model's context window. Only the host is audited.
+* **Memory.** Memories are given to every model; users add them (or save a
+  message with **Remember**), and models that call tools may propose them.
+  A model can't save or delete a memory in an answer that read web content,
+  so a page can't plant instructions that persist into later chats, and
+  text that looks like a credential is refused. Every change is visible in
+  the chat and audited with who made it.
+
 ### Session sharing, plans and the queue
 * Sharing is **read-only and explicit**: the owner (or an admin) adds users by
   email. Guests can read the transcript, events, plan, changes and diffs,

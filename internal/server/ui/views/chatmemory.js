@@ -62,7 +62,7 @@ route(/^#\/chat\/memory$/, async () => {
   setMain(page("Memory", actions,
     el("label", { class: "switch-row card" }, toggle,
       el("div", {}, el("div", { class: "row-title", text: "Use memory in chats" }),
-        el("div", { class: "muted sm", text: "Saved memories are given to the model in every chat. Models that can use tools may also propose new ones, which show in the chat as they're saved. Turning this off keeps what's saved but stops using it." }))),
+        el("div", { class: "muted sm", text: "Saved memories are given to every model in every chat. Save one from a chat with the brain button under your message; models that can use tools may also propose new ones, which show in the chat as they're saved. Turning this off keeps what's saved but stops using it." }))),
     el("div", { class: "section-head" }, el("h3", { text: "Saved memories" }), count),
     list));
 });

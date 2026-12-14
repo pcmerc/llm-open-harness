@@ -55,6 +55,7 @@
 | `internal/store` | Portable SQL persistence and migrations, users, tokens, sessions, messages, events, approvals, usage and audit. |
 | `internal/seal` | AES-256-GCM encryption at rest with key ids for rotation; values are bound to their table, column and row (or session and path); large files are sealed as chunked streams. Used by `store`, `changes` and the library when `encryption.key_env` is set. |
 | `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
+| `internal/chat` | The Chat harness: a message tree with versions, the answer runner (streaming, stop, run leases, context fitting, attachments resent within a budget), linked pages read for every model ("sources"), the `web_fetch` and memory tools for models that call tools, the SSRF-safe page fetcher and the chat system prompt. |
 | `internal/server` | HTTP API, SSE streaming, workspace file transfer, projects, library, search, schedules, session-rail endpoints, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection) with its help (`ui/help.json`). |
 | `internal/changes` | Per-session change tracking: a bounded baseline snapshot outside the workspace, summaries with line counts, and line diffs. |
 | `internal/mail` | Notification email: fixed plain-text messages with links, an SMTP client that requires TLS, and the dispatcher that sends from the database outbox with leases, relevance checks and retries. |

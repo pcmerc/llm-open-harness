@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -247,6 +248,49 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 	for _, must := range []string{"config", "api", "security", "deploy", "audit"} {
 		if !admin[must] {
 			t.Errorf("admin help is missing section %q", must)
+		}
+	}
+}
+
+// TestHelpCoversAuditEvents checks that every audit action the code records
+// is listed in the admin help's audit section.
+func TestHelpCoversAuditEvents(t *testing.T) {
+	h := loadHelp(t)
+	var section []byte
+	for _, s := range h.Admin {
+		if s.ID == "audit" {
+			section, _ = json.Marshal(s)
+		}
+	}
+	if section == nil {
+		t.Fatal("admin help has no audit section")
+	}
+	call := regexp.MustCompile(`[aA]udit\((?:[^"\n]*?,\s*)?"([a-z_]+(?:\.[a-z_]+)+)"`)
+	found := map[string]bool{}
+	for _, root := range []string{"../../internal", "../../cmd"} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			src, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			for _, m := range call.FindAllStringSubmatch(string(src), -1) {
+				found[m[1]] = true
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(found) < 40 {
+		t.Fatalf("found only %d audit actions", len(found))
+	}
+	for a := range found {
+		if !strings.Contains(string(section), "`"+a+"`") {
+			t.Errorf("admin help (section audit) doesn't list `%s`", a)
 		}
 	}
 }

@@ -694,6 +694,7 @@ func (s *Server) updateChatProject(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
+	s.audit(r, "chat_project.update", p.ID, nil)
 	writeJSON(w, 200, p)
 }
 

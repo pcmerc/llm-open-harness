@@ -89,6 +89,7 @@ type turnState struct {
 	turn     []llm.Message
 	text     strings.Builder // streamed text of the current model call
 	thinking strings.Builder
+	sources  []Source
 	dirty    bool
 }
 
@@ -110,7 +111,7 @@ func (t *turnState) contentLocked() string {
 		}
 		turn = append(turn, llm.Message{Role: llm.RoleAssistant, Content: blocks})
 	}
-	return Stored{Turn: turn}.Encode()
+	return Stored{Turn: turn, Sources: t.sources}.Encode()
 }
 
 // Answer writes an answer to req.Parent as a new assistant message, which
@@ -254,9 +255,11 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	}
 
 	tools := req.Model.ToolsEnabled()
+	// Memories and linked pages work with every model; only models that
+	// can call tools also get the memory and web_fetch tools.
 	memOn := false
 	var memories []*store.ChatMemory
-	if tools && !r.Cfg.Memory.Disabled {
+	if !r.Cfg.Memory.Disabled {
 		if memOn, err = r.Store.ChatMemoryEnabled(ctx, req.User.ID); err != nil {
 			return err
 		}
@@ -266,7 +269,7 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 			}
 		}
 	}
-	fetchOn := tools && r.Fetcher != nil && !r.Cfg.WebFetch.Disabled
+	fetchOn := r.Fetcher != nil && !r.Cfg.WebFetch.Disabled
 	var project *store.ChatProject
 	var files []*store.ChatProjectFile
 	if req.Chat.ProjectID != "" {
@@ -287,10 +290,10 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	}
 	system := SystemPrompt(pin)
 	var specs []llm.ToolSpec
-	if fetchOn {
+	if tools && fetchOn {
 		specs = append(specs, webFetchSpec)
 	}
-	if memOn {
+	if tools && memOn {
 		specs = append(specs, memorySaveSpec(r.Cfg.Memory.MaxChars), memoryDeleteSpec)
 	}
 
@@ -305,9 +308,20 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	if err != nil {
 		return err
 	}
+	// Read the pages the message links to, for every model.
+	srcs := r.readLinks(ctx, req, Decode(req.Parent.Content).Text, gate, send)
+	if len(srcs) > 0 {
+		st.mu.Lock()
+		st.sources = srcs
+		st.dirty = true
+		st.mu.Unlock()
+		last := exchanges[len(exchanges)-1]
+		last[0] = withSources(last[0], srcs, false)
+	}
 	history := fitContext(system, exchanges, req.Model.ContextWindow-req.Model.MaxTokens)
 
-	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn}
+	// Once web content is in the answer, memories can't change in it.
+	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs)}
 	for round := 0; ; round++ {
 		if err := ctx.Err(); err != nil {
 			return context.Cause(ctx)
@@ -482,7 +496,12 @@ func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMes
 			continue
 		}
 		seen++
-		turn := previousTurn(Decode(m.Content).Turn, tools, total-seen >= keepFullToolTurns)
+		stored := Decode(m.Content)
+		old := total-seen >= keepFullToolTurns
+		turn := previousTurn(stored.Turn, tools, old)
+		if n := len(out); n > 0 && len(stored.Sources) > 0 && out[n-1][0].Role == llm.RoleUser {
+			out[n-1][0] = withSources(out[n-1][0], stored.Sources, old)
+		}
 		if len(out) == 0 {
 			out = append(out, exchange(turn))
 		} else {
@@ -696,7 +715,7 @@ func (t *toolCtx) fetch(ctx context.Context, u llm.ContentBlock, raw string) llm
 	page, err := t.r.Fetcher.Fetch(ctx, n)
 	t.r.audit(ctx, t.req.User.ID, "chat.web_fetch", t.req.Chat.ID, map[string]any{"host": host, "ok": err == nil})
 	if err != nil {
-		return toolErr(u, "fetch failed: "+err.Error())
+		return toolErr(u, "couldn't read the page: "+FetchErrorText(err))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "URL: %s\nStatus: %d\n", page.URL, page.Status)

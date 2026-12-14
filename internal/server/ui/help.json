@@ -346,7 +346,7 @@
        ],
        [
         "Model",
-        "The model for the next answer. Your last choice is remembered. Models marked *(text only)* can't use tools, so they don't read web pages or save memories."
+        "The model for the next answer. Your last choice is remembered. Every model gets linked pages, memories and project files; only models that can use tools also read pages on their own or save memories themselves."
        ],
        [
         "Effort",
@@ -379,13 +379,13 @@
      "h": "Reading web pages"
     },
     {
-     "p": "When web reading is on and the model can use tools, it can read pages whose links you put in your messages (and pages on hosts an administrator allowed). Each page read is shown as **Read example.com**. If the model wants a page you didn't link, the chat shows the link with **Allow and continue**; clicking it lets the model read that page. This stops a page from tricking the model into sending your conversation somewhere else. Page text is treated as information, not instructions."
+     "p": "When your message contains links, the app reads those pages (up to 3 per message) before the model answers and gives it their text, so this works with every model, including local models that can't use tools. Each page shows as **Read example.com**, or **Couldn't read** with the reason. Long pages are cut to fit the model's context window, and older turns keep only the start of each page. Models that can use tools can also read pages themselves: links you gave earlier in the chat, and sites an administrator allowed. If such a model wants a page you didn't link, the chat shows the link with **Allow and continue**; clicking it lets the model read that page. Pages are only read from public addresses, and their text is treated as information, not instructions, so a page can't make the model send your conversation somewhere else."
     },
     {
      "h": "Memory"
     },
     {
-     "p": "With memory on, the model is given your saved memories in every chat, and a model that can use tools may save a new one when you share something worth keeping. Each save shows in the chat as **Saved to memory** with what was saved. Memories can't be saved or deleted in an answer after the model read a web page, and text that looks like a password or key is refused. Manage them under **Memory**."
+     "p": "With memory on, your saved memories are given to every model in every chat. The brain button under your own message saves it (shortened to the fact worth keeping) as a memory, with any model. Models that can use tools may also save a memory when you share something worth keeping; each save shows in the chat as **Saved to memory** with what was saved. Memories can't be saved or deleted in an answer that read a web page, and text that looks like a password or key is refused. Manage them under **Memory**."
     },
     {
      "h": "Privacy"
@@ -1824,7 +1824,11 @@
       "`data.reencrypted` (the `reencrypt` command finished; key id and counts)",
       "`mcp.server_connected` (an MCP server that was down at startup connected; lists the tools added)",
       "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
-      "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive` (and `_failed` variants)"
+      "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive`, `workspace.upload_archive_failed`, `workspace.download_archive_failed`",
+      "`chat.delete` (a chat and its messages were deleted)",
+      "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, otherwise the model's web_fetch tool; and whether it worked)",
+      "`chat.memory.save`, `chat.memory.update`, `chat.memory.delete`, `chat.memory.clear` (`by`: user or model), `chat.memory.settings` (a user turned their memory on or off)",
+      "`chat_project.create`, `chat_project.update`, `chat_project.delete`"
      ]
     }
    ]
