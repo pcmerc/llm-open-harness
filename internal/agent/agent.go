@@ -344,8 +344,9 @@ const (
 
 // callModel calls the model, streaming text to clients as assistant_delta
 // events when the provider supports it. Deltas are persisted (so SSE
-// clients on any replica see them) and deleted once the final
-// assistant_message is stored, keeping the event log compact.
+// clients on any replica see them) and compacted to one empty marker once
+// the model call ends, keeping the event log small without reusing
+// sequence numbers that live clients have already seen.
 func (r *Runner) callModel(ctx context.Context, sessionID string, model registry.Model, req llm.Request) (*llm.Response, error) {
 	if r.Cfg.DisableStreaming {
 		return model.Provider.Complete(ctx, req)
@@ -411,7 +412,7 @@ func (r *Runner) callModel(ctx context.Context, sessionID string, model registry
 		// partial deltas. On error they are dropped too and the error event
 		// tells clients to discard partial text.
 		defer func() {
-			if derr := r.Store.DeleteEventsAfter(context.WithoutCancel(ctx), sessionID, EvAssistantDelta, startSeq); derr != nil {
+			if derr := r.Store.CompactEventsAfter(context.WithoutCancel(ctx), sessionID, EvAssistantDelta, startSeq); derr != nil {
 				slog.Warn("delete stream deltas", "session", sessionID, "err", derr)
 			}
 		}()

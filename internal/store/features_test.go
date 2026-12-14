@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -133,6 +134,63 @@ func TestProjectsLibrarySchedulesPrefsSearch(t *testing.T) {
 			}
 			if _, err := s.GetSchedule(ctx, sc2.ID); err != ErrNotFound {
 				t.Fatalf("schedule after project delete: %v", err)
+			}
+		})
+	}
+}
+
+// Compacting streamed deltas must never let later events reuse a sequence
+// number that live clients have already seen.
+func TestCompactEventsKeepsSequence(t *testing.T) {
+	for driver, dsn := range dialects(t) {
+		t.Run(driver, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := Open(ctx, driver, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			u := &User{Email: NewID() + "@example.com", Role: "operator"}
+			if err := s.CreateUser(ctx, u); err != nil {
+				t.Fatal(err)
+			}
+			sess := &Session{UserID: u.ID, Model: "m"}
+			if err := s.CreateSession(ctx, sess); err != nil {
+				t.Fatal(err)
+			}
+			start, _ := s.AppendEvent(ctx, sess.ID, "run_started", map[string]any{})
+			var last int64
+			for i := 0; i < 4; i++ {
+				e, err := s.AppendEvent(ctx, sess.ID, "assistant_delta", map[string]any{"text": "x"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				last = e.Seq
+			}
+			if err := s.CompactEventsAfter(ctx, sess.ID, "assistant_delta", start.Seq); err != nil {
+				t.Fatal(err)
+			}
+			next, err := s.AppendEvent(ctx, sess.ID, "assistant_message", map[string]any{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next.Seq <= last {
+				t.Fatalf("seq %d reused (last delta was %d)", next.Seq, last)
+			}
+			evs, err := s.ListEvents(ctx, sess.ID, 0, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var types []string
+			for _, e := range evs {
+				types = append(types, e.Type)
+			}
+			if want := "run_started stream_compacted assistant_message"; strings.Join(types, " ") != want {
+				t.Fatalf("events = %v, want %s", types, want)
+			}
+			// Nothing to compact is fine.
+			if err := s.CompactEventsAfter(ctx, sess.ID, "assistant_delta", next.Seq); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

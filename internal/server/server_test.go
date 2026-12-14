@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -352,16 +353,40 @@ func TestStreamingDeltas(t *testing.T) {
 
 	var evs []store.Event
 	e.call(t, "alice", "GET", "/v1/sessions/"+s.ID+"/events?after=0", nil, &evs)
-	final := ""
+	final, markers := "", 0
+	var finalSeq, lastSeq int64
 	for _, ev := range evs {
+		if ev.Seq <= lastSeq {
+			t.Fatalf("event seqs not increasing: %d after %d", ev.Seq, lastSeq)
+		}
+		lastSeq = ev.Seq
 		switch ev.Type {
 		case agent.EvAssistantDelta:
-			t.Fatalf("delta events should be removed after the final message: %s", ev.Data)
+			t.Fatalf("delta events should be compacted after the final message: %s", ev.Data)
+		case store.EvStreamCompacted:
+			markers++
 		case agent.EvAssistant:
-			final = string(ev.Data)
+			final, finalSeq = string(ev.Data), ev.Seq
 		}
 	}
 	if !strings.Contains(final, answer) {
 		t.Fatalf("final message missing: %s", final)
+	}
+	if markers != 1 {
+		t.Fatalf("want one compaction marker, got %d", markers)
+	}
+	// A live client that already received the delta resumes after its seq;
+	// it must still see the final message (seqs are never reused).
+	if finalSeq <= ev.Seq {
+		t.Fatalf("final message seq %d reuses a delta seq (delta was %d)", finalSeq, ev.Seq)
+	}
+	var tail []store.Event
+	e.call(t, "alice", "GET", fmt.Sprintf("/v1/sessions/%s/events?after=%d", s.ID, ev.Seq), nil, &tail)
+	seen := map[string]bool{}
+	for _, x := range tail {
+		seen[x.Type] = true
+	}
+	if !seen[agent.EvAssistant] || !seen[agent.EvRunFinished] {
+		t.Fatalf("client resuming after the delta missed events: %v", seen)
 	}
 }

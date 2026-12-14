@@ -422,9 +422,27 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID, typ string, data any
 	return e, err
 }
 
-// DeleteEventsAfter removes events of one type with seq > afterSeq.
-func (s *Store) DeleteEventsAfter(ctx context.Context, sessionID, typ string, afterSeq int64) error {
-	_, err := s.exec(ctx, `DELETE FROM events WHERE session_id=? AND type=? AND seq>?`, sessionID, typ, afterSeq)
+// EvStreamCompacted marks where transient events were compacted away.
+const EvStreamCompacted = "stream_compacted"
+
+// CompactEventsAfter removes events of one type with seq > afterSeq, except
+// that the newest is kept as an empty EvStreamCompacted marker. Sequence
+// numbers are MAX(seq)+1, so deleting the newest event would let later
+// events reuse its number, and live clients that had already seen it would
+// skip them.
+func (s *Store) CompactEventsAfter(ctx context.Context, sessionID, typ string, afterSeq int64) error {
+	var last int64
+	if err := s.queryRow(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id=? AND type=? AND seq>?`,
+		sessionID, typ, afterSeq).Scan(&last); err != nil {
+		return err
+	}
+	if last == 0 {
+		return nil
+	}
+	if _, err := s.exec(ctx, `DELETE FROM events WHERE session_id=? AND type=? AND seq>? AND seq<?`, sessionID, typ, afterSeq, last); err != nil {
+		return err
+	}
+	_, err := s.exec(ctx, `UPDATE events SET type=?, data=? WHERE session_id=? AND seq=?`, EvStreamCompacted, "{}", sessionID, last)
 	return err
 }
 
