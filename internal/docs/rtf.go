@@ -149,7 +149,10 @@ func rtfText(b []byte) (string, error) {
 		}
 		param, hasParam := 0, k > j
 		if hasParam {
-			param, _ = strconv.Atoi(string(b[j:k]))
+			// RTF parameters are 32-bit at most; clamping keeps the
+			// conversions and offsets below from overflowing.
+			p, _ := strconv.ParseInt(string(b[j:k]), 10, 32)
+			param = int(p)
 		}
 		if k < len(b) && b[k] == ' ' {
 			k++ // the delimiting space belongs to the control word
@@ -158,15 +161,21 @@ func rtfText(b []byte) (string, error) {
 		switch {
 		case word == "bin": // binary data follows
 			if hasParam && param > 0 {
-				i = min(len(b), i+param)
+				i += min(param, len(b)-i)
 			}
 		case word == "uc" && hasParam:
 			top.uc = max(0, min(param, 10))
 		case word == "u" && hasParam:
+			// \uN is a signed 16-bit UTF-16 unit; anything outside that
+			// range is malformed and becomes U+FFFD.
 			if param < 0 {
 				param += 65536
 			}
-			emit(string(rune(param)))
+			r := '\uFFFD'
+			if param >= 0 && param <= 0xFFFF {
+				r = rune(param)
+			}
+			emit(string(r))
 			skipChars = top.uc
 		case rtfSkip[word]:
 			flush()

@@ -107,6 +107,21 @@ func TestRTF(t *testing.T) {
 	if _, err := rtfText([]byte(`{\rtf1` + strings.Repeat("{", 10000))); err == nil {
 		t.Error("deep nesting accepted")
 	}
+
+	// Out-of-range parameters: \u beyond 16 bits is U+FFFD rather than a
+	// truncated character, and a huge \bin skips to the end without
+	// overflowing.
+	odd := "{\\rtf1\\uc0 a\\u-10179 b\\u65601 c\\u99999999999 d\\u-99999999999 e\\bin99999999999 zzz}"
+	got, err = rtfText([]byte(odd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "a�b�c�d�e"; !strings.HasPrefix(got, want) || strings.Contains(got, "zzz") {
+		t.Errorf("got %q, want %q and no zzz", got, want)
+	}
+	if strings.Contains(got, "A") {
+		t.Errorf("65601 was truncated to 'A': %q", got)
+	}
 }
 
 // buildCFB writes a minimal compound file (version 3) with the given

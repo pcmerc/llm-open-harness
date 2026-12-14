@@ -51,8 +51,11 @@ func (s *Server) newChatRunner() *chat.Runner {
 		if w.APIKeyEnv != "" {
 			key = os.Getenv(w.APIKeyEnv)
 		}
+		// The log line names neither api_key_env's value nor the error, so
+		// a key pasted into the setting by mistake never reaches the log.
+		// Config validation leaves an empty key variable as the only cause.
 		if srch, err := websearch.New(websearch.Options{Provider: w.Provider, URL: w.URL, APIKey: key, Timeout: w.Timeout}); err != nil {
-			slog.Error("chat.web_search is off: the search service isn't set up", "provider", w.Provider, "api_key_env", w.APIKeyEnv, "err", err)
+			slog.Error("chat.web_search is off: the environment variable named in chat.web_search.api_key_env is empty", "provider", w.Provider)
 		} else {
 			r.Search = srch
 		}
