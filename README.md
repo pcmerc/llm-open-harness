@@ -132,7 +132,11 @@ stored in the browser.
 ## Releases and container images
 
 Each `vX.Y.Z` tag publishes a GitHub release and container images
-(`vX.Y.Z-rc.N` tags are pre-releases). Release archives:
+(`vX.Y.Z-rc.N` tags are pre-releases). To release, bump `VERSION` (for
+example `0.4.0`, or `0.4.0-rc.1`) in a pull request and merge it: the
+`tag-release` workflow tags the merge commit and starts the release. CI
+refuses a `VERSION` that goes backwards. A tag pushed by hand on a commit of
+`main` releases the same way. Release archives:
 
 | Binary | Platforms |
 |---|---|

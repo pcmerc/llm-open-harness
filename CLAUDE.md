@@ -29,3 +29,10 @@ Guidance for Claude Code when working in this repository.
 - The UI (`internal/server/ui/`) is plain ES modules with no build step and a
   strict CSP. Build DOM with `el()` from `lib.js`; never use innerHTML-style
   sinks, inline scripts, inline styles or browser storage (a test enforces it).
+
+## Releases
+
+- To cut a release, bump `VERSION` (`X.Y.Z`, or `X.Y.Z-rc.N`) in its own pull
+  request. Merging it makes `.github/workflows/tag-release.yml` tag the merge
+  commit and start `release.yml`; don't push tags from a session.
+  `scripts/check-version.sh` (run in CI) refuses a version that goes backwards.
