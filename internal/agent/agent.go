@@ -20,6 +20,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/egress"
+	"github.com/pcmerc/llm-open-harness/internal/guard"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/metrics"
@@ -71,6 +72,10 @@ When the task is complete, reply with a concise summary of what you did and how 
 
 // Runner executes agent turns.
 type Runner struct {
+	// Scope, when set, attaches the run's sensitive-data scope (the
+	// user's policy) to its context, so every model request in the run,
+	// subagents' included, is checked under it.
+	Scope    func(ctx context.Context, user *store.User, where string) context.Context
 	Store    *store.Store
 	Models   *registry.Registry
 	Tools    *tools.Registry
@@ -277,6 +282,9 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 	defer r.Store.ReleaseLease(context.WithoutCancel(ctx), sessionID, lease.token)
 	ctx, cancel := context.WithTimeout(ctx, r.Cfg.RunTimeout)
 	defer cancel()
+	if r.Scope != nil {
+		ctx = r.Scope(ctx, user, "session")
+	}
 
 	// Keep the lease alive and watch for cross-replica cancellation.
 	go r.heartbeat(ctx, cancel, lease)
@@ -768,7 +776,7 @@ func (r *Runner) execTool(ctx context.Context, sess *store.Session, user *store.
 	}
 	defer cancel()
 	tctx = context.WithValue(tctx, toolUseKey{}, u.ToolUseID)
-	out, err := tool.Run(tctx, env, u.ToolInput)
+	out, err := tool.Run(tctx, env, r.restoreMasked(ctx, u))
 	var exitErr *tools.ExitError
 	if err != nil && !errors.As(err, &exitErr) {
 		return fail(err.Error())
@@ -832,4 +840,19 @@ func (r *Runner) awaitApproval(ctx context.Context, sessionID string, u llm.Cont
 		case <-poll.C:
 		}
 	}
+}
+
+// restoreMasked puts values the sensitive-data guard masked back into the
+// input of a file-writing tool, so a placeholder never replaces a real value
+// in a file. Only write_file and edit_file get them, inside the sandbox:
+// commands, network tools and MCP tools run with the placeholders the model
+// wrote, and the model provider never sees the values.
+func (r *Runner) restoreMasked(ctx context.Context, u llm.ContentBlock) json.RawMessage {
+	if u.ToolName != "write_file" && u.ToolName != "edit_file" {
+		return u.ToolInput
+	}
+	if r.Models == nil || r.Models.Guard() == nil || !r.Models.Guard().RestoreInFiles {
+		return u.ToolInput
+	}
+	return guard.FromContext(ctx).Masker().RestoreJSON(u.ToolInput)
 }

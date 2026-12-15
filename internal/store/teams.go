@@ -164,7 +164,7 @@ func (s *Store) UpdateTeam(ctx context.Context, t *Team) error {
 
 // DeleteTeam removes a team, its memberships and everything shared with it.
 func (s *Store) DeleteTeam(ctx context.Context, id string) error {
-	for _, q := range []string{`DELETE FROM team_shares WHERE team_id=?`, `DELETE FROM team_members WHERE team_id=?`} {
+	for _, q := range []string{`DELETE FROM team_shares WHERE team_id=?`, `DELETE FROM team_members WHERE team_id=?`, `DELETE FROM team_guard WHERE team_id=?`} {
 		if _, err := s.exec(ctx, q, id); err != nil {
 			return err
 		}
@@ -354,6 +354,64 @@ func (s *Store) ListChatProjectsSharedWith(ctx context.Context, userID string) (
 	for rows.Next() {
 		p, err := s.scanChatProject(rows)
 		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ---------- sensitive-data guard overrides ----------
+
+// TeamGuard is a team's override of the sensitive-data policy, as JSON.
+type TeamGuard struct {
+	TeamID    string    `json:"team_id"`
+	Policy    string    `json:"policy"`
+	UpdatedBy string    `json:"updated_by"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// GetTeamGuard returns a team's override, or ErrNotFound when it has none.
+func (s *Store) GetTeamGuard(ctx context.Context, teamID string) (*TeamGuard, error) {
+	var g TeamGuard
+	var u int64
+	err := s.queryRow(ctx, `SELECT team_id, policy, updated_by, updated_at FROM team_guard WHERE team_id=?`, teamID).Scan(&g.TeamID, &g.Policy, &g.UpdatedBy, &u)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	g.UpdatedAt = fromMS(u)
+	return &g, nil
+}
+
+// SetTeamGuard saves a team's override; an empty policy removes it.
+func (s *Store) SetTeamGuard(ctx context.Context, teamID, policy, by string) error {
+	if _, err := s.GetTeam(ctx, teamID); err != nil {
+		return err
+	}
+	if _, err := s.exec(ctx, `DELETE FROM team_guard WHERE team_id=?`, teamID); err != nil {
+		return err
+	}
+	if policy == "" {
+		return nil
+	}
+	_, err := s.exec(ctx, `INSERT INTO team_guard (team_id, policy, updated_by, updated_at) VALUES (?,?,?,?)`, teamID, policy, by, ms(time.Now().UTC()))
+	return err
+}
+
+// UserTeamGuards returns the overrides of the teams userID is in.
+func (s *Store) UserTeamGuards(ctx context.Context, userID string) ([]string, error) {
+	rows, err := s.query(ctx, `SELECT g.policy FROM team_guard g JOIN team_members m ON m.team_id = g.team_id WHERE m.user_id=? ORDER BY g.team_id LIMIT ?`, userID, MaxTeams)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
 			return nil, err
 		}
 		out = append(out, p)

@@ -1,7 +1,7 @@
 // New: start a session from a prompt, a template or a saved prompt.
 "use strict";
 
-import { el, icon, api, seg, form, field, toast, errorText, modal, linesToList, effortName } from "../lib.js";
+import { el, icon, api, seg, form, field, toast, errorText, modal, linesToList, effortName, sendChecked, maskedNotice, DECLINED, APIError } from "../lib.js";
 import { state, route, setMain, page, go, canCreate, refreshRecents, helpLink } from "../shell.js";
 import { gitOn, pickRepo, repoLabel } from "./git.js";
 
@@ -93,7 +93,16 @@ route(/^#\/new$/, async (_, q) => {
     if (aa.length) body.config.auto_approve = aa;
     if (gitOn() && repoChoice !== undefined) body.repo = repoChoice || { host: "" };
     const s = await api("POST", "/v1/sessions", body);
-    try { await api("POST", `/v1/sessions/${seg(s.id)}/messages`, { text }); } catch (e) { toast(`Session created, but the message failed: ${errorText(e)}`, "error"); }
+    // Text the sensitive-data guard refuses (or the user chose not to
+    // send) leaves no empty session behind, and stays here to be edited.
+    const discard = () => api("DELETE", `/v1/sessions/${seg(s.id)}`).catch(() => {});
+    let r;
+    try { r = await sendChecked((x) => api("POST", `/v1/sessions/${seg(s.id)}/messages`, { text, ...x })); } catch (e) {
+      if (e instanceof APIError && e.status === 422 && e.data && e.data.guard) { await discard(); throw e; }
+      toast(`Session created, but the message failed: ${errorText(e)}`, "error");
+    }
+    if (r === DECLINED) { await discard(); return; }
+    maskedNotice(r && r.guard && r.guard.masked);
     refreshRecents();
     go(`#/s/${seg(s.id)}`);
   },

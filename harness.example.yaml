@@ -146,6 +146,20 @@ models:
 #   index_interval: 1m
 #   price: {input: 0.02}           # per million tokens, for Admin -> Usage
 
+# Sensitive-data guard: what is kept from models (every model, cloud or
+# local). Secrets are masked by default; teams can override in Admin -> Teams.
+guard:
+  secrets: mask                    # off | warn (ask first) | mask | block
+  restore_in_files: true           # write_file/edit_file get real values, in the sandbox only
+  patterns: []
+  # patterns:
+  #   - name: Project codenames
+  #     keywords: [Falcon, Bluebird]   # whole words, any case
+  #     action: block
+  #   - name: Customer ids
+  #     regex: 'CUST-\d{6}'            # RE2
+  #     action: mask
+
 agent:
   max_iterations: 50
   max_tool_output_bytes: 65536 # longer tool output keeps its start and end

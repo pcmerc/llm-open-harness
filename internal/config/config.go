@@ -68,6 +68,32 @@ type Config struct {
 	// files, and the Search page, are ranked by an embedding model as well
 	// as by words. Off unless provider is set.
 	Embeddings Embeddings `yaml:"embeddings"`
+	// Guard keeps secrets and administrator-defined sensitive text from
+	// every model: masked by default.
+	Guard Guard `yaml:"guard"`
+}
+
+// Guard is the sensitive-data policy. Teams can override its actions.
+type Guard struct {
+	// Secrets is what happens to API keys, tokens, private keys and
+	// passwords: mask (default), warn, block or off.
+	Secrets string `yaml:"secrets"`
+	// Patterns are the administrator's own kinds of sensitive text.
+	Patterns []GuardPattern `yaml:"patterns"`
+	// RestoreInFiles puts masked values back into the files a coding
+	// session's model writes or edits, inside the sandbox only, so a
+	// placeholder never replaces a real value in a file. Default true.
+	RestoreInFiles *bool `yaml:"restore_in_files"`
+}
+
+// GuardPattern is one kind of sensitive text: a regular expression (RE2
+// syntax) or a list of words matched whole and in any case.
+type GuardPattern struct {
+	Name     string   `yaml:"name"`
+	Regex    string   `yaml:"regex"`
+	Keywords []string `yaml:"keywords"`
+	// Action is mask (default), warn, block or off.
+	Action string `yaml:"action"`
 }
 
 // Embeddings configures the embedding model behind search by meaning.
@@ -1096,6 +1122,9 @@ func (c *Config) Validate() error {
 	if err := c.validateSubagents(); err != nil {
 		return err
 	}
+	if err := c.validateGuard(); err != nil {
+		return err
+	}
 	if err := c.validateEmbeddings(); err != nil {
 		return err
 	}
@@ -1595,6 +1624,51 @@ func (c *Config) validateChat() error {
 		}
 		if m := c.Models[i]; !slices.Contains(ModelAttachments(m, ptype[m.Provider]), "image") {
 			return fmt.Errorf("config: chat.vision.model %q doesn't take images; set attachments: [image] on it if it is a vision model", v.Model)
+		}
+	}
+	return nil
+}
+
+var guardActions = []string{"", "off", "warn", "mask", "block"}
+
+// validateGuard checks the sensitive-data policy; the guard package
+// compiles the same patterns at startup.
+func (c *Config) validateGuard() error {
+	g := c.Guard
+	if !slices.Contains(guardActions, g.Secrets) {
+		return fmt.Errorf("config: guard.secrets must be off, warn, mask or block")
+	}
+	if len(g.Patterns) > 100 {
+		return fmt.Errorf("config: guard.patterns: at most 100")
+	}
+	names := map[string]bool{}
+	for i, p := range g.Patterns {
+		if strings.TrimSpace(p.Name) == "" || len(p.Name) > 64 || names[p.Name] {
+			return fmt.Errorf("config: guard.patterns[%d].name must be 1-64 characters and unique", i)
+		}
+		names[p.Name] = true
+		if !slices.Contains(guardActions, p.Action) {
+			return fmt.Errorf("config: guard.patterns[%d].action must be off, warn, mask or block", i)
+		}
+		if (p.Regex == "") == (len(p.Keywords) == 0) {
+			return fmt.Errorf("config: guard.patterns[%d]: set regex or keywords, not both", i)
+		}
+		if p.Regex != "" {
+			re, err := regexp.Compile(p.Regex)
+			if err != nil || len(p.Regex) > 1000 {
+				return fmt.Errorf("config: guard.patterns[%d].regex must be a valid RE2 expression of at most 1000 characters", i)
+			}
+			if re.MatchString("") {
+				return fmt.Errorf("config: guard.patterns[%d].regex must not match empty text", i)
+			}
+		}
+		if len(p.Keywords) > 100 {
+			return fmt.Errorf("config: guard.patterns[%d]: at most 100 keywords", i)
+		}
+		for _, k := range p.Keywords {
+			if k = strings.TrimSpace(k); k == "" || len(k) > 200 {
+				return fmt.Errorf("config: guard.patterns[%d].keywords must be 1-200 characters", i)
+			}
 		}
 	}
 	return nil

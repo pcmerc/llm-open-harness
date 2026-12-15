@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/pcmerc/llm-open-harness/internal/config"
+	"github.com/pcmerc/llm-open-harness/internal/guard"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/anthropic"
 	"github.com/pcmerc/llm-open-harness/internal/llm/bedrock"
@@ -74,6 +75,9 @@ func (e *Embedding) Reads(contentLocal bool) bool {
 }
 
 type Registry struct {
+	// guard checks every request for sensitive text; nil in tests built
+	// with New.
+	guard *guard.Guard
 	// embedding is nil when embeddings are off.
 	embedding *Embedding
 	providers map[string]llm.Provider
@@ -87,7 +91,11 @@ type Registry struct {
 // Build constructs all configured providers. A provider whose credentials
 // are missing fails the build so misconfiguration is caught at startup.
 func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
-	r := &Registry{providers: map[string]llm.Provider{}, models: map[string]Model{}, listers: map[string]llm.ModelLister{}, configs: cfg.Providers}
+	g, err := guard.New(cfg.Guard)
+	if err != nil {
+		return nil, err
+	}
+	r := &Registry{guard: g, providers: map[string]llm.Provider{}, models: map[string]Model{}, listers: map[string]llm.ModelLister{}, configs: cfg.Providers}
 	for _, pc := range cfg.Providers {
 		p, err := buildProvider(ctx, pc)
 		if err != nil {
@@ -99,7 +107,8 @@ func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
 		if pc.InsecureRemote() {
 			slog.Warn("provider uses plain http to another host: prompts, code and API keys are not encrypted in transit", "provider", pc.Name, "type", pc.Type)
 		}
-		r.providers[pc.Name] = metered{llm.WithRetry(p, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second})}
+		// The guard is outermost: retries and metrics see the checked request.
+		r.providers[pc.Name] = g.Provider(metered{llm.WithRetry(p, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second})})
 	}
 	ptype := map[string]string{}
 	local := map[string]bool{}
@@ -119,6 +128,7 @@ func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
 		if err != nil {
 			return nil, err
 		}
+		e.Embedder = g.Embedder(e.Embedder)
 		r.embedding = e
 	}
 	return r, nil
@@ -159,6 +169,21 @@ func buildEmbedding(ctx context.Context, cfg *config.Config) (*Embedding, error)
 		key += "|cloud_for_local"
 	}
 	return &Embedding{Embeddings: ec, Embedder: emb, Local: pc.IsLocal(), Key: key}, nil
+}
+
+// Guard returns the sensitive-data guard, or nil for a registry built with New.
+func (r *Registry) Guard() *guard.Guard { return r.guard }
+
+// SetGuard wraps every provider and the embedding model with g; for tests.
+func (r *Registry) SetGuard(g *guard.Guard) {
+	r.guard = g
+	for alias, m := range r.models {
+		m.Provider = g.Provider(m.Provider)
+		r.models[alias] = m
+	}
+	if r.embedding != nil {
+		r.embedding.Embedder = g.Embedder(r.embedding.Embedder)
+	}
 }
 
 // Embedding returns the embedding model, or nil when embeddings are off.
