@@ -58,6 +58,9 @@ func (s *Server) prices() map[string]*config.Price {
 	if p := s.Cfg.Voice.Speech.Price; p != nil {
 		prices[store.UsageSpeech] = p
 	}
+	if p := s.Cfg.Images.Price; p != nil {
+		prices[store.UsageImages] = p
+	}
 	return prices
 }
 

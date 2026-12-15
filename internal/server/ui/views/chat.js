@@ -43,7 +43,7 @@ function greeting() {
 // ---------- composer ----------
 
 // composer builds the message box with attachments and the model picker.
-// opts: {models, settings, model, effort, search, onSend({text, attachments, model, effort, web_search}), onSearch, onStop, placeholder, extra}
+// opts: {models, settings, model, effort, search, image, onSend({text, attachments, model, effort, web_search, image, image_size, image_count}), onSearch, onStop, placeholder, extra}
 function composer(opts) {
   const { models, settings } = opts;
   let model = models.find((m) => m.alias === opts.model) || models[0];
@@ -82,10 +82,38 @@ function composer(opts) {
       if (opts.onSearch) opts.onSearch(search);
     } }, icon("globe"), el("span", { text: "Search" })) : null;
 
+  // Image: the message goes straight to the image model as its prompt.
+  const img = settings.images && settings.images.enabled ? settings.images : null;
+  let imageMode = !!(img && opts.image);
+  const imageBlocked = () => !!(img && img.not_for_local && model && model.local);
+  const sizeSel = img && img.sizes.length > 1 ? el("select", { class: "chip-select", "aria-label": "Image size", title: "Image size" },
+    img.sizes.map((s) => el("option", { value: s, text: s.replace("x", " × ") }))) : null;
+  const countSel = img && img.max_images > 1 ? el("select", { class: "chip-select", "aria-label": "Number of images", title: "Number of images" },
+    Array.from({ length: img.max_images }, (_, i) => el("option", { value: String(i + 1), text: i ? `${i + 1} images` : "1 image" }))) : null;
+  if (sizeSel && opts.imageSize) sizeSel.value = opts.imageSize;
+  if (countSel && opts.imageCount) countSel.value = String(opts.imageCount);
+  const imageBtn = img ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: () => {
+    imageMode = !imageMode;
+    refreshTools();
+    input.focus();
+  } }, icon("image"), el("span", { text: "Image" })) : null;
+
   const refreshTools = () => {
     const a = accept();
     fileInput.setAttribute("accept", a.join(","));
-    attachBtn.disabled = !a.length || busy;
+    if (imageBtn) {
+      if (imageBlocked()) imageMode = false;
+      imageBtn.disabled = imageBlocked();
+      imageBtn.setAttribute("aria-pressed", String(imageMode));
+      imageBtn.title = imageBlocked() ? "Image generation uses a cloud model, which isn't used with local models"
+        : `Make a picture: the message goes to ${img.model || "the image model"} as its description`;
+      if (sizeSel) sizeSel.hidden = !imageMode;
+      if (countSel) countSel.hidden = !imageMode;
+      input.placeholder = imageMode ? "Describe the image to make" : opts.placeholder || "Message";
+      input.maxLength = imageMode ? img.max_chars : settings.max_message_chars || 100000;
+      if (searchBtn) searchBtn.hidden = imageMode;
+    }
+    attachBtn.disabled = !a.length || busy || imageMode;
     attachBtn.title = !seesImages() ? "Attach documents (this model can't see images)"
       : kinds().includes("image") ? "Attach images or documents" : "Attach images or documents (a vision model describes images for this model)";
     effortSel.replaceChildren(el("option", { value: "", text: "Default effort" }), ...((model && model.efforts) || []).map((e) => el("option", { value: e, text: effortName(e) })));
@@ -153,7 +181,13 @@ function composer(opts) {
     if (!text.trim() && !atts.length) return false;
     if (atts.some((x) => x.status === "uploading")) { toast("Wait for the files to upload"); return false; }
     if (atts.some((x) => x.status === "error")) { toast("Remove the files that failed to upload", "error"); return false; }
-    const ok = await opts.onSend({ text, attachments: atts.map((x) => x.info.id), model: model && model.alias, effort, web_search: search });
+    const msg = { text, attachments: atts.map((x) => x.info.id), model: model && model.alias, effort, web_search: search };
+    if (imageMode) {
+      if (atts.length) { toast("The image model takes text only: remove the files", "error"); return false; }
+      if (!text.trim()) return false;
+      Object.assign(msg, { web_search: false, image: true, image_size: sizeSel ? sizeSel.value : "", image_count: countSel ? Number(countSel.value) : 0 });
+    }
+    const ok = await opts.onSend(msg);
     budget.refresh();
     if (ok !== false) {
       input.value = "";
@@ -169,7 +203,7 @@ function composer(opts) {
   budget.node,
   el("div", { class: "composer-box" }, attRow, input,
     el("div", { class: "composer-bar" },
-      el("div", { class: "composer-tools" }, attachBtn, fileInput, mic.node, searchBtn, modelSel, effortSel, opts.extra || null),
+      el("div", { class: "composer-tools" }, attachBtn, fileInput, mic.node, searchBtn, imageBtn, sizeSel, countSel, modelSel, effortSel, opts.extra || null),
       el("div", { class: "composer-tools" }, stopBtn, sendBtn))));
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); }
@@ -194,6 +228,9 @@ function composer(opts) {
     model: () => model && model.alias,
     local: () => !!(model && model.local),
     search: () => search,
+    image: () => imageMode,
+    // The size and number of pictures picked next to the Image button.
+    imageOpts: () => ({ image_size: sizeSel ? sizeSel.value : "", image_count: countSel ? Number(countSel.value) : 0 }),
   };
 }
 
@@ -218,7 +255,7 @@ route(/^#\/chat$/, async (_, q) => {
       if (!canCreate()) return false;
       try {
         const c = await api("POST", "/v1/chats", { project_id: projectSel.value, model: msg.model || "" });
-        pending = { chatId: c.id, body: { text: msg.text, attachments: msg.attachments, model: msg.model, effort: msg.effort, web_search: msg.web_search, parent_id: "" } };
+        pending = { chatId: c.id, body: { ...msg, parent_id: "" } };
         if (hf) hf.carry(); // hands-free goes on in the new chat
         go(`#/chat/c/${seg(c.id)}`);
         return true;
@@ -395,6 +432,10 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   const ctxSlot = el("span", { class: "ctx-slot" });
   const hfSlot = el("span", { class: "hf-slot" });
   const box = composer({ models, settings, model: chat.model, placeholder: "Reply…", extra: [ctxSlot, hfSlot],
+    // A chat started with Image on stays in Image mode.
+    image: !!(pending && pending.chatId === id && pending.body.image),
+    imageSize: pending && pending.chatId === id ? pending.body.image_size : "",
+    imageCount: pending && pending.chatId === id ? pending.body.image_count : 0,
     search: state.prefs.chat && state.prefs.chat.search,
     onModel: (m) => { setPref("chat", { ...(state.prefs.chat || {}), model: m }); if (ctxBtn) ctxBtn.refresh(); },
     onSearch: (on) => setPref("chat", { ...(state.prefs.chat || {}), search: on }),
@@ -471,6 +512,18 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     return el("a", { href, class: "att-chip", title: `Download ${a.name}` }, icon("file"), el("span", { class: "att-name", text: a.name }), el("span", { class: "muted sm", text: meta }));
   })) : null;
 
+  // Pictures the image model made for an answer, each with a download link.
+  const generatedOf = (m) => m.attachments.length ? el("div", { class: "gen-images" }, m.attachments.map((a) => {
+    const href = `/v1/chat/attachments/${seg(a.id)}`;
+    return el("figure", { class: "gen-image" },
+      el("a", { href, target: "_blank", rel: "noopener", title: "Open full size" }, el("img", { src: href, alt: imageAlt(m), loading: "lazy" })),
+      el("figcaption", {}, el("a", { href, download: a.name, class: "muted sm" }, icon("download"), el("span", { text: `${a.name} · ${fmtSize(a.size)}` }))));
+  })) : null;
+  const imageAlt = (m) => {
+    const p = m.parts.find((x) => x.type === "tool" && x.name === "generate_image" && x.content);
+    return p ? `Generated image: ${p.content}` : "Generated image";
+  };
+
   const toolNode = (p, m, isLast) => {
     if (p.name === "create_artifact" || p.name === "update_artifact") {
       if (p.status === "done" && p.artifact_id) return artifactCard(p, openArtifact);
@@ -500,6 +553,11 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     if (p.name === "memory_delete") {
       return el("div", { class: `tool-line ${p.status}` }, icon("brain"), el("a", { href: "#/chat/memory", text: p.status === "done" ? "Removed a memory" : "Memory not removed" }),
         p.status === "error" && p.detail ? el("span", { class: "muted", text: ` (${p.detail})` }) : null);
+    }
+    if (p.name === "generate_image") {
+      const label = p.status === "running" ? "Making an image of" : p.status === "error" ? "Couldn't make an image of" : "Made an image of";
+      return el("div", { class: `tool-line ${p.status}` }, icon("image"), el("span", { text: `${label} “${p.content || ""}”` }),
+        p.status === "error" && p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
     }
     if (p.name === "web_search") {
       const label = p.status === "running" ? "Searching the web for" : p.status === "error" ? "Couldn't search the web for" : "Searched the web for";
@@ -604,8 +662,12 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
         body.append(el("details", { class: "thinking" }, el("summary", { text: m.status === "streaming" && p === m.parts[m.parts.length - 1] ? "Thinking…" : "Thought process" }),
           el("div", { class: "thinking-text", text: p.text })));
       } else if (p.type === "tool") body.append(toolNode(p, m, isLast));
+      else if (p.type === "image" && p.text) body.append(el("p", { class: "muted sm", text: `The image model rewrote the prompt: “${p.text}”` }));
     }
-    if (m.status === "streaming" && !m.parts.some((p) => p.type === "text")) body.append(el("div", { class: "typing", "aria-label": "Writing" }, el("span"), el("span"), el("span")));
+    const pics = generatedOf(m);
+    if (pics) body.append(pics);
+    const imageAnswer = m.parts.some((p) => p.type === "image");
+    if (m.status === "streaming" && !m.parts.some((p) => p.type === "text") && !pics) body.append(el("div", { class: "typing", "aria-label": "Writing" }, el("span"), el("span"), el("span")));
     if (m.status === "stopped") body.append(el("p", { class: "muted sm", text: "Stopped." }));
     if (m.status === "error") body.append(el("p", { class: "error", text: m.error || "The answer failed." }));
     const busy = streaming || chat.running;
@@ -615,7 +677,8 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
         text ? el("button", { type: "button", class: "icon-btn sm", title: "Copy", "aria-label": "Copy answer", onclick: () => copyText(text) }, icon("copy")) : null,
         text ? speakButton(() => text, { model: () => m.model || box.model(), local: () => modelLocal(m.model) }) : null,
         canWrite() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Regenerate", "aria-label": "Regenerate answer", onclick: () => {
-          send(`${base}/regenerate`, { message_id: m.parent_id, model: box.model(), web_search: box.search() });
+          // An answer the Image button made is made again by the image model.
+          send(`${base}/regenerate`, imageAnswer ? { message_id: m.parent_id, model: box.model(), image: true, ...box.imageOpts() } : { message_id: m.parent_id, model: box.model(), web_search: box.search() });
         } }, icon("refresh")) : null,
         el("span", { class: "msg-meta", text: [m.model, m.output_tokens ? `${m.input_tokens + m.output_tokens} tokens` : ""].filter(Boolean).join(" · ") })));
   };
@@ -710,6 +773,10 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
           const i = m.parts.findIndex((p) => p.type === "tool" && p.tool_id === data.tool_id);
           if (i >= 0) m.parts[i] = data; else m.parts.push(data);
           drawLive();
+        } else if (ev === "attachments") {
+          // Pictures the image model made, shown while the answer goes on.
+          const m = messages.find((x) => x.id === data.message_id);
+          if (m) { m.attachments = data.attachments; drawLive(); }
         } else if (ev === "done") {
           const i = messages.findIndex((x) => x.id === data.id);
           if (i >= 0) messages[i] = { ...data, attachments: messages[i].attachments }; else messages.push(data);

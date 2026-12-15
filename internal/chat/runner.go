@@ -76,6 +76,9 @@ type Runner struct {
 	Audit func(ctx context.Context, actorID, action, target string, detail any)
 	// LeaseTTL is how long a run lease lasts without renewal (default 30s).
 	LeaseTTL time.Duration
+	// Images makes pictures (generate_image and the Image button); nil
+	// when images aren't configured.
+	Images *ImageGen
 	// SaveInterval is how often a streaming answer is saved (default 1s).
 	SaveInterval time.Duration
 	// CompactionRatio is the fraction of a model's context window at which
@@ -93,6 +96,11 @@ type Request struct {
 	Effort string
 	// Search: the user turned web search on for this message.
 	Search bool
+	// Image answers with the image model alone (the Image button), the
+	// message being the prompt; ImageSize and ImageCount are optional.
+	Image      bool
+	ImageSize  string
+	ImageCount int
 }
 
 const (
@@ -135,7 +143,11 @@ type turnState struct {
 	// is the chat's artifacts as the answer sees them (nil when off).
 	artifacts   []ArtifactRef
 	artifactSet *artifactSet
-	dirty       bool
+	// images are the pictures this answer made; image is set when the
+	// Image button made the answer.
+	images []AttachmentInfo
+	image  *ImageTurn
+	dirty  bool
 }
 
 func (t *turnState) content() string {
@@ -156,7 +168,7 @@ func (t *turnState) contentLocked() string {
 		}
 		turn = append(turn, llm.Message{Role: llm.RoleAssistant, Content: blocks})
 	}
-	return Stored{Turn: turn, Sources: t.sources, Artifacts: t.artifacts}.Encode()
+	return Stored{Turn: turn, Sources: t.sources, Artifacts: t.artifacts, Image: t.image}.Encode()
 }
 
 // Answer writes an answer to req.Parent as a new assistant message, which
@@ -217,7 +229,12 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 	}()
 
 	metrics.RunsActive.Add(1, "chat")
-	err := r.run(runCtx, req, st, send)
+	var err error
+	if req.Image {
+		err = r.imageRun(runCtx, req, st, send)
+	} else {
+		err = r.run(runCtx, req, st, send)
+	}
 	metrics.RunsActive.Add(-1, "chat")
 	cancel(nil)
 	wg.Wait()
@@ -262,7 +279,13 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 	if uerr := r.Store.UpdateChatMessage(context.WithoutCancel(ctx), msg); uerr != nil {
 		slog.Warn("chat: save answer", "chat", req.Chat.ID, "err", uerr)
 	}
-	send("done", MakeView(msg, nil))
+	st.mu.Lock()
+	infos := map[string]AttachmentInfo{}
+	for _, a := range st.images {
+		infos[a.ID] = a
+	}
+	st.mu.Unlock()
+	send("done", MakeView(msg, infos))
 	return msg, nil
 }
 
@@ -410,7 +433,7 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	history := fitContext(system, exchanges, req.Model.ContextWindow-req.Model.MaxTokens)
 
 	// Once web content is in the answer, memories can't change in it.
-	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs), msgID: st.msg.ID, project: pidx, artifacts: arts}
+	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs), msgID: st.msg.ID, project: pidx, artifacts: arts, st: st}
 	if len(skillList) > 0 {
 		tc.skills = cat
 	}
@@ -572,6 +595,9 @@ func (r *Runner) prepare(ctx context.Context, req Request, path []*store.ChatMes
 	if tools && arts != nil {
 		specs = append(specs, createArtifactSpec(r.Cfg.Artifacts.MaxBytes), updateArtifactSpec)
 	}
+	if tools && r.Images != nil && r.Images.Refusal(req.User.Role, req.Model.Local) == "" {
+		specs = append(specs, imageSpec(r.Images.Cfg))
+	}
 	if tools && memOn {
 		specs = append(specs, memorySaveSpec(r.Cfg.Memory.MaxChars), memoryDeleteSpec)
 	}
@@ -665,6 +691,9 @@ func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMes
 	plan := newDocPlan(room, question)
 	plan.sims = rt.attachmentSims(ctx, question)
 	for i := len(path) - 1; i >= 0; i-- {
+		if path[i].Role != store.ChatUser {
+			continue // generated images aren't sent back
+		}
 		for _, id := range path[i].Attachments {
 			a, err := r.Store.GetChatAttachment(ctx, id)
 			if err != nil || a.UserID != req.User.ID {
@@ -719,6 +748,9 @@ func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMes
 		stored := Decode(m.Content)
 		old := total-seen >= keepFullToolTurns
 		turn := previousTurn(stored.Turn, tools, old)
+		if stored.Image != nil {
+			turn = imageNote(stored.Image)
+		}
 		if n := len(out); n > 0 && len(stored.Sources) > 0 && out[n-1][0].Role == llm.RoleUser {
 			out[n-1][0] = withSources(out[n-1][0], stored.Sources, old)
 		}
@@ -888,6 +920,9 @@ type toolCtx struct {
 	// artifacts is the chat's artifacts; nil when they are off.
 	artifacts       *artifactSet
 	projectSearches int
+	// st is the answer's state (generated images are added to it).
+	st         *turnState
+	imageCalls int
 	// readWeb is set once web content entered the answer. Memories can't
 	// be changed after that, so a page can't plant instructions that
 	// persist into later chats.
@@ -903,7 +938,7 @@ func (t *toolCtx) run(ctx context.Context, u llm.ContentBlock) llm.ContentBlock 
 	known := false
 	switch u.ToolName {
 	case skills.ToolUse, skills.ToolRead, skills.ToolScript, ToolWebSearch, ToolWebFetch, ToolMemorySave, ToolMemoryDelete, ToolProjectSearch,
-		ToolCreateArtifact, ToolUpdateArtifact:
+		ToolCreateArtifact, ToolUpdateArtifact, ToolGenerateImage:
 		known = true
 	default:
 		if IsMCP(u.ToolName) {
@@ -920,6 +955,8 @@ func (t *toolCtx) runTool(ctx context.Context, u llm.ContentBlock) llm.ContentBl
 		return t.skillTool(ctx, u)
 	case ToolCreateArtifact, ToolUpdateArtifact:
 		return t.artifactTool(ctx, u)
+	case ToolGenerateImage:
+		return t.imageTool(ctx, u)
 	}
 	if IsMCP(u.ToolName) {
 		return t.mcp(ctx, u)

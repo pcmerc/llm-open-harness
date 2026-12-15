@@ -26,6 +26,8 @@ const UsageEmbeddings = "embeddings"
 const (
 	UsageTranscription = "transcription"
 	UsageSpeech        = "speech"
+	// UsageImages is the model name image generation is recorded under.
+	UsageImages = "images"
 )
 
 // UsageEvent is the tokens one model request used.

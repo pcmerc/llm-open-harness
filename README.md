@@ -36,6 +36,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Library and search** | Private saved prompts and files you can reuse in any session; full-text search over sessions, messages, projects, the library and your own chats. |
 | **Search by meaning** | Optional embeddings from any provider (OpenAI-compatible and local servers, Ollama, Bedrock Titan/Cohere, Vertex): long Chat documents and project files are cut to the passages that match by words and meaning, models with tool calling can search project files, and Search adds **Related by meaning**. Vectors are kept in the database, sealed with the encryption key; content of chats on local models stays with local embedding models; access by role. |
 | **Voice** | Dictate messages in Chat and Code, have answers read aloud, and talk hands-free in Chat. Speech-to-text and text-to-speech through any OpenAI-compatible audio API (OpenAI, LocalAI, vLLM, Speaches, Kokoro); otherwise opt-in browser recognition and on-device voices. Recordings are never stored; local models' conversations stay off cloud audio models unless allowed. |
+| **Image generation** | Chat makes pictures with a `generate_image` tool for tool-calling models and an **Image** button for every model. Backends: the OpenAI Images API (OpenAI and compatible local servers), Stable Diffusion WebUI, ComfyUI (your own workflow), Amazon Bedrock (Titan Image, Nova Canvas, Stability) and Vertex AI Imagen. Pictures are checked, stored sealed with the chat and counted in budgets. |
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
@@ -672,6 +673,40 @@ voice:
   source Voice. `allowed_roles` limits each direction. The UI allows the
   microphone (Permissions-Policy) only while voice input is on.
 
+## Image generation
+
+Chat makes pictures when `images` is configured: models that call tools get
+a `generate_image` tool, and the **Image** button next to the model picker
+sends a message straight to the image model, so every chat model (local ones
+without tools too) can make pictures.
+
+```yaml
+images:
+  provider: openai        # a providers[] entry: openai or a local preset, bedrock or vertex
+  model: gpt-image-1      # dall-e-3, amazon.nova-canvas-v1:0, stability.sd3-5-large-v1:0, imagen-4.0-generate-001
+  sizes: [1024x1024, 1536x1024, 1024x1536]
+  max_images: 2
+  price: {input: 5, output: 40}   # 1,000 output tokens per picture when none are reported
+
+# Or a self-hosted server:
+# images: {type: sdwebui, base_url: "http://127.0.0.1:7860", model: sdxl.safetensors, steps: 30}
+# images: {type: comfyui, base_url: "http://127.0.0.1:8188", workflow: /etc/harness/workflow.json}
+```
+
+- **ComfyUI** runs a workflow you export with *Save (API)*; its text values
+  use `{{prompt}}` and optionally `{{negative_prompt}}`, `{{width}}`,
+  `{{height}}`, `{{seed}}`, `{{batch_size}}` and `{{model}}`. Values are
+  filled into the decoded workflow, so a prompt can't change its structure.
+- **Answers are checked**: only PNG, JPEG and WebP within `max_bytes` and
+  8192 pixels a side are kept; image links are never fetched and redirects
+  never followed. Pictures are stored as sealed chat attachments: shared,
+  exported, kept and deleted with the chat.
+- **Policy and cost.** Prompts pass the sensitive-data guard. A cloud image
+  model isn't used for chats with a local model unless `cloud_for_local` is
+  set. Requests respect token and monthly budgets and are counted in Admin →
+  Usage under the model `images`, source Chat; `allowed_roles` limits who may
+  use it. Errors shown to users never include the provider's response.
+
 ## Reasoning effort
 
 List the levels a model accepts under `efforts` and users get an **Effort**
@@ -813,6 +848,7 @@ GET  /v1/search?q= · /v1/plugins · /v1/explore · GET|PUT /v1/me/prefs
 GET  /v1/models · /v1/me · /v1/apikeys · /v1/admin/{users,audit}
 POST /v1/admin/audit/verify · GET /v1/admin/audit/streams · GET|POST /v1/admin/backups
 POST /v1/voice/transcriptions?model=  (raw audio) → {text} · POST /v1/voice/speech {text, model} → audio
+POST /v1/chats/{id}/messages {text, image: true, image_size?, image_count?}   pictures from the image model
 ```
 
 Every route is described in the in-app admin help (**Admin help → HTTP API**).

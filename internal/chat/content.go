@@ -21,6 +21,8 @@ type Stored struct {
 	Sources []Source `json:"sources,omitempty"`
 	// Artifacts (answers only) are the artifact versions the answer made.
 	Artifacts []ArtifactRef `json:"artifacts,omitempty"`
+	// Image (answers only) is set when the Image button made the answer.
+	Image *ImageTurn `json:"image,omitempty"`
 }
 
 // Decode reads a stored message; bad content reads as empty.
@@ -130,6 +132,10 @@ func MakeView(m *store.ChatMessage, atts map[string]AttachmentInfo) View {
 		v.Parts = append(v.Parts, sourcePart(src))
 	}
 	v.Parts = append(v.Parts, TurnParts(st.Turn, st.Artifacts)...)
+	if st.Image != nil {
+		// Text is the prompt as the image model rewrote it, if it did.
+		v.Parts = append(v.Parts, Part{Type: "image", Text: st.Image.Revised})
+	}
 	return v
 }
 
@@ -193,6 +199,7 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		Path    string `json:"path"`
 		Script  string `json:"script"`
 		Title   string `json:"title"`
+		Prompt  string `json:"prompt"`
 	}
 	_ = json.Unmarshal(b.ToolInput, &in)
 	switch b.ToolName {
@@ -212,6 +219,8 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		p.MemoryID = in.ID
 	case ToolCreateArtifact, ToolUpdateArtifact:
 		p.Content, p.ArtifactID = firstLine(in.Title, maxArtifactTitle), in.ID
+	case ToolGenerateImage:
+		p.Content = firstLine(strings.Join(strings.Fields(in.Prompt), " "), 300)
 	default:
 		if IsMCP(b.ToolName) {
 			// The arguments, so the user knows what they approve.
@@ -245,6 +254,8 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 			p.Detail = resultCount(len(resultLineRe.FindAllString(r.ToolOutput, -1)))
 		case skills.ToolScript:
 			p.Detail = firstLine(r.ToolOutput, 100)
+		case ToolGenerateImage:
+			p.Detail, _, _ = strings.Cut(firstLine(r.ToolOutput, 100), ";")
 		}
 	}
 	return p

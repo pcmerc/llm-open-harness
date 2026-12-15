@@ -761,6 +761,34 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   `allowed_roles`, the daily token budget and monthly budgets, and are
   rate limited like every API call.
 
+### Image generation
+* Off until `images.provider` or `images.type` is set. Requests go only to
+  the configured provider or `images.base_url`, with the same transport
+  rules as models (no credentials in URLs, plain http only to loopback
+  unless `allow_insecure_http`), per-request timeouts and no redirects.
+* Prompts pass the caller's sensitive-data policy (masked values become
+  placeholders, blocked ones are withheld). A cloud image model is not
+  offered, as a tool or through the Image button, for chats with a local
+  model unless `images.cloud_for_local` is set; `allowed_roles` limits who
+  may use it, and requests honour the daily token budget and monthly budgets.
+* Answers are size-capped before they are read. Only base64 image data is
+  accepted: URL answers are refused rather than fetched, so a backend can't
+  point the server at an internal address. Each picture must be PNG, JPEG or
+  WebP by its bytes, within `max_bytes` and 8192 pixels a side. ComfyUI
+  pictures are fetched only from the configured server, with file names that
+  can't leave its folders.
+* ComfyUI workflows are an administrator's file, checked at startup (API
+  format, known placeholders only). Placeholders are filled inside the
+  decoded JSON in one pass, so a prompt can't add nodes, change other values
+  or bring in another placeholder.
+* Pictures are stored as chat attachments: sealed at rest, readable by the
+  chat's owner and the users it is shared with, served with `nosniff` and a
+  sandbox CSP, exported with the user's data and deleted with the chat. They
+  are not sent back to chat models.
+* Provider responses (which can echo the prompt) are never returned to users
+  or logged; users see generic messages and the log gets the HTTP status.
+  `chat.image.generate` audits each request without the prompt.
+
 ### Git repositories
 * Off by default, and refused at start-up without `encryption.key_env`:
   each user's access and refresh tokens are sealed per row and column, never

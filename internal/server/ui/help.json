@@ -460,6 +460,10 @@
         "Shown when your administrator set up web search. Turn it on to let the next answers search the web when a message needs current or specific facts; your choice is remembered. Only the search query is sent to the search service, not your chat. Off, nothing is searched."
        ],
        [
+        "Image",
+        "Shown when your administrator set up image generation. Turn it on and your message goes straight to the image model as the description of a picture, with any chat model; the size and number of pictures appear next to it when there is a choice. It stays on until you turn it off. Files can't be sent with it. See Images."
+       ],
+       [
         "/name",
         "Start a message with a slash and a skill's name (for example `/release-notes for v2.3`) to have the answer follow that skill. Works with every model. See Skills."
        ],
@@ -711,6 +715,36 @@
     },
     {
      "note": "An administrator can turn artifacts off; limit their size, how many a chat has and how many versions are kept; and choose the PDF page size (A4 or Letter) and a font for PDFs."
+    }
+   ]
+  },
+  {
+   "id": "chat-images",
+   "title": "Images",
+   "blocks": [
+    {
+     "p": "When your administrator set up an image model, Chat can make pictures. There are two ways:"
+    },
+    {
+     "ul": [
+      "**Ask for one**: models that can use tools make a picture when you ask for an image, drawing, logo or illustration. The answer shows a **Made an image of “…”** line with the description the model wrote, and the picture below the answer.",
+      "**The Image button**: turn on **Image** next to the model picker and describe the picture. The message goes to the image model as it is, so this works with every chat model, including local ones without tools. Pick the size (and how many) next to the button when there is a choice. ↻ under such an answer makes new pictures from the same message."
+     ]
+    },
+    {
+     "p": "Click a picture to open it full size; the link under it downloads it. If the image model rewrote your description (some do, to add detail), the answer shows what it used. When the image model declines a description, the answer says so: try rewording it."
+    },
+    {
+     "h": "Where your pictures go"
+    },
+    {
+     "ul": [
+      "Pictures are kept with the chat like files you attach: encrypted at rest when your administrator turned that on, shown to people the chat is shared with, included in your data export and deleted with the chat.",
+      "Descriptions pass the sensitive-data policy first, like anything sent to a model.",
+      "**Local models**: when your chat uses a model on your organization's own servers and the image model is a cloud service, image generation is off for that chat unless your administrator allows it; the Image button shows why.",
+      "Pictures are not sent back to the chat model in later messages; it only learns that pictures were made.",
+      "Each picture counts toward your token budget and your team's budget, and stops with them."
+     ]
     }
    ]
   },
@@ -1651,6 +1685,58 @@
    ]
   },
   {
+   "id": "images-admin",
+   "title": "Image generation",
+   "blocks": [
+    {
+     "p": "Chat can make pictures with an image model: a `generate_image` tool for models that call tools, and an **Image** button that sends a message straight to the image model, for every chat model. Pictures are stored as sealed chat attachments. Off until `images` is configured. Five kinds of backend work:"
+    },
+    {
+     "table": {
+      "head": [
+       "Backend",
+       "Configure"
+      ],
+      "rows": [
+       [
+        "OpenAI Images API",
+        "`provider:` a `providers[]` entry of type openai (OpenAI: `gpt-image-1`, `dall-e-3`) or a local preset whose server offers `/images/generations` (LocalAI and the like)."
+       ],
+       [
+        "Stable Diffusion WebUI",
+        "`type: sdwebui` and `base_url` of AUTOMATIC1111, Forge or SD.Next started with `--api`. `model` is the checkpoint to load (empty: the server's current one); `steps` optional. With `--api-auth`, put `user:password` in the variable named by `api_key_env`."
+       ],
+       [
+        "ComfyUI",
+        "`type: comfyui`, `base_url` and `workflow`: a workflow exported with **Save (API)**. Its text values may use `{{prompt}}` (required), `{{negative_prompt}}`, `{{width}}`, `{{height}}`, `{{seed}}`, `{{batch_size}}` and `{{model}}`; a value that is just `{{width}}`, `{{height}}`, `{{seed}}` or `{{batch_size}}` becomes a number. Pictures from SaveImage nodes are used, then previews."
+       ],
+       [
+        "Amazon Bedrock",
+        "`provider:` a bedrock entry; `model` is Amazon Titan Image Generator, Nova Canvas (`amazon.nova-canvas-v1:0`) or a Stability model (`stability.sd3-5-large-v1:0`, `stability.stable-image-ultra-v1:1`). Stability models take the nearest aspect ratio to the size."
+       ],
+       [
+        "Vertex AI",
+        "`provider:` a vertex entry; `model` is an Imagen model such as `imagen-4.0-generate-001`. Imagen takes the nearest aspect ratio (1:1, 3:4, 4:3, 9:16, 16:9)."
+       ]
+      ]
+     }
+    },
+    {
+     "code": "images:\n  provider: openai          # or type: sdwebui | comfyui with base_url\n  model: gpt-image-1\n  sizes: [1024x1024, 1536x1024, 1024x1536]\n  max_images: 2\n  allowed_roles: [admin, operator]\n  price: {input: 5, output: 40}   # 1,000 output tokens per picture when none are reported\n\n# A local ComfyUI:\n# images:\n#   type: comfyui\n#   base_url: http://127.0.0.1:8188\n#   workflow: /etc/harness/sdxl-workflow.json"
+    },
+    {
+     "ul": [
+      "**Checked answers**: only PNG, JPEG and WebP within `max_bytes` and 8192 pixels a side are kept (checked from the bytes); image links are never fetched, so a backend can't make the server request an address of its choosing, and redirects aren't followed.",
+      "**Prompts** pass the user's sensitive-data policy first (masked values become placeholders, blocked ones are withheld). ComfyUI placeholders are filled inside the decoded workflow, so a prompt can't change its structure.",
+      "**Local models**: a cloud image model isn't used for chats with a local model unless `cloud_for_local` is set; neither the tool nor the button is offered there. An sdwebui or comfyui server on a private address counts as local; `local` overrides that.",
+      "**Budgets**: requests are refused when the user's daily token budget or a monthly budget is used up. Each request is counted in **Admin → Usage** under the model `images` and the source Chat, from the tokens the model reports, otherwise the prompt (4 characters a token) plus 1,000 output tokens per picture.",
+      "**Limits**: `max_images` per request, `max_prompt_chars`, `timeout`, at most 4 `generate_image` calls per answer and 4 image requests at once per server.",
+      "**Errors** shown to users are generic (declined, too slow, unavailable); the provider's response, which can echo the prompt, is never shown or logged. Each request is audited as `chat.image.generate` (backend, model, size, number of pictures, ok), never the prompt."
+     ]
+    }
+   ]
+  },
+  {
    "id": "config",
    "title": "Configuration reference",
    "blocks": [
@@ -2379,6 +2465,74 @@
        [
         "voice.browser_recognition",
         "Let users opt in to the browser's own speech recognition when the server has no transcription model (or not for their role). Default false: most browsers send the audio to their maker. Never offered for local models."
+       ],
+       [
+        "images.provider",
+        "A `providers[]` entry that makes images: type openai or a local preset (OpenAI Images API), bedrock (Titan Image, Nova Canvas, Stability) or vertex (Imagen). Use this or `images.type`; unset with no type: image generation is off."
+       ],
+       [
+        "images.type",
+        "`sdwebui` (AUTOMATIC1111, Forge, SD.Next) or `comfyui`, for an image server that isn't a `providers[]` entry; needs `images.base_url`."
+       ],
+       [
+        "images.base_url",
+        "The sdwebui or comfyui server, e.g. `http://127.0.0.1:7860`. Same rules as a provider's: no credentials or query, plain http only to loopback unless `allow_insecure_http`, never the harness's own address."
+       ],
+       [
+        "images.api_key_env",
+        "Variable holding the sdwebui or comfyui credential: `user:password` is sent as Basic auth, anything else as a Bearer token. Providers use their own `api_key_env`."
+       ],
+       [
+        "images.allow_insecure_http",
+        "Allow plain http to an sdwebui or comfyui server that isn't on this machine (a trusted private network). Default false."
+       ],
+       [
+        "images.local",
+        "Whether the sdwebui or comfyui server counts as your own hardware; default: worked out from `base_url` (loopback and private addresses are local)."
+       ],
+       [
+        "images.workflow",
+        "ComfyUI only: path of a workflow saved with **Save (API)**, at most 1 MiB, using `{{prompt}}` and optionally `{{negative_prompt}}`, `{{width}}`, `{{height}}`, `{{seed}}`, `{{batch_size}}`, `{{model}}`. Checked at startup."
+       ],
+       [
+        "images.model",
+        "The image model, e.g. `gpt-image-1`, `dall-e-3`, `amazon.nova-canvas-v1:0`, `stability.sd3-5-large-v1:0` or `imagen-4.0-generate-001`. Required with a provider; for sdwebui the checkpoint to load, for comfyui the value of `{{model}}`."
+       ],
+       [
+        "images.sizes",
+        "Sizes offered, as `WIDTHxHEIGHT` (64-4096 a side, at most 8); the first is the default. Default `[1024x1024]`. Use sizes your model accepts."
+       ],
+       [
+        "images.max_images",
+        "Most pictures one request makes (1-4). Default 1."
+       ],
+       [
+        "images.steps",
+        "Sampling steps for sdwebui (0-150). Default 0: the server's own default."
+       ],
+       [
+        "images.max_prompt_chars",
+        "Longest picture description (100-32000). Default 4000. Titan takes 512 and Nova Canvas 1,024 characters; longer ones are cut."
+       ],
+       [
+        "images.max_bytes",
+        "Largest picture accepted from the model (1-50 MiB). Default 20 MiB."
+       ],
+       [
+        "images.allowed_roles",
+        "Roles that may make pictures; empty = every role that can write messages. Others get neither the tool nor the Image button."
+       ],
+       [
+        "images.cloud_for_local",
+        "Let a cloud image model take descriptions from chats with a local model. Default false: image generation is off for those chats."
+       ],
+       [
+        "images.timeout",
+        "Per request (5s-10m). Default 2m."
+       ],
+       [
+        "images.price",
+        "Price per million tokens (`input`, `output`) for estimated costs. Models that report no tokens are counted at the prompt's length (4 characters a token) plus 1,000 output tokens per picture, so `output: 40` means $0.04 a picture."
        ],
        [
         "guard.secrets",
@@ -3238,7 +3392,7 @@
      "h": "Usage report"
     },
     {
-     "p": "Every model request in Chat and Code is counted per user, day (UTC), model and where it was spent: answers, searches, skill picks, files read by the vision model, and coding-session steps and compaction. Requests to the embedding model (search by meaning) are counted under the model `embeddings` and the source Search, outside the daily token budget. Voice input and reading aloud are counted under the models `transcription` and `speech` and the source Voice. Open **Admin → Usage** to see the totals by user, model, day or Chat/Code/Search/Voice over a range of days, or download them as CSV. `harness usage` prints the same report."
+     "p": "Every model request in Chat and Code is counted per user, day (UTC), model and where it was spent: answers, searches, skill picks, files read by the vision model, and coding-session steps and compaction. Requests to the embedding model (search by meaning) are counted under the model `embeddings` and the source Search, outside the daily token budget. Voice input and reading aloud are counted under the models `transcription` and `speech` and the source Voice. Pictures are counted under the model `images` and the source Chat. Open **Admin → Usage** to see the totals by user, model, day or Chat/Code/Search/Voice over a range of days, or download them as CSV. `harness usage` prints the same report."
     },
     {
      "p": "Give models a `price` (per million tokens) to see estimated costs. Cached input is charged at `cache_read` and `cache_write` when they are set. Rows that include models with no price are marked and listed, so a partial total isn't mistaken for the whole. Costs are estimates from your configuration, not your provider's bill."
@@ -3492,7 +3646,8 @@
       "The audit log is a keyed hash chain that **Check integrity** verifies, and `audit.streams` copies every entry off the server as it is written, so changing or removing entries shows up. Webhook requests can be signed with `secret_env`; syslog uses TLS except to a local relay.",
       "Backups are encrypted with their own key and checked end to end on restore. A restore refuses a database or directory that isn't empty, a wrong data key or token pepper, and archive paths that would leave the restore directories.",
       "Context and compaction: the context view lists only names and sizes of tools, skills, memories and files, never their text, and only to whoever may read the session or chat. Summaries are written by the same model under the same sensitive-data guard and budgets as any call, are stored sealed like messages, and replace older messages only on the model's side; Compact now is limited to the owner (and admins for Code sessions) and never runs alongside a turn.",
-      "Voice recordings are held in memory for one request and never stored or logged; the microphone is only allowed for the UI's own pages while voice input is on, and never in the sandboxed frame. Text read aloud by a server voice model passes the sensitive-data policy first; device read-aloud uses on-device voices only."
+      "Voice recordings are held in memory for one request and never stored or logged; the microphone is only allowed for the UI's own pages while voice input is on, and never in the sandboxed frame. Text read aloud by a server voice model passes the sensitive-data policy first; device read-aloud uses on-device voices only.",
+      "Image generation keeps only PNG, JPEG or WebP pictures checked from their bytes and within the size limits, never fetches image links or follows redirects, passes prompts through the sensitive-data policy, and stores pictures sealed with the chat. Provider responses are never shown or logged, and a cloud image model isn't used for chats with a local model unless allowed."
      ]
     }
    ]
@@ -3555,6 +3710,7 @@
       "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, `search` when it was a search result read for a model without tools, otherwise the model's web_fetch tool; and whether it worked)",
       "`chat.web_search` (Chat searched the web: the provider, whether it worked, the number of results and `by`: `model` for the web_search tool or `auto` when the app searched for a model without tools; never the query or results)",
       "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
+      "`chat.image.generate` (the image model was asked for pictures, by the generate_image tool or the Image button: backend, model, size, number of pictures and whether it worked; never the prompt or the pictures)",
       "`chat.memory.save`, `chat.memory.update`, `chat.memory.delete`, `chat.memory.clear` (`by`: user or model), `chat.memory.settings` (a user turned their memory on or off)",
       "`chat.artifact.edit` (the chat's owner saved an edited version of an artifact: the chat, version and size, never the content), `chat.artifact.save` (an artifact version was copied to the library or a chat project: the target, the format when not the source, and the new item's id)",
       "`chat_project.create`, `chat_project.update`, `chat_project.delete`",
@@ -3859,11 +4015,11 @@
        ],
        [
         "POST /v1/chats/{id}/messages",
-        "Send a message and stream the answer as server-sent events: `{text, parent_id, attachments?, model?, effort?, web_search?, allow_sensitive?}`; `web_search: true` turns web search on for this answer (when chat.web_search is set up). `parent_id` is the answer replied to (\"\" for the first message); editing a message sends a new one with the edited message's `parent_id`, which starts a new branch. Events: `user`, `guard` (`{masked: [{label, action, count}]}`, when something was replaced by placeholders), `chat`, `start`, `delta` (`text`, `thinking` or `reset`), `tool`, `fallback` (`{from, to, reason}`, when the chosen model is down and another answers), `done` and `error` (also when a monthly budget is used up). The answer continues if the client disconnects. 409 while another answer is being written. Text the sensitive-data guard blocks is refused with 422 `{error, guard: {action: \"block\", found: [{label, action, count}]}}`; text set to warn gets 422 with `action: \"warn\"` until it is sent again with `allow_sensitive: true`."
+        "Send a message and stream the answer as server-sent events: `{text, parent_id, attachments?, model?, effort?, web_search?, image?, image_size?, image_count?, allow_sensitive?}`; `web_search: true` turns web search on for this answer (when chat.web_search is set up). `image: true` sends the text to the image model instead (no files; 403 when the user's role or a local chat model may not use it), with an optional size from `images.sizes` and a count up to `images.max_images`. `parent_id` is the answer replied to (\"\" for the first message); editing a message sends a new one with the edited message's `parent_id`, which starts a new branch. Events: `user`, `guard` (`{masked: [{label, action, count}]}`, when something was replaced by placeholders), `chat`, `start`, `delta` (`text`, `thinking` or `reset`), `tool`, `attachments` (`{message_id, attachments}`: pictures the image model made so far), `fallback` (`{from, to, reason}`, when the chosen model is down and another answers), `done` and `error` (also when a monthly budget is used up). The answer continues if the client disconnects. 409 while another answer is being written. Text the sensitive-data guard blocks is refused with 422 `{error, guard: {action: \"block\", found: [{label, action, count}]}}`; text set to warn gets 422 with `action: \"warn\"` until it is sent again with `allow_sensitive: true`."
        ],
        [
         "POST /v1/chats/{id}/regenerate",
-        "Write another answer to a user message, `{message_id, model?, effort?, web_search?}`, streamed like `/messages`. The new answer is a sibling of the earlier ones."
+        "Write another answer to a user message, `{message_id, model?, effort?, web_search?, image?, image_size?, image_count?}`, streamed like `/messages`. The new answer is a sibling of the earlier ones."
        ],
        [
         "POST /v1/chats/{id}/leaf",
@@ -3931,7 +4087,7 @@
        ],
        [
         "GET /v1/chat/attachments/{id}",
-        "Download one of your attachments, or one in a chat shared with you (images inline, PDFs as a download, sandboxed). Unsent uploads are only ever their uploader's."
+        "Download one of your attachments or pictures the image model made, or one in a chat shared with you (images inline, PDFs as a download, sandboxed). Unsent uploads are only ever their uploader's."
        ],
        [
         "DELETE /v1/chat/attachments/{id}",
@@ -3983,7 +4139,7 @@
        ],
        [
         "GET /v1/chat/settings",
-        "Your Chat settings and limits: `memory_enabled`, `memory_available`, `web_fetch`, `web_fetch_hosts`, `web_search` (the search service's name, \"\" when search isn't set up), `document_types`, attachment and project limits."
+        "Your Chat settings and limits: `memory_enabled`, `memory_available`, `web_fetch`, `web_fetch_hosts`, `web_search` (the search service's name, \"\" when search isn't set up), `document_types`, `images` (`enabled`, and when on the `model`, `sizes`, `max_images`, `max_chars`, `local` and `not_for_local`: off for chats with a local model), attachment and project limits."
        ],
        [
         "PUT /v1/chat/settings",

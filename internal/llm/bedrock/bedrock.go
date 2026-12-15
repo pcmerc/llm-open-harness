@@ -326,3 +326,9 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Response
 	}
 	return out, nil
 }
+
+// Invoke calls InvokeModel with a JSON body and decodes the JSON answer
+// into out (image models and other non-chat models).
+func (p *Provider) Invoke(ctx context.Context, model string, body, out any) error {
+	return llm.DoJSON(ctx, p.client, p.name, p.endpoint+"/model/"+uriEncode(model, true)+"/invoke", p.headers, body, out)
+}
