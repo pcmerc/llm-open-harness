@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pcmerc/llm-open-harness/internal/llm"
+	"github.com/pcmerc/llm-open-harness/internal/office"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
 
@@ -32,9 +33,11 @@ const (
 	maxArtifactTitle   = 200
 )
 
-// ArtifactKinds are the kinds of artifact: shown as Markdown, as code, or
-// drawn (SVG and Mermaid, always as an image, never as live markup).
-var ArtifactKinds = []string{"markdown", "code", "svg", "mermaid"}
+// ArtifactKinds are the kinds of artifact: shown as Markdown, as code,
+// drawn (SVG and Mermaid, always as an image, never as live markup), or as
+// a spreadsheet or slides. Documents download as Word or PDF too,
+// spreadsheets as Excel or CSV, and slides as PowerPoint or PDF.
+var ArtifactKinds = []string{"markdown", "code", "svg", "mermaid", "sheet", "slides"}
 
 // ArtifactRef records an artifact version an answer made: by a tool call
 // (ToolID) or by a fenced block (a marker in the answer's text).
@@ -84,9 +87,18 @@ func cleanArtifact(title, kind, lang, content string, maxBytes int) (string, str
 	if len(content) > maxBytes {
 		return "", "", bad("content is %d bytes; artifacts are limited to %d", len(content), maxBytes)
 	}
-	if kind == "svg" {
+	switch kind {
+	case "svg":
 		if err := checkSVG(content); err != nil {
 			return "", "", err
+		}
+	case "sheet":
+		if _, err := office.ParseSheet(content); err != nil {
+			return "", "", bad("%s", err.Error())
+		}
+	case "slides":
+		if _, err := office.ParseSlides(content); err != nil {
+			return "", "", bad("%s", err.Error())
 		}
 	}
 	return title, lang, nil
@@ -327,13 +339,14 @@ func createArtifactSpec(maxBytes int) llm.ToolSpec {
 	return llm.ToolSpec{
 		Name: ToolCreateArtifact,
 		Description: "Create an artifact: a standalone document, code file or diagram shown beside the chat, where the user can read, edit, copy and download it. " +
-			"Use it for substantial content the user will reuse or change (a document or code over about 15 lines, an SVG image, a Mermaid diagram), not for short answers. " +
+			"Use it for substantial content the user will reuse or change (a document or code over about 15 lines, an SVG image, a Mermaid diagram, a spreadsheet, slides), not for short answers. " +
+			"Documents download as Word or PDF, spreadsheets as Excel or CSV, and slides as PowerPoint or PDF. " +
 			"Say in your answer what you made; don't repeat its content. Content is limited to " + strconv.Itoa(maxBytes) + " bytes.",
 		InputSchema: mustSchema(schemaObj{Type: "object", Required: []string{"title", "type", "content"}, Properties: map[string]schemaProp{
 			"title":    {Type: "string", Description: "Short title, e.g. a file name or the document's subject"},
-			"type":     {Type: "string", Enum: ArtifactKinds, Description: "markdown (a document), code (a source file), svg (an SVG image) or mermaid (a Mermaid diagram)"},
+			"type":     {Type: "string", Enum: ArtifactKinds, Description: "markdown (a document), code (a source file), svg (an SVG image), mermaid (a Mermaid diagram), sheet (a spreadsheet) or slides (a presentation)"},
 			"language": {Type: "string", Description: "For code: the language, e.g. python, go, sql"},
-			"content":  {Type: "string", Description: "The whole content"},
+			"content":  {Type: "string", Description: "The whole content. " + SheetFormat + " " + SlidesFormat},
 		}}),
 	}
 }
@@ -578,22 +591,32 @@ var codeExt = map[string]string{
 	"terraform": "tf", "hcl": "hcl", "proto": "proto", "graphql": "graphql", "csv": "csv", "ini": "ini", "text": "txt",
 }
 
-// ArtifactFileName names a downloaded artifact: its title made safe as a
-// single file name, with an extension chosen from its type.
-func ArtifactFileName(title, kind, lang string) string {
+// ArtifactFileName names a downloaded artifact's source: its title made
+// safe as a single file name, with an extension chosen from its type.
+func ArtifactFileName(title, kind, lang, content string) string {
 	ext := "txt"
 	switch kind {
-	case "markdown":
+	case "markdown", "slides":
 		ext = "md"
 	case "svg":
 		ext = "svg"
 	case "mermaid":
 		ext = "mmd"
+	case "sheet":
+		ext = "json"
+		if t := strings.TrimSpace(content); !strings.HasPrefix(t, "{") && !strings.HasPrefix(t, "[") {
+			ext = "csv"
+		}
 	case "code":
 		if e, ok := codeExt[lang]; ok {
 			ext = e
 		}
 	}
+	return ArtifactBaseName(title) + "." + ext
+}
+
+// ArtifactBaseName is a title made safe as a file name, without extension.
+func ArtifactBaseName(title string) string {
 	var b strings.Builder
 	for _, r := range title {
 		switch {
@@ -612,5 +635,16 @@ func ArtifactFileName(title, kind, lang string) string {
 	if name == "" {
 		name = "artifact"
 	}
-	return name + "." + ext
+	return name
 }
+
+// SheetFormat and SlidesFormat describe the spreadsheet and slides
+// formats to models.
+const (
+	SheetFormat = `A sheet is JSON: {"sheets":[{"name":"Budget","formats":{"B":"currency"},"rows":[["Item","Cost"],["Rent",1200],["Total","=SUM(B2:B2)"]]}]} ` +
+		`(or CSV for a single sheet). The first row is a header unless "header": false. Cells are text, numbers, true/false or null; ` +
+		`text starting with = is a formula using common functions (SUM, AVERAGE, IF, VLOOKUP, XLOOKUP, ROUND, TEXT, DATE, PMT and the like, not WEBSERVICE, HYPERLINK or INDIRECT); ` +
+		`yyyy-mm-dd text is a date. Formats, by column letter: currency, integer, decimal, percent, date, text or an Excel number format code.`
+	SlidesFormat = `Slides are Markdown: slides are separated by lines of ---, each starts with a # or ## title, ` +
+		`and a line starting "Notes:" begins the slide's speaker notes. Keep each slide to a few short points.`
+)

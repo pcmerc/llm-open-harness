@@ -47,6 +47,12 @@ func TestCleanArtifact(t *testing.T) {
 		{"x", "svg", "", `<!DOCTYPE svg [<!ENTITY a "b">]><svg/>`, false},
 		{"x", "svg", "", `<svg><unclosed></svg>`, false},
 		{"x", "mermaid", "", "graph TD; A-->B", true},
+		{"x", "sheet", "", `{"sheets":[{"rows":[["a"],[1]]}]}`, true},
+		{"x", "sheet", "", "a,b\n1,2", true},
+		{"x", "sheet", "", `[["=WEBSERVICE(1)"]]`, false},
+		{"x", "sheet", "", `{"sheets":`, false},
+		{"x", "slides", "", "# One\n---\n# Two", true},
+		{"x", "slides", "", "---\n---", false},
 	}
 	for _, c := range cases {
 		title, lang, err := cleanArtifact(c.title, c.kind, c.lang, c.content, 100)
@@ -128,5 +134,22 @@ func TestSanitizeSVG(t *testing.T) {
 	}
 	if _, err := SanitizeSVG(`<html/>`); err == nil {
 		t.Error("non-svg root allowed")
+	}
+}
+
+func TestArtifactFileName(t *testing.T) {
+	for _, c := range []struct{ title, kind, lang, content, want string }{
+		{"Trip plan", "markdown", "", "# x", "Trip plan.md"},
+		{"Budget", "sheet", "", ` {"sheets":[]}`, "Budget.json"},
+		{"Budget", "sheet", "", "a,b", "Budget.csv"},
+		{"Deck", "slides", "", "# x", "Deck.md"},
+		{"main", "code", "go", "", "main.go"},
+		{"x", "code", "brainfuck", "", "x.txt"},
+		{"../../etc/passwd", "svg", "", "", "etc-passwd.svg"},
+		{"", "mermaid", "", "", "artifact.mmd"},
+	} {
+		if got := ArtifactFileName(c.title, c.kind, c.lang, c.content); got != c.want {
+			t.Errorf("ArtifactFileName(%q, %s) = %q, want %q", c.title, c.kind, got, c.want)
+		}
 	}
 }

@@ -86,7 +86,9 @@ func SystemPrompt(in PromptInput) string {
 	if in.Artifacts {
 		b.WriteString("\n\n## Artifacts\nArtifacts are documents, code files and diagrams shown beside the chat, where the user can read, edit, copy and download them, with every version kept. " +
 			"Make one for substantial content the user will reuse or change: a document or code over about 15 lines, an SVG image or a Mermaid diagram. Don't make one for short answers, explanations or snippets. " +
-			"Types: markdown (a document), code (a source file, with its language), svg (an SVG image; no scripts) and mermaid (a Mermaid diagram). " +
+			"Types: markdown (a document), code (a source file, with its language), svg (an SVG image; no scripts), mermaid (a Mermaid diagram), sheet (a spreadsheet) and slides (a presentation). " +
+			"The user can download documents as Word or PDF, sheets as Excel or CSV and slides as PowerPoint or PDF: when asked for a Word or PDF document, an Excel file or a PowerPoint deck, make a markdown, sheet or slides artifact. " +
+			SheetFormat + " " + SlidesFormat + " " +
 			"The chat's current artifacts, with any edits the user made, come with the latest message in <artifacts>; change one by its id instead of writing a new one. " +
 			"Say briefly what you made or changed; don't repeat the artifact's content in your answer.")
 		if in.Tools {

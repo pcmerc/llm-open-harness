@@ -26,6 +26,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/mail"
 	"github.com/pcmerc/llm-open-harness/internal/metrics"
+	"github.com/pcmerc/llm-open-harness/internal/office"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/semantic"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
@@ -47,6 +48,11 @@ type Server struct {
 	Chat *chat.Runner
 	// Semantic ranks by meaning (embeddings); built from Models when nil.
 	Semantic *semantic.Service
+	// PDFFont is embedded in PDF downloads for text the built-in fonts
+	// can't show (chat.artifacts.pdf_font); loaded from Cfg when nil.
+	PDFFont *office.Font
+	// converters bounds the Office files and PDFs being made at once.
+	converters chan struct{}
 	// exports limits how often each user exports their data.
 	exports exportGate
 	// clock, when set, replaces time.Now in the janitor (tests).
@@ -90,6 +96,14 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.Semantic == nil {
 		s.Semantic = s.newSemantic()
+	}
+	s.converters = make(chan struct{}, max(s.Cfg.Chat.Artifacts.Converters, 1))
+	if p := s.Cfg.Chat.Artifacts.PDFFont; p != "" && s.PDFFont == nil {
+		f, err := office.LoadFont(p)
+		if err != nil {
+			slog.Error("chat.artifacts.pdf_font can't be used; PDFs use the built-in fonts only", "err", err)
+		}
+		s.PDFFont = f
 	}
 	if s.Chat == nil {
 		s.Chat = s.newChatRunner()
