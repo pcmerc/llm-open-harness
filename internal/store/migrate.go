@@ -474,6 +474,27 @@ var migrations = []string{
 		created_at {{BIG}} NOT NULL,
 		updated_at {{BIG}} NOT NULL
 	)`,
+	// 20: search by meaning. embeddings holds one row per indexed item
+	// (id = kind:item_id), its vectors sealed in data; named_leases lets
+	// one replica at a time run a background job such as the indexer.
+	`CREATE TABLE embeddings (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL,
+		kind {{ID}} NOT NULL,
+		item_id {{ID}} NOT NULL,
+		model {{ID}} NOT NULL,
+		chunks {{BIG}} NOT NULL,
+		dims {{BIG}} NOT NULL,
+		data {{TEXT}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX embeddings_user ON embeddings(user_id, kind);
+	CREATE INDEX embeddings_item ON embeddings(kind, item_id);
+	CREATE TABLE named_leases (
+		name {{ID}} PRIMARY KEY,
+		owner {{ID}} NOT NULL,
+		expires_at {{BIG}} NOT NULL
+	)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

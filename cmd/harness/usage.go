@@ -19,7 +19,7 @@ func usageCmd(cl *client, args []string) error {
 	from := fs.String("from", "", "first day, YYYY-MM-DD (default: 29 days before -to)")
 	to := fs.String("to", "", "last day, YYYY-MM-DD (default: today, UTC)")
 	by := fs.String("by", "user", "group by user, model, day or source")
-	source := fs.String("source", "", "chat or code (default: both)")
+	source := fs.String("source", "", "chat, code or search (default: all)")
 	user := fs.String("user", "", "only this user id")
 	model := fs.String("model", "", "only this model alias")
 	asCSV := fs.Bool("csv", false, "print CSV")

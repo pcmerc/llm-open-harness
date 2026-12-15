@@ -36,6 +36,8 @@ type docPlan struct {
 	room     int
 	question string
 	texts    map[string]string // attachment id -> text block
+	// sims, when set, scores an attachment's passages by meaning.
+	sims func(a *store.ChatAttachment) []float32
 }
 
 func newDocPlan(room int, question string) *docPlan {
@@ -60,7 +62,11 @@ func (p *docPlan) add(a *store.ChatAttachment) {
 	}
 	// Too long: the passages that best match the question, in page order.
 	passages := docs.Chunk(a.ID, a.Name, a.Text, a.Pages > 0)
-	hits := docs.Search(passages, p.question, len(passages))
+	var sims []float32
+	if p.sims != nil {
+		sims = p.sims(a)
+	}
+	hits := docs.Hybrid(passages, p.question, sims, len(passages))
 	if len(hits) == 0 { // nothing matches: the start of the document
 		hits = passages
 	}

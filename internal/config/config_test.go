@@ -525,3 +525,32 @@ func TestSubagentsConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddingsConfig(t *testing.T) {
+	c, err := Parse([]byte("{}"))
+	if err != nil || c.Embeddings.On() {
+		t.Fatalf("off by default: %+v %v", c.Embeddings, err)
+	}
+	const prov = "providers: [{name: p, type: openai, base_url: 'http://127.0.0.1:1/v1'}, {name: a, type: anthropic, api_key_env: K}, {name: o, type: ollama}]\n"
+	c, err = Parse([]byte(prov + "embeddings: {provider: p, model: text-embedding-3-small, allowed_roles: [operator]}"))
+	e := c.Embeddings
+	if err != nil || !e.On() || e.BatchSize != 32 || e.MaxChunks != 400 || e.Timeout != time.Minute || e.IndexInterval != time.Minute {
+		t.Fatalf("defaults: %+v %v", e, err)
+	}
+	if _, err := Parse([]byte(prov + "embeddings: {provider: o, model: nomic-embed-text, query_prefix: 'search_query: '}")); err != nil {
+		t.Fatalf("ollama: %v", err)
+	}
+	for _, y := range []string{
+		"embeddings: {provider: nope, model: m}",
+		"embeddings: {provider: a, model: m}",
+		"embeddings: {provider: p}",
+		"embeddings: {provider: p, model: m, dimensions: -1}",
+		"embeddings: {provider: p, model: m, batch_size: 1000}",
+		"embeddings: {provider: p, model: m, index_interval: 1s}",
+		"embeddings: {provider: p, model: m, allowed_roles: [root]}",
+	} {
+		if _, err := Parse([]byte(prov + y)); err == nil {
+			t.Errorf("accepted %q", y)
+		}
+	}
+}

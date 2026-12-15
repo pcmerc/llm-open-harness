@@ -262,3 +262,27 @@ func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
 	}
 	return ids, nil
 }
+
+type embedRequest struct {
+	Model      string   `json:"model"`
+	Input      []string `json:"input"`
+	Dimensions int      `json:"dimensions,omitempty"`
+}
+
+type embedResponse struct {
+	Embeddings      [][]float32 `json:"embeddings"`
+	PromptEvalCount int         `json:"prompt_eval_count"`
+}
+
+// Embed calls Ollama's /api/embed.
+func (p *Provider) Embed(ctx context.Context, req llm.EmbedRequest) (*llm.EmbedResponse, error) {
+	var resp embedResponse
+	body := embedRequest{Model: req.Model, Input: req.Texts, Dimensions: req.Dimensions}
+	if err := llm.DoJSON(ctx, p.client, p.name, p.baseURL+"/api/embed", nil, body, &resp); err != nil {
+		return nil, err
+	}
+	if err := llm.CheckVectors(p.name, len(req.Texts), resp.Embeddings); err != nil {
+		return nil, err
+	}
+	return &llm.EmbedResponse{Vectors: resp.Embeddings, InputTokens: resp.PromptEvalCount}, nil
+}

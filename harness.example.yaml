@@ -130,6 +130,22 @@ models:
   - {alias: gemini, provider: vertex-gemini, model: google/gemini-2.5-pro, context_window: 1000000}
   - {alias: mistral, provider: mistral-lc, model: mistral-large-latest, context_window: 128000}
 
+# Search by meaning: an embedding model ranks long documents, project files
+# and the Search page by meaning as well as by words. Omit to keep words only.
+# embeddings:
+#   provider: local-ollama         # a providers[] entry: openai, a local preset, ollama, bedrock or vertex
+#   model: nomic-embed-text        # e.g. text-embedding-3-small, amazon.titan-embed-text-v2:0, text-embedding-005
+#   dimensions: 0                  # shorter vectors where the model allows (0 = its default)
+#   query_prefix: "search_query: "        # for models trained with prefixes (nomic, e5)
+#   document_prefix: "search_document: "
+#   allowed_roles: []              # roles indexed and searched by meaning; empty = all
+#   cloud_for_local: false         # may a cloud model embed chats and sessions on local models?
+#   batch_size: 32
+#   max_chunks: 400                # passages per document; the rest is found by words
+#   timeout: 60s
+#   index_interval: 1m
+#   price: {input: 0.02}           # per million tokens, for Admin -> Usage
+
 agent:
   max_iterations: 50
   max_tool_output_bytes: 65536 # longer tool output keeps its start and end

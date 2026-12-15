@@ -64,6 +64,65 @@ type Config struct {
 	// and fill teams through SCIM 2.0 at /scim/v2. Off by default.
 	SCIM SCIM `yaml:"scim"`
 	Git  Git  `yaml:"git"`
+	// Embeddings turns on search by meaning: Chat documents and project
+	// files, and the Search page, are ranked by an embedding model as well
+	// as by words. Off unless provider is set.
+	Embeddings Embeddings `yaml:"embeddings"`
+}
+
+// Embeddings configures the embedding model behind search by meaning.
+type Embeddings struct {
+	// Provider names a providers[] entry of type openai, a local preset,
+	// ollama, bedrock or vertex. Empty turns embeddings off.
+	Provider string `yaml:"provider"`
+	// Model is the provider's embedding model id, e.g.
+	// text-embedding-3-small, nomic-embed-text, amazon.titan-embed-text-v2:0
+	// or text-embedding-005. Changing it re-indexes everything.
+	Model string `yaml:"model"`
+	// Dimensions asks for shorter vectors where the model allows it
+	// (OpenAI text-embedding-3, Titan v2, Cohere v4, Vertex). 0 = the
+	// model's default.
+	Dimensions int `yaml:"dimensions"`
+	// AllowedRoles may have their content indexed and their searches
+	// embedded. Empty = all roles. Other users get keyword search only.
+	AllowedRoles []string `yaml:"allowed_roles"`
+	// QueryPrefix and DocumentPrefix are put before queries and indexed
+	// text, for models trained with them (e.g. "search_query: " and
+	// "search_document: " for nomic-embed-text, "query: " and "passage: "
+	// for e5).
+	QueryPrefix    string `yaml:"query_prefix"`
+	DocumentPrefix string `yaml:"document_prefix"`
+	// CloudForLocal lets a cloud embedding model read chats and sessions
+	// that use a local model. Off by default: their text stays on your own
+	// hardware and they get keyword search only.
+	CloudForLocal bool `yaml:"cloud_for_local"`
+	// BatchSize is the texts sent per request, default 32 (1-256).
+	BatchSize int `yaml:"batch_size"`
+	// MaxChunks is the passages indexed per document or project file,
+	// default 400 (about 480 KB of text); the rest is found by words only.
+	MaxChunks int `yaml:"max_chunks"`
+	// Timeout is per request, default 60s.
+	Timeout time.Duration `yaml:"timeout"`
+	// IndexInterval is how often new and changed items are indexed for the
+	// Search page, default 1m (10s-1h).
+	IndexInterval time.Duration `yaml:"index_interval"`
+	// Price per million input tokens, for the usage report.
+	Price *Price `yaml:"price"`
+}
+
+// On reports whether embeddings are configured.
+func (e Embeddings) On() bool { return e.Provider != "" }
+
+// EmbeddingProviderType reports whether a provider type has an embeddings API.
+func EmbeddingProviderType(t string) bool {
+	if _, ok := LocalPresets[t]; ok {
+		return true
+	}
+	switch t {
+	case "openai", "ollama", "bedrock", "vertex":
+		return true
+	}
+	return false
 }
 
 // SCIM configures SCIM 2.0 provisioning.
@@ -812,6 +871,14 @@ func (c *Config) applyDefaults() {
 	if c.Agent.ApprovalTimeout == 0 {
 		c.Agent.ApprovalTimeout = 15 * time.Minute
 	}
+	def(&c.Embeddings.BatchSize, 32)
+	def(&c.Embeddings.MaxChunks, 400)
+	if c.Embeddings.Timeout == 0 {
+		c.Embeddings.Timeout = 60 * time.Second
+	}
+	if c.Embeddings.IndexInterval == 0 {
+		c.Embeddings.IndexInterval = time.Minute
+	}
 	def(&c.Agent.Subagents.MaxParallel, 4)
 	def(&c.Agent.Subagents.MaxPerRun, 20)
 	def(&c.Agent.Subagents.MaxIterations, 30)
@@ -993,6 +1060,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateSubagents(); err != nil {
+		return err
+	}
+	if err := c.validateEmbeddings(); err != nil {
 		return err
 	}
 	if h := c.Agent.ToolOutputHistory; h.KeepTurns < 1 || h.MinBytes < 0 {
@@ -1482,6 +1552,45 @@ func (c *Config) validateChat() error {
 		}
 		if m := c.Models[i]; !slices.Contains(ModelAttachments(m, ptype[m.Provider]), "image") {
 			return fmt.Errorf("config: chat.vision.model %q doesn't take images; set attachments: [image] on it if it is a vision model", v.Model)
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateEmbeddings() error {
+	e := c.Embeddings
+	if !e.On() {
+		return nil
+	}
+	var ptype string
+	for _, p := range c.Providers {
+		if p.Name == e.Provider {
+			ptype = p.Type
+		}
+	}
+	switch {
+	case ptype == "":
+		return fmt.Errorf("config: embeddings.provider %q is not a configured provider", e.Provider)
+	case !EmbeddingProviderType(ptype):
+		return fmt.Errorf("config: embeddings.provider %q: type %s has no embeddings API (use openai, a local preset, ollama, bedrock or vertex)", e.Provider, ptype)
+	case strings.TrimSpace(e.Model) == "" || len(e.Model) > 256:
+		return errors.New("config: embeddings.model is required (at most 256 characters)")
+	case e.Dimensions < 0 || e.Dimensions > 8192:
+		return errors.New("config: embeddings.dimensions must be 0-8192")
+	case len(e.QueryPrefix) > 100 || len(e.DocumentPrefix) > 100:
+		return errors.New("config: embeddings.query_prefix and document_prefix: at most 100 bytes")
+	case e.BatchSize < 1 || e.BatchSize > 256:
+		return errors.New("config: embeddings.batch_size must be 1-256")
+	case e.MaxChunks < 1 || e.MaxChunks > 5000:
+		return errors.New("config: embeddings.max_chunks must be 1-5000")
+	case e.Timeout < time.Second || e.Timeout > 10*time.Minute:
+		return errors.New("config: embeddings.timeout must be 1s-10m")
+	case e.IndexInterval < 10*time.Second || e.IndexInterval > time.Hour:
+		return errors.New("config: embeddings.index_interval must be 10s-1h")
+	}
+	for _, r := range e.AllowedRoles {
+		if !validRoles[r] {
+			return fmt.Errorf("config: embeddings.allowed_roles: unknown role %q", r)
 		}
 	}
 	return nil

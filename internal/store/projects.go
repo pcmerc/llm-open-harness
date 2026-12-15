@@ -128,5 +128,8 @@ func (s *Store) DeleteProject(ctx context.Context, id string) error {
 	if _, err := s.exec(ctx, `DELETE FROM schedules WHERE project_id=?`, id); err != nil {
 		return err
 	}
+	if err := s.DeleteEmbedding(ctx, EmbedProject, id); err != nil {
+		return err
+	}
 	return affected(s.exec(ctx, `DELETE FROM projects WHERE id=?`, id))
 }

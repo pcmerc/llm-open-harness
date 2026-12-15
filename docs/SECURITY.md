@@ -576,6 +576,32 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   Project subagent definitions are validated (names, sizes, known tools,
   models the editing user may use).
 
+### Search by meaning (embeddings)
+* Off by default. With `embeddings.provider` set, text is sent only to that
+  provider's configured address, with the same transport rules as models
+  (https unless loopback or `allow_insecure_http`).
+* Only users whose role is in `embeddings.allowed_roles` (empty = all) have
+  their content indexed or their searches embedded; others get keyword
+  search and nothing of theirs is sent. Changing roles or disabling a user
+  removes their vectors on the next clean-up; deleting a user removes them
+  at once.
+* Chats and coding sessions on a local model, and those chats'
+  attachments, are only sent to a local embedding model unless
+  `embeddings.cloud_for_local` is set. A chat whose model is unknown counts
+  as local.
+* Vectors are stored in the `embeddings` table, sealed with
+  `encryption.key_env` like other user data and re-sealed by
+  `harness-server reencrypt`. Rows hold a SHA-256 of the embedded text, not
+  the text. Vectors can leak something about the text they came from, so
+  they are treated as user content. Search results are loaded through the
+  owner checks, so only the caller's own items come back.
+* Project-file passages are given to the model inside a
+  `<project_excerpts>` block marked as untrusted data, and
+  `search_project_files` results are ordinary tool results.
+* Embedding requests have per-request timeouts, batch and passage limits
+  (`batch_size`, `max_chunks`) and are counted in the usage report; one
+  replica indexes at a time and pauses after failures.
+
 ### Git repositories
 * Off by default, and refused at start-up without `encryption.key_env`:
   each user's access and refresh tokens are sealed per row and column, never

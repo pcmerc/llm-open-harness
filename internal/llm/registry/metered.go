@@ -48,3 +48,24 @@ func (m metered) count(model string, start time.Time, resp *llm.Response, err er
 		metrics.LLMTokens.Add(float64(u.CacheWriteTokens), p, model, "cache_write")
 	}
 }
+
+// meteredEmbedder counts embedding requests and tokens like model calls.
+type meteredEmbedder struct {
+	llm.Embedder
+	provider string
+}
+
+func (m meteredEmbedder) Embed(ctx context.Context, req llm.EmbedRequest) (*llm.EmbedResponse, error) {
+	start := time.Now()
+	resp, err := m.Embedder.Embed(ctx, req)
+	outcome := "ok"
+	if err != nil {
+		outcome = "error"
+	}
+	metrics.LLMRequests.Inc(m.provider, req.Model, outcome)
+	metrics.LLMDuration.Since(start, m.provider, req.Model)
+	if resp != nil {
+		metrics.LLMTokens.Add(float64(resp.InputTokens), m.provider, req.Model, "input")
+	}
+	return resp, err
+}

@@ -434,7 +434,7 @@
      "h": "Documents"
     },
     {
-     "p": "An attached document shows as a card with its name, pages and size; click it to download the original. If no text could be read (for example a scanned PDF), the card says **no text found** until a vision model reads it; then it says **read by a vision model**. To keep files sent to a local model on your own hardware, a cloud vision model only reads them if your administrator allows it. Documents are only read, never opened or run: the server's own reader extracts the text, and downloads always save the file rather than opening it in the browser."
+     "p": "An attached document shows as a card with its name, pages and size; click it to download the original. If no text could be read (for example a scanned PDF), the card says **no text found** until a vision model reads it; then it says **read by a vision model**. To keep files sent to a local model on your own hardware, a cloud vision model only reads them if your administrator allows it. Documents are only read, never opened or run: the server's own reader extracts the text, and downloads always save the file rather than opening it in the browser. A document too long for the model is given as the passages that best match your message: matched by words, and also by meaning when your administrator has set up an embedding model."
     },
     {
      "h": "Privacy"
@@ -479,7 +479,7 @@
        ],
        [
         "Knowledge files",
-        "Text files (notes, docs, CSV, code) given to the model in every chat of the project. Limits: the server's number of files and total size per project."
+        "Text files (notes, docs, CSV, code) given to the model in every chat of the project. When they are too long for the model (more than about half the room it has for documents), only the passages that best match each message are given with it, and models that can call tools can search the files for more (**Searched the project's files** in the answer). Limits: the server's number of files and total size per project."
        ],
        [
         "Chats",
@@ -561,6 +561,12 @@
    "blocks": [
     {
      "p": "Type at least two characters. Results are grouped into sessions, messages (including tool calls and results), projects, saved prompts, library files, chats and chat messages, newest first. Chat messages match what you and the model wrote (every version), not the text of pages or search results the chat read; opening one shows the version that holds it. Press Ctrl+K anywhere to jump to Search. Only your own items are searched; administrators can tick **Include every user's sessions**, which never includes other people's chats. If your administrator turned on encryption at rest, only your newest 2,000 sessions, messages, projects, library items, chats and chat messages are searched."
+    },
+    {
+     "h": "Related by meaning"
+    },
+    {
+     "p": "When your administrator has set up an embedding model, a **Related by meaning** group follows the word matches once you stop typing (or press Enter). It lists your own chats, sessions, projects and library items that are about the same thing even when they use other words, for example \"salary\" finding a chat about \"pay\". Only then is your search text sent to the embedding model. Items already in the word matches aren't repeated. Your administrator chooses which roles may use it; chats and sessions with a local model are only read by an embedding model on your own hardware, unless your administrator allows a cloud one. Other items are found by words only."
     }
    ]
   },
@@ -1006,7 +1012,7 @@
         "Show the audit log (admin)."
        ],
        [
-        "harness usage [-from DAY] [-to DAY] [-by user|model|day|source] [-source chat|code] [-user ID] [-model ALIAS] [-csv]",
+        "harness usage [-from DAY] [-to DAY] [-by user|model|day|source] [-source chat|code|search] [-user ID] [-model ALIAS] [-csv]",
         "Administrators: token usage and estimated cost over a range of days (default the last 30), as a table or CSV."
        ],
        [
@@ -1331,6 +1337,49 @@
       "**Context window**: set `context_window` to the context the server was started with (Ollama's `num_ctx`, vLLM's `--max-model-len`) so compaction starts in time.",
       "**Reasoning**: reasoning returned as `reasoning_content` or `reasoning` (vLLM, SGLang, llama.cpp, LM Studio), as Ollama's `thinking`, or as a leading `<think>` block is shown in a collapsed Reasoning box and never sent back to the model.",
       "**Streaming usage**: if a server rejects `stream_options`, set `stream_usage: false` on the provider."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "embeddings",
+   "title": "Search by meaning",
+   "blocks": [
+    {
+     "p": "With an embedding model configured, the harness finds text by what it means as well as by its words. It is off by default and works with cloud and local models alike."
+    },
+    {
+     "table": {
+      "head": [
+       "Where",
+       "What changes"
+      ],
+      "rows": [
+       [
+        "Chat documents",
+        "A long attachment is given to the model as the passages that best match the question, ranked by words and meaning together (reciprocal rank fusion of BM25 and cosine similarity)."
+       ],
+       [
+        "Chat project files",
+        "Files too long for the model are given as matching passages with each message instead of whole in the system prompt; models that can call tools also get `search_project_files`. This also protects small local models from oversized prompts, with or without embeddings."
+       ],
+       [
+        "Search page",
+        "**Related by meaning** lists the user's own chats, sessions, projects and library items that match by meaning (asked for with `meaning=true`)."
+       ]
+      ]
+     }
+    },
+    {
+     "code": "embeddings:\n  provider: local            # a providers[] entry: openai, a local preset, ollama, bedrock or vertex\n  model: nomic-embed-text\n  query_prefix: \"search_query: \"\n  document_prefix: \"search_document: \"\n  allowed_roles: [admin, operator]"
+    },
+    {
+     "ul": [
+      "**Storage**: vectors are kept in the database (table `embeddings`), half-precision, sealed with `encryption.key_env` when it is set, and compared in the server. Each row stores a hash of the text it came from, never the text. Deleting an item, a user or a chat removes its vectors; `harness-server reencrypt` re-seals them.",
+      "**Indexing**: a background pass every `index_interval` embeds new and changed items on one replica (a lease in the database); documents are also indexed when they are first asked about, and project files right after upload. Turning embeddings off deletes the stored vectors.",
+      "**Local content**: chats and sessions on a local model, and their attachments, are only sent to a local embedding model unless `cloud_for_local` is set. An unknown model counts as local.",
+      "**Cost**: embedding tokens are counted in **Admin → Usage** under the model `embeddings` and the source Search, and don't count toward the daily token budget.",
+      "**Status**: `GET /v1/admin/embeddings` shows the model, the last pass, the last error and how many items of each kind are indexed."
      ]
     }
    ]
@@ -1879,7 +1928,7 @@
        ],
        [
         "chat.projects.max_total_bytes",
-        "Text across one Chat project's knowledge files, which are added to every chat in the project. Default 2 MiB."
+        "Text across one Chat project's knowledge files. Default 2 MiB. Files that don't fit in half the model's room for documents are given as the passages that match each message, and tool-capable models get `search_project_files`."
        ],
        [
         "chat.vision.model",
@@ -1900,6 +1949,54 @@
        [
         "chat.vision.timeout",
         "Time limit for the vision model reading one picture or page. Default 2m."
+       ],
+       [
+        "embeddings.provider",
+        "Turns on search by meaning: the name of a `providers[]` entry of type `openai`, a local preset (`ollama`, `vllm`, `lmstudio`, `llamacpp`, `localai`, `tgi`), `bedrock` or `vertex`. Empty (default) leaves search by words only. See **Search by meaning** below."
+       ],
+       [
+        "embeddings.model",
+        "The provider's embedding model id, e.g. `text-embedding-3-small`, `nomic-embed-text`, `amazon.titan-embed-text-v2:0`, `cohere.embed-english-v3` or `text-embedding-005`. Changing it, or any setting that changes the vectors, re-indexes everything in the background."
+       ],
+       [
+        "embeddings.dimensions",
+        "Shorter vectors where the model supports it (OpenAI text-embedding-3, Titan v2, Cohere v4, Vertex). 0 (default) is the model's own size; at most 8192."
+       ],
+       [
+        "embeddings.allowed_roles",
+        "Roles whose content is indexed and whose searches are embedded. Empty means all. Other users get search by words only and nothing of theirs is sent to the embedding model."
+       ],
+       [
+        "embeddings.query_prefix",
+        "Text put before every search, for models trained with one (e.g. `search_query: ` for nomic-embed-text, `query: ` for e5). At most 100 bytes."
+       ],
+       [
+        "embeddings.document_prefix",
+        "Text put before every indexed passage (e.g. `search_document: `, `passage: `). At most 100 bytes."
+       ],
+       [
+        "embeddings.cloud_for_local",
+        "Let a cloud embedding model read chats and sessions that use a local model, and their attachments. Default false: they are searched by words only (see `providers[].local`)."
+       ],
+       [
+        "embeddings.batch_size",
+        "Texts sent per request. Default 32 (1–256)."
+       ],
+       [
+        "embeddings.max_chunks",
+        "Passages indexed per document, project file or item. Default 400 (about 480 KB of text; 1–5000); the rest is found by words only."
+       ],
+       [
+        "embeddings.timeout",
+        "Time limit per request to the embedding model. Default 60s (1s–10m)."
+       ],
+       [
+        "embeddings.index_interval",
+        "How often new and changed items are indexed. Default 1m (10s–1h). One replica indexes at a time."
+       ],
+       [
+        "embeddings.price",
+        "Price per million input tokens (`input`) for estimated costs in the usage report, under the model `embeddings`."
        ],
        [
         "mail.smtp_host",
@@ -2497,7 +2594,7 @@
      "h": "Usage report"
     },
     {
-     "p": "Every model request in Chat and Code is counted per user, day (UTC), model and where it was spent: answers, searches, skill picks, files read by the vision model, and coding-session steps and compaction. Open **Admin → Usage** to see the totals by user, model, day or Chat/Code over a range of days, or download them as CSV. `harness usage` prints the same report."
+     "p": "Every model request in Chat and Code is counted per user, day (UTC), model and where it was spent: answers, searches, skill picks, files read by the vision model, and coding-session steps and compaction. Requests to the embedding model (search by meaning) are counted under the model `embeddings` and the source Search, outside the daily token budget. Open **Admin → Usage** to see the totals by user, model, day or Chat/Code/Search over a range of days, or download them as CSV. `harness usage` prints the same report."
     },
     {
      "p": "Give models a `price` (per million tokens) to see estimated costs. Cached input is charged at `cache_read` and `cache_write` when they are set. Rows that include models with no price are marked and listed, so a partial total isn't mistaken for the whole. Costs are estimates from your configuration, not your provider's bill."
@@ -2645,7 +2742,8 @@
       "Team shares are read-only and give no more than a share by email. People can share only with teams they are in; other team ids are a 404, so teams can't be probed. Only administrators give skills to teams. Teams linked to an SSO group follow the groups in each sign-in, and a groups claim that Entra ID left out for size leaves memberships unchanged rather than guessing.",
       "SCIM (off by default) is authenticated with a separate bearer token of at least 32 characters from `scim.token_env`, compared in constant time; failed attempts are rate limited per IP. The token can create, change, disable and delete accounts, and with `scim.role_mapping` it decides roles, admin included: keep it as secret as an admin key, serve SCIM only over TLS, and map groups to admin only when the identity provider's group is as tightly held. Deactivation and every role change revoke the user's tokens at once.",
       "Git (off by default): each user's Git token is sealed with `encryption.key_env` and used only by the server; it never enters the sandbox. Clones, fetches and pushes use a pure-Go client limited to https to the configured host, with byte and time budgets, and treat the workspace's `.git` as hostile: remotes, URL rewrites and alternates in it are ignored or refused. Pushes go only to new prefixed branches without force, and `git_push` and `create_pull_request` always need approval or a rule that names them. Sign-in uses PKCE and a single-use state bound to the user and the browser.",
-      "Subagents (`run_subagent`) run in the session's own sandbox and workspace with a subset of the session's tools; read-only ones get only read-only tools and no Git tools. Every tool call they make goes through the same policy, approvals and audit as the main agent's, they can't start subagents, they only use models the user's role may use, and their token use counts against the user's budget. Limits: `agent.subagents.max_per_run`, `max_iterations`, `timeout`."
+      "Subagents (`run_subagent`) run in the session's own sandbox and workspace with a subset of the session's tools; read-only ones get only read-only tools and no Git tools. Every tool call they make goes through the same policy, approvals and audit as the main agent's, they can't start subagents, they only use models the user's role may use, and their token use counts against the user's budget. Limits: `agent.subagents.max_per_run`, `max_iterations`, `timeout`.",
+      "Search by meaning (off by default) sends text only to the configured embedding model, only for roles in `embeddings.allowed_roles`, and never sends chats or sessions on a local model to a cloud embedding model unless `embeddings.cloud_for_local` is set. Vectors are sealed at rest with the other data, results list only the caller's own items, and project-file passages are given to the model as untrusted data."
      ]
     }
    ]
@@ -2783,7 +2881,7 @@
        ],
        [
         "GET /v1/search",
-        "Search sessions, messages, projects, library and your own chats (?q=, 2–200 chars; ?all=true for admins, which never includes other users' chats; ?scope=chats for chats only). Hits have `kind` session, message, project, prompt, file, chat or chat_message; chat hits carry `chat_id`."
+        "Search sessions, messages, projects, library and your own chats (?q=, 2–200 chars; ?all=true for admins, which never includes other users' chats; ?scope=chats for chats only). Hits have `kind` session, message, project, prompt, file, chat or chat_message; chat hits carry `chat_id`. `meaning` says whether the caller may search by meaning; with `?meaning=true` the reply adds `related`: the caller's own items found by the embedding model and not among the hits, best first, each with `match: \"meaning\"` and `score`."
        ],
        [
         "GET /v1/plugins",
@@ -3247,11 +3345,15 @@
        ],
        [
         "GET /v1/admin/usage",
-        "Token usage report: `?from=&to=` (days, YYYY-MM-DD, UTC; default the last 30 days; at most 366), `by=user|model|day|source`, optional `user`, `model` and `source=chat|code`, `format=csv`. Returns `{from, to, by, currency, priced, unpriced_models, rows, total}`; each row has requests, input, output and cache tokens and `cost` (estimated, null without a price; `cost_partial` when some models have none). CSV cells that would run as a spreadsheet formula start with `'`. Needs users:manage."
+        "Token usage report: `?from=&to=` (days, YYYY-MM-DD, UTC; default the last 30 days; at most 366), `by=user|model|day|source`, optional `user`, `model` and `source=chat|code|search`, `format=csv`. Returns `{from, to, by, currency, priced, unpriced_models, rows, total}`; each row has requests, input, output and cache tokens and `cost` (estimated, null without a price; `cost_partial` when some models have none). CSV cells that would run as a spreadsheet formula start with `'`. Needs users:manage."
        ],
        [
         "GET /v1/admin/mail",
         "Email settings (host, port, TLS mode, sender, events; never the password) and the outbox counts (pending, sent, failed, skipped). Needs users:manage."
+       ],
+       [
+        "GET /v1/admin/embeddings",
+        "Search by meaning status: `{on, provider, model, local, allowed_roles, last_pass, last_error, error_at, items}`; `items` counts indexed items and passages per kind and how many were made by the current model. Never includes text or vectors. Needs users:manage."
        ],
        [
         "GET /v1/admin/providers",

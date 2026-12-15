@@ -27,6 +27,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/mail"
 	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
+	"github.com/pcmerc/llm-open-harness/internal/semantic"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
@@ -44,6 +45,8 @@ type Server struct {
 	Mailer mail.Sender
 	// Chat writes Chat answers; built from Cfg when nil.
 	Chat *chat.Runner
+	// Semantic ranks by meaning (embeddings); built from Models when nil.
+	Semantic *semantic.Service
 	// exports limits how often each user exports their data.
 	exports exportGate
 	// clock, when set, replaces time.Now in the janitor (tests).
@@ -84,6 +87,9 @@ func (s *Server) Handler() http.Handler {
 		if s.office = docs.NewOffice(45 * time.Second); s.office == nil {
 			slog.Warn("chat.attachments.libreoffice is on but LibreOffice (soffice) isn't installed; using the built-in readers")
 		}
+	}
+	if s.Semantic == nil {
+		s.Semantic = s.newSemantic()
 	}
 	if s.Chat == nil {
 		s.Chat = s.newChatRunner()
@@ -216,6 +222,7 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/audit", auth.PermAuditRead, s.adminAudit),
 		a("GET", "/v1/admin/usage", auth.PermUsersManage, s.adminUsage),
 		a("GET", "/v1/admin/providers", auth.PermUsersManage, s.adminProviders),
+		a("GET", "/v1/admin/embeddings", auth.PermUsersManage, s.adminEmbeddings),
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),

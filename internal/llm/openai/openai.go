@@ -451,3 +451,45 @@ func (p *Provider) ListModels(ctx context.Context) ([]string, error) {
 	}
 	return ids, nil
 }
+
+type embedRequest struct {
+	Model          string   `json:"model"`
+	Input          []string `json:"input"`
+	EncodingFormat string   `json:"encoding_format"`
+	Dimensions     int      `json:"dimensions,omitempty"`
+}
+
+type embedResponse struct {
+	Data []struct {
+		Index     int       `json:"index"`
+		Embedding []float32 `json:"embedding"`
+	} `json:"data"`
+	Usage struct {
+		PromptTokens int `json:"prompt_tokens"`
+	} `json:"usage"`
+}
+
+// Embed calls /embeddings (OpenAI, Azure, vLLM, LM Studio, llama.cpp, TEI,
+// LocalAI and other OpenAI-compatible servers).
+func (p *Provider) Embed(ctx context.Context, req llm.EmbedRequest) (*llm.EmbedResponse, error) {
+	headers, err := p.authHeaders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var resp embedResponse
+	body := embedRequest{Model: req.Model, Input: req.Texts, EncodingFormat: "float", Dimensions: req.Dimensions}
+	if err := llm.DoJSON(ctx, p.client, p.name, p.baseURL+"/embeddings", headers, body, &resp); err != nil {
+		return nil, err
+	}
+	out := make([][]float32, len(req.Texts))
+	for _, d := range resp.Data {
+		if d.Index < 0 || d.Index >= len(out) || out[d.Index] != nil {
+			return nil, fmt.Errorf("%s: embedding index %d out of range", p.name, d.Index)
+		}
+		out[d.Index] = d.Embedding
+	}
+	if err := llm.CheckVectors(p.name, len(req.Texts), out); err != nil {
+		return nil, err
+	}
+	return &llm.EmbedResponse{Vectors: out, InputTokens: resp.Usage.PromptTokens}, nil
+}

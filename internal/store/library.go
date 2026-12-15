@@ -96,5 +96,8 @@ func (s *Store) UpdateLibraryItem(ctx context.Context, it *LibraryItem) error {
 }
 
 func (s *Store) DeleteLibraryItem(ctx context.Context, id string) error {
+	if err := s.DeleteEmbedding(ctx, EmbedLibrary, id); err != nil {
+		return err
+	}
 	return affected(s.exec(ctx, `DELETE FROM library_items WHERE id=?`, id))
 }

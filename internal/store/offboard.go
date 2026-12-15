@@ -96,6 +96,7 @@ func (s *Store) DeleteUser(ctx context.Context, id, keepSharedFor string) ([]str
 		`DELETE FROM team_members WHERE user_id=?`,
 		`DELETE FROM scim_group_members WHERE user_id=?`,
 		`DELETE FROM git_accounts WHERE user_id=?`,
+		`DELETE FROM embeddings WHERE user_id=?`,
 		`DELETE FROM git_oauth_states WHERE user_id=?`,
 		`DELETE FROM chat_project_files WHERE user_id=?`,
 		`DELETE FROM chat_projects WHERE user_id=?`,

@@ -89,8 +89,8 @@ func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request) {
 		by = "user"
 	}
 	source := q.Get("source")
-	if source != "" && source != store.UsageChat && source != store.UsageCode {
-		writeErr(w, 400, "source must be chat or code")
+	if source != "" && source != store.UsageChat && source != store.UsageCode && source != store.UsageSearch {
+		writeErr(w, 400, "source must be chat, code or search")
 		return
 	}
 	sq := store.UsageQuery{From: store.Day(from), To: store.Day(to), By: by, UserID: q.Get("user"), Model: q.Get("model"), Source: source}
@@ -109,6 +109,9 @@ func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request) {
 		if m.Price != nil {
 			prices[m.Alias] = m.Price
 		}
+	}
+	if p := s.Cfg.Embeddings.Price; p != nil {
+		prices[store.UsageEmbeddings] = p
 	}
 	labels := map[string]string{}
 	if by == "user" {
