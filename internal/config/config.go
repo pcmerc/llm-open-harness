@@ -211,6 +211,23 @@ type Chat struct {
 	Memory             ChatMemory      `yaml:"memory"`
 	Projects           ChatProjects    `yaml:"projects"`
 	Vision             ChatVision      `yaml:"vision"`
+	Artifacts          ChatArtifacts   `yaml:"artifacts"`
+}
+
+// ChatArtifacts are documents, code and diagrams kept beside a chat with
+// every version: models that call tools use create_artifact and
+// update_artifact, others write marked fenced blocks.
+type ChatArtifacts struct {
+	// Disabled turns artifacts off: no tools, no prompt guidance, and
+	// fenced blocks stay ordinary code blocks. Stored ones stay readable.
+	Disabled bool `yaml:"disabled"`
+	// MaxBytes bounds one artifact version. Default 256 KiB, at most 2 MiB.
+	MaxBytes int `yaml:"max_bytes"`
+	// MaxPerChat bounds the artifacts in one chat. Default 50, at most 500.
+	MaxPerChat int `yaml:"max_per_chat"`
+	// MaxVersions is how many versions of an artifact are kept; older ones
+	// are deleted. Default 50, at most 500.
+	MaxVersions int `yaml:"max_versions"`
 }
 
 // ChatVision names a model that reads pictures and scanned PDF pages for
@@ -920,6 +937,9 @@ func (c *Config) applyDefaults() {
 	if c.Chat.Vision.Timeout == 0 {
 		c.Chat.Vision.Timeout = 2 * time.Minute
 	}
+	def(&c.Chat.Artifacts.MaxBytes, 256<<10)
+	def(&c.Chat.Artifacts.MaxPerChat, 50)
+	def(&c.Chat.Artifacts.MaxVersions, 50)
 	def(&c.Chat.Projects.MaxProjects, 100)
 	def(&c.Chat.Projects.MaxFiles, 20)
 	if c.Chat.Projects.MaxTotalBytes == 0 {
@@ -1533,6 +1553,9 @@ func (c *Config) validateChat() error {
 	}
 	if p := ch.Projects; p.MaxProjects < 1 || p.MaxFiles < 1 || p.MaxTotalBytes < 1 {
 		return fmt.Errorf("config: chat.projects limits must be positive")
+	}
+	if a := ch.Artifacts; a.MaxBytes < 1 || a.MaxBytes > 2<<20 || a.MaxPerChat < 1 || a.MaxPerChat > 500 || a.MaxVersions < 1 || a.MaxVersions > 500 {
+		return fmt.Errorf("config: chat.artifacts.max_bytes must be 1 to 2 MiB, max_per_chat and max_versions 1-500")
 	}
 	if err := validateWebSearch(ch.WebSearch); err != nil {
 		return err

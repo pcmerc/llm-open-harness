@@ -32,6 +32,7 @@ export const CHAT_NAV = [
   { id: "newchat", label: "New chat", icon: "plus", href: "#/chat", help: "chat" },
   { id: "chats", label: "Chats", icon: "chat", href: "#/chat/all", help: "chat-history" },
   { id: "chatprojects", label: "Projects", icon: "folder", href: "#/chat/projects", help: "chat-projects" },
+  { id: "artifacts", label: "Artifacts", icon: "layers", href: "#/chat/artifacts", help: "chat-artifacts" },
   { id: "memory", label: "Memory", icon: "brain", href: "#/chat/memory", help: "chat-memory" },
   { id: "chatskills", label: "Skills", icon: "wand", href: "#/chat/skills", help: "skills" },
 ];

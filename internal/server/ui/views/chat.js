@@ -6,10 +6,11 @@
 // with markdown() from lib.js, which builds every node with el().
 "use strict";
 
-import { el, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, menu, relTime, fmtSize, markdown, extLink,
+import { el, fill, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, menu, relTime, fmtSize, markdown, extLink,
   copyText, streamPost, emptyState, effortName, debounce } from "../lib.js";
 import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref } from "../shell.js";
 import { shareDialog } from "./session.js";
+import { artifactPane, artifactCard, splitFences, KIND_NAMES } from "./artifacts.js";
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -267,6 +268,8 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   };
   let chat = detail.chat;
   let messages = withApprovals(detail);
+  let artifacts = detail.artifacts || [];
+  const apply = (d) => { chat = d.chat; messages = withApprovals(d); artifacts = d.artifacts || []; pane.set(artifacts); };
   // Someone else's chat shared with this user: read-only. Branch arrows
   // only change what this page shows, never the owner's chat.
   const shared = detail.access === "shared";
@@ -274,6 +277,13 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   // ?m= (from search) shows the branch holding that message.
   const focusId = q.get("m");
   if (focusId && messages.some((m) => m.id === focusId)) chat.current_leaf = leafFrom(messages, focusId);
+  // Artifacts open in a pane beside the thread.
+  const pageNode = el("div", { class: "session chat-page" });
+  const pane = artifactPane({ base, canWrite: () => canWrite() && !streaming && !chat.running,
+    onChanged: async () => { try { apply(await api("GET", base)); draw(); } catch (e) { toast(errorText(e), "error"); } },
+    onClose: () => pageNode.classList.remove("with-artifact") });
+  pane.set(detail.artifacts);
+  const openArtifact = (aid, version) => { pageNode.classList.add("with-artifact"); pane.open(aid, version); };
   let streaming = false; // this page is writing an answer
   let liveId = null;
   let alive = true;
@@ -322,6 +332,16 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     if (!await confirmDialog("Leave shared chat", "Remove this chat from your list? You'll need to be shared it again to read it.", "Leave", true)) return;
     try { await api("DELETE", `${base}/shares/${seg(state.me.user.id)}`); refreshRecents(); go("#/chat"); } catch (e) { toast(errorText(e), "error"); }
   };
+  const artsBtn = el("button", { type: "button", class: "btn sm", title: "This chat's artifacts", "aria-haspopup": "menu" });
+  const showArtsBtn = () => {
+    artsBtn.hidden = !artifacts.length;
+    artsBtn.replaceChildren(icon("layers"), el("span", { text: `Artifacts (${artifacts.length})` }));
+  };
+  artsBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    menu(artsBtn, [...artifacts].sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1))
+      .map((a) => ({ label: `${a.title} (${KIND_NAMES[a.kind] || a.kind})`, icon: "file", onclick: () => openArtifact(a.id, pane.latest(a.id, new Set(thread(messages, chat.current_leaf).path.map((m) => m.id)))) })));
+  });
   const moreBtn = el("button", { type: "button", class: "icon-btn", hidden: !canWrite() && !shared, title: "Chat options", "aria-label": "Chat options", "aria-haspopup": "menu" }, icon("more"));
   moreBtn.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -399,6 +419,13 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   })) : null;
 
   const toolNode = (p, m, isLast) => {
+    if (p.name === "create_artifact" || p.name === "update_artifact") {
+      if (p.status === "done" && p.artifact_id) return artifactCard(p, openArtifact);
+      const label = p.status === "running" ? (p.name === "create_artifact" ? "Writing an artifact" : "Changing an artifact")
+        : p.name === "create_artifact" ? "Couldn't save the artifact" : "Couldn't change the artifact";
+      return el("div", { class: `tool-line ${p.status}` }, icon("file"), el("span", { text: `${label}${p.content ? ` “${p.content}”` : ""}` }),
+        p.status === "error" && p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
+    }
     if (p.name === "web_fetch") {
       if (p.status === "blocked") {
         const allow = isLast && !streaming && !chat.running && canWrite() ? el("button", { type: "button", class: "btn sm primary", onclick: () => {
@@ -512,7 +539,14 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     }
     const body = el("div", { class: "answer" });
     for (const p of m.parts) {
-      if (p.type === "text") body.append(markdown(p.text));
+      if (p.type === "text" && m.status === "streaming" && p.text.includes("artifact")) {
+        // An artifact block still being written shows as a placeholder.
+        for (const x of splitFences(p.text)) {
+          body.append(x.text !== undefined ? markdown(x.text) : el("div", { class: "tool-line running" }, icon("file"),
+            el("span", { text: `Writing an artifact${x.artifact ? ` “${x.artifact}”` : ""}…` })));
+        }
+      } else if (p.type === "text") body.append(markdown(p.text));
+      else if (p.type === "artifact") body.append(artifactCard(p, openArtifact));
       else if (p.type === "thinking") {
         body.append(el("details", { class: "thinking" }, el("summary", { text: m.status === "streaming" && p === m.parts[m.parts.length - 1] ? "Thinking…" : "Thought process" }),
           el("div", { class: "thinking-text", text: p.text })));
@@ -549,6 +583,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     if (!path.length) items.push(emptyState("chat", "Start the conversation", "Send a message below."));
     list.replaceChildren(...items);
     box.setBusy(streaming || chat.running);
+    showArtsBtn();
     if (stick) scroller.scrollTop = scroller.scrollHeight;
   };
 
@@ -628,7 +663,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
       streaming = false;
       chat.running = false;
       if (alive) {
-        try { const d = await api("GET", base); chat = d.chat; messages = withApprovals(d); } catch (_) { /* keep local */ }
+        try { apply(await api("GET", base)); } catch (_) { /* keep local */ }
         draw();
         refreshRecents();
       }
@@ -641,19 +676,20 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     while (alive && chat.running && !streaming) {
       await new Promise((r) => setTimeout(r, 1500));
       if (!alive || streaming) return;
-      try { const d = await api("GET", base); chat = d.chat; messages = withApprovals(d); draw(); } catch (_) { return; }
+      try { apply(await api("GET", base)); draw(); } catch (_) { return; }
     }
   };
 
-  setMain(el("div", { class: "session chat-page" },
+  setMain(fill(pageNode,
     el("div", { class: "session-main" },
       el("header", { class: "session-head" }, leftToggle(), el("div", { class: "session-heading" }, projectEl, titleEl),
         el("div", { class: "page-actions" }, shared ? el("span", { class: "badge info", title: "Someone shared this chat with you. You can read it but not change it." },
           `Shared by ${(detail.owner && (detail.owner.name || detail.owner.email)) || "another user"} · read-only`) : null,
         canWrite() ? el("button", { type: "button", class: "btn sm", title: "Share read-only with other users", onclick: share }, icon("share"), el("span", { text: "Share" })) : null,
-        helpLink("chat"), moreBtn)),
+        artsBtn, helpLink("chat"), moreBtn)),
       scroller,
-      el("div", { class: "composer-wrap" }, canWrite() ? box.node : el("p", { class: "muted center", text: shared ? "Shared with you: you can read this chat but not write in it." : "Your role can read chats but not write in them." })))));
+      el("div", { class: "composer-wrap" }, canWrite() ? box.node : el("p", { class: "muted center", text: shared ? "Shared with you: you can read this chat but not write in it." : "Your role can read chats but not write in them." }))),
+    pane.node));
   // setMain ran the previous view's cleanup; register this one's now.
   state.cleanup.push(() => { alive = false; document.title = "Open Harness"; });
   document.getElementById("app").dataset.view = "chat";
@@ -664,6 +700,9 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     focused.scrollIntoView({ block: "center" });
     focused.classList.add("flash");
   }
+  // ?a= (from the artifacts page) opens that artifact.
+  const openId = q.get("a");
+  if (openId && artifacts.some((a) => a.id === openId)) openArtifact(openId);
   if (pending && pending.chatId === id) {
     const p = pending;
     pending = null;

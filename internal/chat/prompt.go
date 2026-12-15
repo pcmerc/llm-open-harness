@@ -33,6 +33,7 @@ type PromptInput struct {
 	Tools          bool                // the model can call tools
 	Search         string              // web search service, "" when search is off for this message
 	Skills         string              // the "## Skills" section, "" without skills
+	Artifacts      bool                // artifacts are on
 }
 
 // escapeTag keeps text from closing the tag it is wrapped in.
@@ -81,6 +82,21 @@ func SystemPrompt(in PromptInput) string {
 	}
 	if in.Skills != "" {
 		b.WriteString("\n\n" + strings.TrimSpace(in.Skills))
+	}
+	if in.Artifacts {
+		b.WriteString("\n\n## Artifacts\nArtifacts are documents, code files and diagrams shown beside the chat, where the user can read, edit, copy and download them, with every version kept. " +
+			"Make one for substantial content the user will reuse or change: a document or code over about 15 lines, an SVG image or a Mermaid diagram. Don't make one for short answers, explanations or snippets. " +
+			"Types: markdown (a document), code (a source file, with its language), svg (an SVG image; no scripts) and mermaid (a Mermaid diagram). " +
+			"The chat's current artifacts, with any edits the user made, come with the latest message in <artifacts>; change one by its id instead of writing a new one. " +
+			"Say briefly what you made or changed; don't repeat the artifact's content in your answer.")
+		if in.Tools {
+			b.WriteString(" Use " + ToolCreateArtifact + " to make one and " + ToolUpdateArtifact + " to change one (prefer small edits for small changes).")
+		} else {
+			b.WriteString(" To make one, write its whole content in a block fenced with four backticks, like this:\n" +
+				"````artifact type=\"markdown\" title=\"Trip plan\"\n# Trip plan\n…\n````\n" +
+				"For code add language=\"python\" (or another language). To change an artifact, write a new block with its id, e.g. ````artifact id=\"<id>\" title=\"Trip plan\"`, holding the whole new content. " +
+				"Only blocks written like this become artifacts.")
+		}
 	}
 	if in.Memories != nil {
 		if in.Tools {

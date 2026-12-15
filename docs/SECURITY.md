@@ -454,6 +454,28 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   The script must be a file of the skill, every argument is shell-quoted,
   runs are capped per answer and audited (`skill.script`). In coding
   sessions `run_skill_script` goes through the policy like `bash`.
+* **Artifacts** (`chat.artifacts`). Nothing a model writes as an artifact
+  runs. Markdown is built with DOM nodes like answers, code is text, and SVG
+  is shown only through `<img>` from a blob URL, where browsers run no
+  scripts and fetch nothing. Mermaid source is drawn by a vendored Mermaid
+  (pinned by version and SHA-256, checked by a test) inside
+  `/ui/frame/diagram.html`, served with the CSP `default-src 'none';
+  script-src 'self'; sandbox allow-scripts`: an opaque origin with no
+  cookies, storage, network or access to the page, framed only by the app
+  (`frame-ancestors 'self'`; the rest of the UI stays `DENY`). The page
+  accepts replies only from that frame's window, and Mermaid's SVG is again
+  shown only as an image. SVG is parsed strictly on save (one `<svg>` root,
+  no DOCTYPE, so no entity expansion), and downloads, library and project
+  copies and exports are cleaned by an allowlist that drops scripts, event
+  handlers, `foreignObject`, external `href`s and CSS that loads anything.
+  Downloads carry `Content-Disposition: attachment` and a sandbox CSP.
+  Titles and content are sealed at rest and re-encrypted on key rotation;
+  artifacts are deleted with their chat and on offboarding. Readers of a
+  shared chat see them read-only; edits and saves are owner-only and
+  audited (`chat.artifact.edit`, `chat.artifact.save`, never the content).
+  Only validation messages reach the model; database errors are logged.
+  Artifact content given back to the model is marked as data, not
+  instructions.
 * **Vision model** (`chat.vision`). When set, a vision model reads pictures
   and scanned PDF pages for chat models that can't take them, and its
   reading is stored sealed with the file. A cloud vision model never reads

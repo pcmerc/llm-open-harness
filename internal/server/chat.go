@@ -245,7 +245,11 @@ func (s *Server) chatDetail(ctx context.Context, c *store.Chat) (map[string]any,
 	for _, m := range msgs {
 		views = append(views, chat.MakeView(m, infos))
 	}
-	return map[string]any{"chat": c, "messages": views}, nil
+	arts, err := s.chatArtifacts(ctx, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"chat": c, "messages": views, "artifacts": arts}, nil
 }
 
 // decideChatApproval approves or denies an MCP tool call waiting in one of
@@ -1166,6 +1170,11 @@ func (s *Server) chatRoutes(a func(m, p string, perm auth.Permission, h http.Han
 		a("POST", "/v1/chats/{id}/leaf", auth.PermSessionReadOwn, s.setChatLeaf),
 		a("POST", "/v1/chats/{id}/stop", auth.PermSessionRunOwn, s.stopChat),
 		a("POST", "/v1/chats/{id}/approvals/{aid}", auth.PermSessionRunOwn, s.decideChatApproval),
+		a("GET", "/v1/chats/{id}/artifacts/{aid}/versions/{n}", auth.PermSessionReadOwn, s.getArtifactVersion),
+		a("GET", "/v1/chats/{id}/artifacts/{aid}/versions/{n}/download", auth.PermSessionReadOwn, s.downloadArtifactVersion),
+		a("POST", "/v1/chats/{id}/artifacts/{aid}/versions", auth.PermSessionRunOwn, s.editArtifact),
+		a("POST", "/v1/chats/{id}/artifacts/{aid}/save", auth.PermSessionCreate, s.saveArtifact),
+		a("GET", "/v1/artifacts", auth.PermSessionReadOwn, s.listArtifacts),
 		a("GET", "/v1/chats/{id}/shares", auth.PermSessionReadOwn, s.listChatShares),
 		a("POST", "/v1/chats/{id}/shares", auth.PermSessionRunOwn, s.addChatShare),
 		a("DELETE", "/v1/chats/{id}/shares/{user_id}", auth.PermSessionReadOwn, s.removeChatShare),

@@ -495,6 +495,38 @@ var migrations = []string{
 		owner {{ID}} NOT NULL,
 		expires_at {{BIG}} NOT NULL
 	)`,
+	// 21: chat artifacts. Each version is a row; title and content are
+	// sealed. message_id ties a version to the branch that made it.
+	`CREATE TABLE chat_artifacts (
+		id {{ID}} PRIMARY KEY,
+		chat_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		kind {{ID}} NOT NULL,
+		language {{ID}} NOT NULL,
+		title {{TEXT}} NOT NULL,
+		versions {{BIG}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX chat_artifacts_chat ON chat_artifacts(chat_id);
+	CREATE INDEX chat_artifacts_user ON chat_artifacts(user_id, updated_at);
+	CREATE TABLE chat_artifact_versions (
+		id {{ID}} PRIMARY KEY,
+		artifact_id {{ID}} NOT NULL,
+		chat_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		version {{BIG}} NOT NULL,
+		message_id {{ID}} NOT NULL,
+		source {{ID}} NOT NULL,
+		kind {{ID}} NOT NULL,
+		language {{ID}} NOT NULL,
+		title {{TEXT}} NOT NULL,
+		content {{TEXT}} NOT NULL,
+		size {{BIG}} NOT NULL,
+		created_at {{BIG}} NOT NULL
+	);
+	CREATE UNIQUE INDEX chat_artifact_versions_n ON chat_artifact_versions(artifact_id, version);
+	CREATE INDEX chat_artifact_versions_chat ON chat_artifact_versions(chat_id)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes
