@@ -41,7 +41,7 @@ var secretRules = []rule{
 	{label: "Slack token", keywords: []string{"xox"},
 		re: regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`)},
 	{label: "Slack webhook", keywords: []string{"hooks.slack.com"},
-		re: regexp.MustCompile(`https://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,}`)},
+		re: regexp.MustCompile(`\bhooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,}`)},
 	{label: "Stripe key", keywords: []string{"_live_", "_test_"},
 		re: regexp.MustCompile(`\b[sr]k_(?:live|test)_[A-Za-z0-9]{20,}`)},
 	{label: "Google API key", keywords: []string{"aiza"},

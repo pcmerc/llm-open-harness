@@ -15,6 +15,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -92,10 +93,12 @@ type Guard struct {
 	// once per user, kind of finding, value and action a day.
 	Audit func(userID, action string, detail map[string]any)
 
-	key   []byte // placeholder key
-	cache *lru[[]Finding]
-	seen  *lru[struct{}]
-	pdfs  *lru[string]
+	key []byte // placeholder key
+	// cacheKey keys the in-memory cache and audit digests (random per process).
+	cacheKey []byte
+	cache    *lru[[]Finding]
+	seen     *lru[struct{}]
+	pdfs     *lru[string]
 }
 
 // SetKey derives the placeholder key from a server secret, so placeholders
@@ -172,7 +175,10 @@ func compileExpr(p config.GuardPattern) (*regexp.Regexp, error) {
 // New builds the guard from the configuration.
 func New(c config.Guard) (*Guard, error) {
 	g := &Guard{RestoreInFiles: c.RestoreInFiles == nil || *c.RestoreInFiles,
-		cache: newLRU[[]Finding](4096), seen: newLRU[struct{}](20000), pdfs: newLRU[string](64), key: make([]byte, 32)}
+		cache: newLRU[[]Finding](4096), seen: newLRU[struct{}](20000), pdfs: newLRU[string](64), key: make([]byte, 32), cacheKey: make([]byte, 32)}
+	if _, err := rand.Read(g.cacheKey); err != nil {
+		return nil, fmt.Errorf("guard key: %w", err)
+	}
 	if _, err := rand.Read(g.key); err != nil {
 		return nil, err
 	}
@@ -312,8 +318,7 @@ func (p *Policy) Scan(text string) []Finding {
 	if !p.Active() || text == "" {
 		return nil
 	}
-	sum := sha256.Sum256([]byte(text))
-	key := p.key + "\x00" + string(sum[:])
+	key := p.key + "\x00" + p.g.digest([]byte(text))
 	if f, ok := p.g.cache.get(key); ok {
 		return f
 	}
@@ -592,13 +597,26 @@ func article(label string) string {
 	return "a " + label
 }
 
+// digest is a keyed hash of parts (each length-prefixed), used for the
+// in-memory cache and audit keys: without this process's random key, a
+// cache key can't be matched to the text it stands for.
+func (g *Guard) digest(parts ...[]byte) string {
+	mac := hmac.New(sha256.New, g.cacheKey)
+	var n [8]byte
+	for _, p := range parts {
+		binary.BigEndian.PutUint64(n[:], uint64(len(p)))
+		mac.Write(n[:])
+		mac.Write(p)
+	}
+	return string(mac.Sum(nil))
+}
+
 // audit records a finding once per user, label, value and action.
 func (g *Guard) audit(userID, surface string, f Finding, value string) {
 	if g.Audit == nil {
 		return
 	}
-	sum := sha256.Sum256([]byte(userID + "\x00" + f.Label + "\x00" + string(f.Action) + "\x00" + value))
-	key := string(sum[:])
+	key := g.digest([]byte(userID), []byte(f.Label), []byte(f.Action), []byte(value))
 	if _, ok := g.seen.get(key); ok {
 		return
 	}

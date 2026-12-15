@@ -2,7 +2,6 @@ package guard
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"sync"
 	"time"
@@ -172,8 +171,7 @@ func (g *Guard) pdfText(ctx context.Context, b llm.ContentBlock) (string, bool) 
 	if llm.MediaKind(b.MediaType) != llm.MediaPDF || len(b.MediaData) == 0 {
 		return "", false
 	}
-	sum := sha256.Sum256(b.MediaData)
-	key := string(sum[:])
+	key := g.digest(b.MediaData)
 	if t, ok := g.pdfs.get(key); ok {
 		return t, t != ""
 	}

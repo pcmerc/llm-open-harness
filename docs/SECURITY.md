@@ -312,8 +312,8 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   without passing it: Chat and Code, subagents, scheduled runs, compaction
   summaries, the vision describer and indexing. Callers can't skip it.
 * Detection uses RE2 regular expressions (linear time, no backtracking) with
-  keyword prefilters and a cache keyed by the policy and a SHA-256 of the
-  text. Administrator patterns are limited in number, length and keywords,
+  keyword prefilters and an in-memory cache keyed by the policy and an
+  HMAC of the text under a random per-process key. Administrator patterns are limited in number, length and keywords,
   and a regex that matches empty text is refused at startup.
 * Masked values become `[secret <id>: <label>]` / `[masked <id>: <name>]`,
   where `<id>` is a truncated HMAC-SHA256 of the value with a key derived
@@ -334,7 +334,7 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   category; if overrides can't be read, the server's policy applies.
   Embeddings always use the server's policy.
 * The audit log records `guard.mask`, `guard.warn`, `guard.block` (once per
-  user, value and action, keyed by a hash), `guard.refused` and `team.guard`,
+  user, value and action, keyed by that HMAC), `guard.refused` and `team.guard`,
   with labels and counts only, never the value.
 * Limits: pictures can't be checked, model reasoning is passed back
   unchanged (providers require it), and stored conversations keep what users

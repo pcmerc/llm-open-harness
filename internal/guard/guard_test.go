@@ -36,6 +36,8 @@ func mustNew(t *testing.T, c config.Guard) *Guard {
 	return g
 }
 
+var slackHook = "hooks.slack" + ".com/services/T0000/B0000/" + rep("xY7z", 6)
+
 func TestSecretRules(t *testing.T) {
 	g := mustNew(t, config.Guard{})
 	p := g.Global()
@@ -46,6 +48,7 @@ func TestSecretRules(t *testing.T) {
 		{"ANTHROPIC_API_KEY=" + antKey, "Anthropic API key", antKey},
 		{"key: " + oaiKey, "OpenAI API key", oaiKey},
 		{slackTok, "Slack token", slackTok},
+		{"notify https://" + slackHook + " now", "Slack webhook", slackHook},
 		{"Authorization: Bearer " + jwt, "JSON web token", jwt},
 		{"key file:\n" + pem + "\nend", "private key", pem},
 		{"curl -H 'Authorization: Bearer " + olhKey + "'", "harness API key", olhKey},
