@@ -361,6 +361,44 @@ func (s *Store) CreateChatAttachment(ctx context.Context, a *ChatAttachment) err
 	return err
 }
 
+// AddGeneratedChatAttachment stores a file a model made (a generated
+// image) as an attachment of answer m, which must exist, and lists it in
+// m.Attachments. Like uploads, its name and bytes are sealed and it goes
+// with the chat when the chat is deleted.
+func (s *Store) AddGeneratedChatAttachment(ctx context.Context, m *ChatMessage, a *ChatAttachment) error {
+	a.ID = NewID()
+	a.CreatedAt = time.Now().UTC()
+	a.Size = int64(len(a.Data))
+	a.ChatID, a.MessageID = m.ChatID, m.ID
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var att string
+	if err := tx.QueryRowContext(ctx, s.rebind(`SELECT attachments FROM chat_messages WHERE id=? AND chat_id=?`), m.ID, m.ChatID).Scan(&att); err != nil {
+		return notFound(err)
+	}
+	var ids []string
+	_ = json.Unmarshal([]byte(att), &ids)
+	ids = append(ids, a.ID)
+	buf, _ := json.Marshal(ids)
+	if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO chat_attachments (id, user_id, chat_id, message_id, name, media_type, size, data, extracted, pages, text_source, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`),
+		a.ID, a.UserID, a.ChatID, a.MessageID, s.sealCol("chat_attachments", "name", a.ID, a.Name), a.MediaType, a.Size,
+		s.sealCol("chat_attachments", "data", a.ID, base64.StdEncoding.EncodeToString(a.Data)),
+		s.sealCol("chat_attachments", "extracted", a.ID, a.Text), a.Pages, a.TextSource, ms(a.CreatedAt)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`UPDATE chat_messages SET attachments=? WHERE id=?`), string(buf), m.ID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	m.Attachments = ids
+	return nil
+}
+
 // SetChatAttachmentText stores text read from an attachment after upload
 // (a vision model's reading).
 func (s *Store) SetChatAttachmentText(ctx context.Context, id, text, source string, pages int) error {

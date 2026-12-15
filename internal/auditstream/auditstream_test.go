@@ -326,7 +326,14 @@ func TestStreamerDelivers(t *testing.T) {
 			t.Fatalf("delivered %v", seqs)
 		}
 	}
-	cs, _ := st.AuditCursors(ctx)
+	// The receiver sees a batch before the streamer saves its cursor after
+	// the response, so wait for the cursor to catch up.
+	var cs []store.AuditCursor
+	for deadline = time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if cs, _ = st.AuditCursors(ctx); len(cs) == 1 && cs[0].Delivered == 8 {
+			break
+		}
+	}
 	if cs[0].Delivered != 8 || cs[0].Failures != 0 || cs[0].LastError != "" {
 		t.Fatalf("cursor: %+v", cs[0])
 	}

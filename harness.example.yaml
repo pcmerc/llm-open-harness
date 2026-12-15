@@ -179,6 +179,26 @@ models:
 #     price: {input: 0.6}
 #   browser_recognition: false     # opt-in; most browsers send audio to their maker
 
+# Image generation in Chat: a generate_image tool for models that call tools
+# and an Image button for every model. Pictures are stored with the chat.
+# images:
+#   provider: openai               # a providers[] entry: openai or a local preset, bedrock or vertex
+#   model: gpt-image-1             # dall-e-3, amazon.nova-canvas-v1:0, stability.sd3-5-large-v1:0, imagen-4.0-generate-001
+#   # Or a self-hosted server instead of provider:
+#   # type: sdwebui                # or comfyui (with workflow:)
+#   # base_url: http://127.0.0.1:7860
+#   # api_key_env: SD_WEBUI_AUTH   # user:password for --api-auth, else a Bearer token
+#   # workflow: /etc/harness/comfy-workflow.json   # ComfyUI "Save (API)" with {{prompt}}
+#   # steps: 30                    # sdwebui sampling steps
+#   sizes: [1024x1024, 1536x1024, 1024x1536]   # the first is the default
+#   max_images: 1                  # per request, at most 4
+#   max_prompt_chars: 4000
+#   max_bytes: 20971520            # per picture
+#   allowed_roles: []              # empty = every role that can write messages
+#   cloud_for_local: false         # may a cloud image model take prompts from local-model chats?
+#   timeout: 2m
+#   price: {input: 5, output: 40}  # per million tokens; 1,000 output tokens per picture when none are reported
+
 # Sensitive-data guard: what is kept from models (every model, cloud or
 # local). Secrets are masked by default; teams can override in Admin -> Teams.
 guard:

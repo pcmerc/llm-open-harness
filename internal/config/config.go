@@ -79,6 +79,8 @@ type Config struct {
 	Backup Backup `yaml:"backup"`
 	// Voice is speech input and read-aloud.
 	Voice Voice `yaml:"voice"`
+	// Images is image generation in Chat.
+	Images Images `yaml:"images"`
 }
 
 // Guard is the sensitive-data policy. Teams can override its actions.
@@ -922,6 +924,7 @@ func (c *Config) applyDefaults() {
 	}
 	c.defaultStreams()
 	c.defaultVoice()
+	c.defaultImages()
 	if c.Usage.Currency == "" {
 		c.Usage.Currency = "USD"
 	}
@@ -1166,6 +1169,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateVoice(); err != nil {
+		return err
+	}
+	if err := c.validateImages(); err != nil {
 		return err
 	}
 	if err := c.validateEmbeddings(); err != nil {

@@ -126,6 +126,7 @@ func (s *Server) Handler() http.Handler {
 	s.setupGuard()
 	s.setupBudgets()
 	s.setupVoice()
+	s.setupImages()
 	if s.Cfg.Git.Enabled && s.Runner.Repo == nil {
 		s.Runner.Repo = s.prepareRepo
 	}
