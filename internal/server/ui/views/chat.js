@@ -6,7 +6,7 @@
 // with markdown() from lib.js, which builds every node with el().
 "use strict";
 
-import { el, fill, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, menu, relTime, fmtSize, markdown, extLink,
+import { el, fill, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, menu, sendChecked, maskedNotice, DECLINED, relTime, fmtSize, markdown, extLink,
   copyText, streamPost, emptyState, effortName, debounce } from "../lib.js";
 import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref } from "../shell.js";
 import { shareDialog } from "./session.js";
@@ -613,9 +613,13 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     box.setBusy(true);
     let ok = true;
     try {
-      await streamPost(path, body, (ev, data) => {
+      // Content the server's sensitive-data guard warns about is sent only
+      // if the user confirms; blocked content is refused with the reason.
+      const sent = await sendChecked((extra) => streamPost(path, { ...body, ...extra }, (ev, data) => {
         if (!alive) return;
-        if (ev === "user") {
+        if (ev === "guard") {
+          maskedNotice(data.masked);
+        } else if (ev === "user") {
           messages.push(data);
           chat.current_leaf = data.id;
           draw();
@@ -655,7 +659,8 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
           ok = false;
           toast(data.error || "The answer failed", "error");
         }
-      });
+      }));
+      if (sent === DECLINED) ok = false;
     } catch (e) {
       ok = false;
       toast(errorText(e), "error");
@@ -706,7 +711,9 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   if (pending && pending.chatId === id) {
     const p = pending;
     pending = null;
-    send(`${base}/messages`, p.body);
+    // If the message wasn't taken (refused, or not confirmed), give the
+    // text back rather than lose it.
+    send(`${base}/messages`, p.body).then((ok) => { if (!ok && alive && !messages.length && canWrite()) box.setText(p.body.text); });
   } else if (chat.running) {
     follow();
   }

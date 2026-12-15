@@ -39,6 +39,10 @@ type Emit func(event string, data any)
 
 // Runner writes answers.
 type Runner struct {
+	// Scope, when set, attaches the user's sensitive-data scope to an
+	// answer's context, so every model request for it is checked under
+	// the user's policy.
+	Scope   func(ctx context.Context, user *store.User, where string) context.Context
 	Store   *store.Store
 	Cfg     config.Chat
 	Budget  int // tokens per user per day, 0 = no limit
@@ -153,6 +157,9 @@ func (t *turnState) contentLocked() string {
 // returns the finished message; an error before the message exists (busy
 // chat, budget) is returned as is.
 func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.ChatMessage, error) {
+	if r.Scope != nil {
+		ctx = r.Scope(ctx, req.User, "chat")
+	}
 	var emitMu sync.Mutex
 	send := func(ev string, data any) {
 		emitMu.Lock()

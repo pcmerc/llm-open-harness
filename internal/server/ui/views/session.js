@@ -3,7 +3,7 @@
 // (the agent's plan). Only one panel shows at a time.
 "use strict";
 
-import { el, fill, icon, api, seg, effortName, relTime, fmtSize, fmtNum, pretty, richText, toast, errorText, modal, confirmDialog,
+import { el, fill, icon, api, seg, sendChecked, maskedNotice, DECLINED, effortName, relTime, fmtSize, fmtNum, pretty, richText, toast, errorText, modal, confirmDialog,
   menu, badge, form, field, debounce, csrfToken, APIError, extLink } from "../lib.js";
 import { state, route, setMain, go, leftToggle, togglePanel, setPref, refreshRecents, helpLink } from "../shell.js";
 import { pickPrompt } from "./new.js";
@@ -452,7 +452,9 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     forceQueue = false;
     if (queueIt) {
       if (paths.length) { toast("Files can't be attached to a queued message; send it when the run ends", "error"); return; }
-      const r = await api("POST", `${base}/queue`, { text, web_search: search });
+      const r = await sendChecked((x) => api("POST", `${base}/queue`, { text, web_search: search, ...x }));
+      if (r === DECLINED) return;
+      maskedNotice(r.guard && r.guard.masked);
       input.value = "";
       autosize();
       if (!r.started) toast("Queued");
@@ -466,8 +468,12 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     // run_finished arrive on the stream) before the POST returns.
     const prev = sess.status;
     setStatus("running");
-    try { await api("POST", `${base}/messages`, { text, attachments: paths, web_search: search }); }
-    catch (e) { mineBox.remove(); localEcho = null; setStatus(prev); throw e; }
+    const undo = () => { mineBox.remove(); localEcho = null; setStatus(prev); };
+    let r;
+    try { r = await sendChecked((x) => api("POST", `${base}/messages`, { text, attachments: paths, web_search: search, ...x })); }
+    catch (e) { undo(); throw e; }
+    if (r === DECLINED) { undo(); return; }
+    maskedNotice(r && r.guard && r.guard.masked);
     input.value = "";
     autosize();
     attached.splice(0);

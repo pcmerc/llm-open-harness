@@ -4,6 +4,9 @@
 import { el, icon, api, seg, fmtTime, relTime, form, field, toast, errorText, confirmDialog, badge, tabs, emptyState, fmtNum, modal } from "../lib.js";
 import { state, route, setMain, page, go, loadPrefs, refreshRecents, renderSidebar, isAdmin, canCreate, helpLink } from "../shell.js";
 
+// What the sensitive-data guard does with what it finds.
+const GUARD_ACTIONS = { off: "Off", warn: "Ask first", mask: "Mask", block: "Block" };
+
 route(/^#\/login$/, async () => {
   const providers = el("div", { class: "sso" });
   const key = el("input", { id: "key", name: "key", type: "password", autocomplete: "off", required: true, placeholder: "olh_k_…" });
@@ -126,13 +129,26 @@ route(/^#\/data$/, async () => {
   if (r.chat_days) kept.push(`Chats you haven't used for ${r.chat_days} days are deleted automatically.`);
   if (r.session_days) kept.push(`Coding sessions you haven't used for ${r.session_days} days are deleted automatically, with their workspace files.`);
   if (!kept.length) kept.push("This server doesn't delete your chats or sessions automatically.");
+  const guardCard = el("div", { class: "card", hidden: true }, el("div", { class: "title-row" }, el("h2", { text: "Sensitive data" }), helpLink("sensitive-data")));
   setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Your data" }), helpLink("your-data")), null,
     el("div", { class: "card" }, el("h2", { text: "Download your data" }),
       el("p", { text: "One zip file with your chats (with their files), coding-session transcripts, projects, memories, library, skills, settings and token usage, as JSON and Markdown. Workspace files aren't included: download them from each session." }),
       el("p", { class: "muted sm", text: "You can download once every few minutes. Large libraries take a while." }),
       el("div", { class: "row-actions" }, el("a", { class: "btn primary", href: "/v1/me/export", download: "" }, icon("download"), el("span", { text: "Download my data" })))),
     el("div", { class: "card" }, el("h2", { text: "How long your data is kept" }), ...kept.map((t) => el("p", { text: t })),
-      el("p", { class: "muted sm", text: "When an administrator deletes your account, it is disabled at once and your data is deleted after a grace period, unless they restore it." }))));
+      el("p", { class: "muted sm", text: "When an administrator deletes your account, it is disabled at once and your data is deleted after a grace period, unless they restore it." })),
+    guardCard));
+  // What is kept from models: the sensitive-data policy that applies to you.
+  api("GET", "/v1/me/guard").then((g) => {
+    const rows = [["Secrets (keys, tokens, passwords)", g.secrets], ...g.patterns.map((p) => [p.name, p.action])];
+    guardCard.hidden = false;
+    guardCard.append(
+      el("p", { text: "Before anything you send, upload or save reaches a model (cloud or local), this server checks it. Masked items are replaced by a placeholder such as “[secret 1a2b3c4d: GitHub token]”; blocked ones are refused; with “Ask first” you choose whether to send." }),
+      el("table", { class: "table" }, el("tbody", {}, rows.map(([what, a]) => el("tr", {}, el("td", { text: what }), el("td", { text: GUARD_ACTIONS[a] || a }))))),
+      el("p", { class: "muted sm", text: g.restore_in_files
+        ? "In coding sessions, files the agent writes get the real values back, inside the sandbox only. Pictures can't be checked."
+        : "Placeholders stay as they are in files the agent writes. Pictures can't be checked." }));
+  }).catch(() => {});
 });
 
 // ---------- admin ----------
@@ -224,7 +240,34 @@ route(/^#\/admin$/, async (_, q) => {
             await load();
           } }))));
       }
+      // Sensitive data: this team's override of the server's guard policy.
+      const guardBox = el("div", {});
+      async function loadGuard() {
+        let d;
+        try { d = await api("GET", `/v1/admin/teams/${seg(t.id)}/guard`); } catch (e) {
+          guardBox.replaceChildren(el("p", { class: "muted sm", text: e.status === 404 ? "The sensitive-data guard isn't set up on this server." : errorText(e) }));
+          return;
+        }
+        const pick = (name, label, server, cur) => {
+          const s = el("select", { name, "aria-label": label },
+            el("option", { value: "", text: `Server default (${GUARD_ACTIONS[server] || server})` }),
+            ...Object.entries(GUARD_ACTIONS).map(([v, n]) => el("option", { value: v, text: n })));
+          s.value = cur || "";
+          return field(label, s);
+        };
+        guardBox.replaceChildren(form({}, async (f) => {
+          const body = { secrets: f.elements.g_secrets.value, patterns: {} };
+          d.server.patterns.forEach((p, i) => { const v = f.elements[`g_p${i}`].value; if (v) body.patterns[p.name] = v; });
+          await api("PUT", `/v1/admin/teams/${seg(t.id)}/guard`, body);
+          toast("Sensitive-data settings saved");
+        },
+        el("p", { class: "muted sm", text: "What happens when text sent to a model holds secrets or matches your patterns, for this team's members. Someone in several teams gets the strictest of their teams' settings." }),
+        el("div", { class: "grid-2" }, pick("g_secrets", "Secrets (keys, tokens, passwords)", d.server.secrets, d.override.secrets),
+          ...d.server.patterns.map((p, i) => pick(`g_p${i}`, p.name, p.action, (d.override.patterns || {})[p.name]))),
+        el("div", { class: "actions" }, el("button", { type: "submit", class: "btn", text: "Save" }))));
+      }
       loadMembers();
+      loadGuard();
       return el("div", {},
         form({}, async (f) => {
           const group = f.elements.group.value.trim();
@@ -239,7 +282,8 @@ route(/^#\/admin$/, async (_, q) => {
         field("SSO group", el("input", { name: "group", maxlength: 256, value: t.sso_group || "", placeholder: "Optional: the group name or id your identity provider sends" }),
           "With a group, members come from sign-ins and can't be edited here."),
         el("div", { class: "actions" }, el("button", { type: "submit", class: "btn", text: "Save" }))),
-        el("div", { class: "label sm", text: "Members" }), addBox, members);
+        el("div", { class: "label sm", text: "Members" }), addBox, members,
+        el("div", { class: "label sm" }, el("span", { text: "Sensitive data " }), helpLink("guard", true)), guardBox);
     }, { wide: true });
     async function load() {
       const ts = await api("GET", "/v1/admin/teams");

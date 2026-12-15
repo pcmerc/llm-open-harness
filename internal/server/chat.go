@@ -20,6 +20,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/chat"
 	"github.com/pcmerc/llm-open-harness/internal/docs"
+	"github.com/pcmerc/llm-open-harness/internal/guard"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/store"
@@ -367,6 +368,9 @@ type chatMessageInput struct {
 	Model       string   `json:"model"`
 	Effort      string   `json:"effort"`
 	WebSearch   bool     `json:"web_search"`
+	// AllowSensitive sends text the sensitive-data policy warns about,
+	// after the user was asked.
+	AllowSensitive bool `json:"allow_sensitive"`
 }
 
 // postChatMessage adds a user message (a new one, or an edit: a sibling
@@ -411,6 +415,7 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	seen := map[string]bool{}
+	checks := []guardText{{"message", in.Text}}
 	for _, id := range in.Attachments {
 		if seen[id] {
 			writeErr(w, 400, "duplicate attachment")
@@ -422,6 +427,7 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "attachment not found or already sent")
 			return
 		}
+		checks = append(checks, guardText{"file “" + a.Name + "”", a.Text})
 		// Text read from a file works with every model; otherwise the
 		// model has to take the file itself.
 		// Pictures and scanned PDFs may be read by the vision model.
@@ -433,6 +439,10 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, msg)
 			return
 		}
+	}
+	masked, ok := s.guardCheck(w, r, user.ID, in.AllowSensitive, true, checks...)
+	if !ok {
+		return
 	}
 	n, err := s.Store.CountChatMessages(r.Context(), c.ID)
 	if err != nil {
@@ -461,7 +471,7 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, true)
+	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, true, masked)
 }
 
 // searchName is the web search service's name, "" when search is off.
@@ -540,13 +550,13 @@ func (s *Server) regenerateChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, false)
+	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, false, nil)
 }
 
 // streamAnswer writes the answer as server-sent events. Generation goes on
 // if the client goes away; the answer is saved as it streams, and another
 // page can load it with GET /v1/chats/{id}.
-func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.Chat, parent *store.ChatMessage, model registry.Model, effort string, search, sendUser bool) {
+func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.Chat, parent *store.ChatMessage, model registry.Model, effort string, search, sendUser bool, masked []guard.Summary) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, 500, "streaming unsupported")
@@ -582,6 +592,10 @@ func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.C
 			infos[a.ID] = attachmentInfo(a)
 		}
 		emit("user", chat.MakeView(parent, infos))
+	}
+	if len(masked) > 0 {
+		// What the sensitive-data policy masks in the new message.
+		emit("guard", map[string]any{"masked": masked})
 	}
 	emit("chat", c)
 
@@ -753,6 +767,11 @@ func (s *Server) uploadChatAttachment(w http.ResponseWriter, r *http.Request) {
 		} else {
 			a.Pages = res.Pages // a scan: pages without text, for a vision model to read
 		}
+	}
+	// Blocked content is refused now; masked and warned content is
+	// reported when the message is sent.
+	if _, ok := s.guardCheck(w, r, a.UserID, false, false, guardText{"file", a.Text}); !ok {
+		return
 	}
 	if err := s.Store.CreateChatAttachment(r.Context(), a); err != nil {
 		s.internal(w, r, err)
@@ -977,6 +996,9 @@ func (s *Server) uploadChatProjectFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := &store.ChatProjectFile{ProjectID: p.ID, UserID: p.UserID, Name: name, Content: string(data)}
+	if _, ok := s.guardCheck(w, r, p.UserID, false, false, guardText{"file", f.Content}); !ok {
+		return
+	}
 	if err := s.Store.CreateChatProjectFile(r.Context(), f); err != nil {
 		s.internal(w, r, err)
 		return
@@ -1097,6 +1119,9 @@ func (s *Server) createChatMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := principal(r).User.ID
+	if _, ok := s.guardCheck(w, r, uid, false, false, guardText{"memory", content}); !ok {
+		return
+	}
 	if n, err := s.Store.CountChatMemories(r.Context(), uid); err != nil {
 		s.internal(w, r, err)
 		return
@@ -1120,6 +1145,9 @@ func (s *Server) updateChatMemory(w http.ResponseWriter, r *http.Request) {
 	}
 	content, ok := s.memoryText(w, in)
 	if !ok {
+		return
+	}
+	if _, ok := s.guardCheck(w, r, principal(r).User.ID, false, false, guardText{"memory", content}); !ok {
 		return
 	}
 	if err := s.Store.UpdateChatMemory(r.Context(), principal(r).User.ID, r.PathValue("id"), content); err != nil {

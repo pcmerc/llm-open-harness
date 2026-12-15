@@ -30,6 +30,19 @@ type scheduleInput struct {
 	SessionID  *string `json:"session_id"`
 	OnApproval *string `json:"on_approval"`
 	Enabled    *bool   `json:"enabled"`
+	// AllowSensitive keeps a prompt the sensitive-data policy warns
+	// about: scheduled runs can't ask, so it is asked when saved.
+	AllowSensitive bool `json:"allow_sensitive"`
+}
+
+// checkSchedulePrompt applies the owner's sensitive-data policy to a new
+// or changed prompt.
+func (s *Server) checkSchedulePrompt(w http.ResponseWriter, r *http.Request, ownerID string, in scheduleInput) bool {
+	if in.Prompt == nil {
+		return true
+	}
+	_, ok := s.guardCheck(w, r, ownerID, in.AllowSensitive, true, guardText{"prompt", *in.Prompt})
+	return ok
 }
 
 // applySchedule validates in against the schedule's owner and copies it.
@@ -143,6 +156,9 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
+	if !s.checkSchedulePrompt(w, r, p.User.ID, in) {
+		return
+	}
 	if err := s.Store.CreateSchedule(r.Context(), x); err != nil {
 		s.internal(w, r, err)
 		return
@@ -167,6 +183,9 @@ func (s *Server) updateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := s.applySchedule(r, owner, x, in); msg != "" {
 		writeErr(w, 400, msg)
+		return
+	}
+	if !s.checkSchedulePrompt(w, r, owner.ID, in) {
 		return
 	}
 	if err := s.Store.UpdateSchedule(r.Context(), x); err != nil {

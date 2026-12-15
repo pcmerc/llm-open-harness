@@ -306,6 +306,41 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * The CLI stores its token at `~/.config/llm-open-harness/credentials.json`
   with mode `0600`, and refuses non-HTTPS servers except on localhost.
 
+### Sensitive-data guard
+* Every model provider and the embedding model are wrapped by the guard
+  (`internal/guard`), outermost, so nothing reaches a model, cloud or local,
+  without passing it: Chat and Code, subagents, scheduled runs, compaction
+  summaries, the vision describer and indexing. Callers can't skip it.
+* Detection uses RE2 regular expressions (linear time, no backtracking) with
+  keyword prefilters and a cache keyed by the policy and a SHA-256 of the
+  text. Administrator patterns are limited in number, length and keywords,
+  and a regex that matches empty text is refused at startup.
+* Masked values become `[secret <id>: <label>]` / `[masked <id>: <name>]`,
+  where `<id>` is a truncated HMAC-SHA256 of the value with a key derived
+  from the token pepper (domain-separated). Placeholders are stable across
+  requests, runs and replicas, and reveal nothing about the value. Each run
+  keeps its own in-memory map from placeholder to value; it is never stored.
+* With `guard.restore_in_files` (default on), placeholders in `write_file`
+  and `edit_file` inputs are replaced by the real values just before the
+  tool runs in the sandbox. Shell, network, MCP, Git and every other tool get
+  the placeholder. A model with `bash` can read such a file back and send it
+  on wherever the sandbox network allows: turn the option off, or keep
+  `sandbox.network: none` / a narrow `proxy` allowlist, where that matters.
+* Blocked text typed by a user, uploads, project files and memories are
+  refused (422) before they are stored; blocked content arriving any other
+  way (tool output, web pages, files) is withheld from the model with a note.
+  `allow_sensitive` only lets through content set to `warn`, never `block`.
+* Team overrides: the strictest of a user's overriding teams wins per
+  category; if overrides can't be read, the server's policy applies.
+  Embeddings always use the server's policy.
+* The audit log records `guard.mask`, `guard.warn`, `guard.block` (once per
+  user, value and action, keyed by a hash), `guard.refused` and `team.guard`,
+  with labels and counts only, never the value.
+* Limits: pictures can't be checked, model reasoning is passed back
+  unchanged (providers require it), and stored conversations keep what users
+  wrote (use `encryption.key_env`). Detection is pattern-based: it misses
+  secrets in unusual formats and can mask harmless look-alikes.
+
 ### Encryption at rest
 * Set `encryption.key_env` to encrypt user data in the database, library
   files and the change-tracking baselines on disk with AES-256-GCM. Generate
@@ -816,7 +851,8 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 Logins (including failures), API key create and revoke, session
 create/update/run/queue/cancel/delete/share/unshare, changes marked reviewed, workspace uploads
 and downloads, approval decisions, policy denials, project, library and
-schedule changes, scheduled runs, sandbox network access, MCP servers that
+schedule changes, scheduled runs, sandbox network access, sensitive data
+masked, withheld or refused (never the value), MCP servers that
 connect late, re-encryption runs, notification settings, test emails,
 user changes, SCIM provisioning, deletions, purges, data exports and retention clean-ups all go to `audit_log` with
 actor, target, IP and timestamp. The full list is in the admin help.

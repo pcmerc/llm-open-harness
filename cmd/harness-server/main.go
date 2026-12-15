@@ -180,6 +180,11 @@ func run(cfgPath string, args []string) error {
 		added := addMCP(ts)
 		_ = st.Audit(context.WithoutCancel(ctx), "", "mcp.server_connected", server, "", map[string]any{"tools": added})
 	})
+	// Placeholders for masked values stay the same across restarts and
+	// replicas: their key comes from the token pepper.
+	if g := models.Guard(); g != nil {
+		g.SetKey(pepper)
+	}
 	host, _ := os.Hostname()
 	runner := &agent.Runner{
 		Store: st, Models: models, Tools: toolReg,

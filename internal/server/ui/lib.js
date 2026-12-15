@@ -132,7 +132,7 @@ export function csrfToken() {
 }
 
 export class APIError extends Error {
-  constructor(status, msg) { super(msg); this.status = status; }
+  constructor(status, msg, data) { super(msg); this.status = status; this.data = data || null; }
 }
 
 let onUnauthorized = () => {};
@@ -161,7 +161,7 @@ export async function api(method, path, body, opts = {}) {
   try { data = await res.json(); } catch (_) { /* non-JSON */ }
   if (!res.ok) {
     if (res.status === 401 && !opts.quiet401) onUnauthorized();
-    throw new APIError(res.status, (data && data.error) || res.statusText);
+    throw new APIError(res.status, (data && data.error) || res.statusText, data);
   }
   return data;
 }
@@ -427,7 +427,7 @@ export async function streamPost(path, body, on) {
     let data = null;
     try { data = await res.json(); } catch (_) { /* non-JSON */ }
     if (res.status === 401) onUnauthorized();
-    throw new APIError(res.status, (data && data.error) || res.statusText);
+    throw new APIError(res.status, (data && data.error) || res.statusText, data);
   }
   const reader = res.body.getReader();
   const dec = new TextDecoder();
@@ -489,6 +489,38 @@ export function confirmDialog(title, message, okLabel = "Confirm", danger = fals
     el("div", { class: "actions" },
       el("button", { type: "button", class: "btn ghost", text: "Cancel", onclick: () => close(false) }),
       el("button", { type: "button", class: `btn ${danger ? "danger" : "primary"}`, text: okLabel, autofocus: true, onclick: () => close(true) }))));
+}
+
+// ---------- sensitive-data guard ----------
+
+// sensitiveWarning returns what the server's sensitive-data guard found
+// when e refuses content the user may still choose to send (action
+// "warn"), and null for any other error, a block included.
+export function sensitiveWarning(e) {
+  const g = e instanceof APIError && e.status === 422 && e.data && e.data.guard;
+  return g && g.action === "warn" ? g : null;
+}
+
+// sendChecked calls send({}) and, when the guard warns about the content,
+// asks the user and calls send({allow_sensitive: true}). It resolves to
+// send's result, or to DECLINED when the user chose not to send.
+export const DECLINED = Symbol("declined");
+export async function sendChecked(send) {
+  try {
+    return await send({});
+  } catch (e) {
+    if (!sensitiveWarning(e)) throw e;
+    if (!await confirmDialog("Send sensitive content?", e.message, "Send anyway")) return DECLINED;
+    return send({ allow_sensitive: true });
+  }
+}
+
+// maskedNotice tells the user what was replaced by placeholders before
+// their text reached the model.
+export function maskedNotice(masked) {
+  if (!masked || !masked.length) return;
+  const what = masked.map((m) => (m.count > 1 ? `${m.label} (${m.count})` : m.label)).join(", ");
+  toast(`Hidden from the model: ${what}. It sees a placeholder instead.`);
 }
 
 // form builds a <form> whose submit runs fn(form) with busy/error handling.

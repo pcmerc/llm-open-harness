@@ -20,6 +20,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Sandbox** | Each command runs in a fresh, isolated environment: a **Docker** container, a **Kubernetes** pod, or a **Firecracker** microVM. No network, read-only rootfs, all capabilities dropped, non-root, resource-limited. gVisor is optional. |
 | **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, per-tool output caps, and older tool output sent as a short preview the model can read back in full (`read_tool_output`) to save input tokens. |
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, and model access by role. |
+| **Sensitive-data guard** | On by default for every model, cloud or local: secrets (cloud and API keys, tokens, private keys, JWTs, passwords) and your own patterns (regex or keywords) are found in everything sent to a model and masked with placeholders, refused, or sent after the user confirms, per category, with per-team overrides. In coding sessions, files the agent writes can get the real values back inside the sandbox. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
 | **Attachments and web search in Code** | Files attached with the paper clip are saved in the workspace and given to the agent with the message: a document's text (PDF, Office, OpenDocument, RTF, EPUB, email, text), pictures for models that see them, or a vision model's description for those that don't. With `agent.web_search: true` the agent gets a `web_search` tool for messages sent with **Search** on (off by default, since queries leave the server even when the sandbox has no network). |
 | **Usage and metrics** | Tokens are counted per user, day, model and Chat/Code. **Admin → Usage** (and `harness usage`) shows them by user, model, day or source, with CSV export and estimated costs from per-model prices. Optional Prometheus metrics (requests, latency, model tokens, tool calls, runs, rate limiting, email) on a separate address, with no user data in them. |
@@ -296,6 +297,40 @@ access. Projects can narrow the list or turn network access off. Setup:
 * **Firecracker:** nothing to set up: VMs reach the proxy over vsock and the
   server opens no proxy port (`listen` and `proxy_address` are ignored).
   Rebuild the rootfs with the current `fc-agent`.
+
+## Sensitive-data guard
+
+Every request to a model, cloud or local, passes through a guard that looks
+for secrets (AWS, Azure, Google, GitHub, GitLab, Slack, Stripe, OpenAI,
+Anthropic and other keys and tokens, private keys, JWTs, passwords in URLs
+and in `password=`-style assignments) and for your own patterns:
+
+```yaml
+guard:
+  secrets: mask              # off | warn | mask | block (default mask)
+  restore_in_files: true     # give write_file/edit_file the real values, in the sandbox only
+  patterns:
+    - name: Project codenames
+      keywords: [Falcon, Bluebird]
+      action: block
+    - name: Customer ids
+      regex: 'CUST-\d{6}'    # RE2
+      action: mask
+```
+
+* **mask**: the model sees `[secret 1a2b3c4d: GitHub token]`; the user is told.
+* **warn**: the user is asked before typed text or uploads are sent
+  (`allow_sensitive: true` in the API).
+* **block**: messages, uploads and memories are refused before they are
+  stored; anything else (tool output, web pages, files the agent reads) is
+  withheld from the model with a note.
+
+It covers messages, files and PDFs, tool output and tool calls, memories,
+instructions and the system prompt in Chat and Code (subagents and scheduled
+runs too), plus text sent to the embedding model. Pictures can't be checked.
+Administrators override any category per team (**Admin → Teams → Manage**);
+users see their policy under **Your data**. Stored chats and sessions keep
+what people wrote: the guard decides what models see.
 
 ## Encryption at rest
 

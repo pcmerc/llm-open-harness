@@ -187,3 +187,59 @@ func TestTeams(t *testing.T) {
 		})
 	}
 }
+
+func TestTeamGuard(t *testing.T) {
+	for driver, dsn := range dialects(t) {
+		t.Run(driver, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := Open(ctx, driver, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			u := &User{Email: NewID() + "@example.com", Role: "operator"}
+			if err := s.CreateUser(ctx, u); err != nil {
+				t.Fatal(err)
+			}
+			a, b := &Team{Name: "A " + NewID()[:6]}, &Team{Name: "B " + NewID()[:6]}
+			for _, tm := range []*Team{a, b} {
+				if err := s.CreateTeam(ctx, tm); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.AddTeamMember(ctx, tm.ID, u.ID, TeamSourceManual); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.GetTeamGuard(ctx, a.ID); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("no override: %v", err)
+			}
+			if err := s.SetTeamGuard(ctx, NewID(), `{}`, u.ID); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("unknown team: %v", err)
+			}
+			if err := s.SetTeamGuard(ctx, a.ID, `{"secrets":"warn"}`, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetTeamGuard(ctx, a.ID, `{"secrets":"block"}`, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetTeamGuard(ctx, b.ID, `{"secrets":"off"}`, u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if g, err := s.GetTeamGuard(ctx, a.ID); err != nil || g.Policy != `{"secrets":"block"}` || g.UpdatedBy != u.ID {
+				t.Fatalf("get: %+v %v", g, err)
+			}
+			if ps, err := s.UserTeamGuards(ctx, u.ID); err != nil || len(ps) != 2 {
+				t.Fatalf("user overrides: %v %v", ps, err)
+			}
+			if err := s.SetTeamGuard(ctx, b.ID, "", u.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DeleteTeam(ctx, a.ID); err != nil {
+				t.Fatal(err)
+			}
+			if ps, err := s.UserTeamGuards(ctx, u.ID); err != nil || len(ps) != 0 {
+				t.Fatalf("after delete: %v %v", ps, err)
+			}
+		})
+	}
+}

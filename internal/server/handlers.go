@@ -413,6 +413,9 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		// Attachments are workspace paths.
 		Attachments []string `json:"attachments"`
 		WebSearch   bool     `json:"web_search"`
+		// AllowSensitive sends text the sensitive-data policy warns
+		// about, after the user was asked.
+		AllowSensitive bool `json:"allow_sensitive"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -451,6 +454,17 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		opts.Attachments, opts.AttachedPaths = blocks, names
 	}
+	// The run uses the owner's policy.
+	checks := []guardText{{"message", in.Text}}
+	for _, b := range opts.Attachments {
+		if b.Type == llm.BlockText {
+			checks = append(checks, guardText{"attached file", b.Text})
+		}
+	}
+	masked, ok := s.guardCheck(w, r, owner.ID, in.AllowSensitive, true, checks...)
+	if !ok {
+		return
+	}
 	if err := s.launchRun(sess, owner, in.Text, opts); err != nil {
 		switch {
 		case errors.Is(err, errTooManyRuns):
@@ -465,7 +479,11 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "session.run", sess.ID, map[string]any{"chars": len(in.Text), "attachments": len(opts.Attachments), "web_search": opts.WebSearch})
-	writeJSON(w, 202, map[string]string{"status": "accepted", "events": "/v1/sessions/" + sess.ID + "/events"})
+	out := map[string]any{"status": "accepted", "events": "/v1/sessions/" + sess.ID + "/events"}
+	if len(masked) > 0 {
+		out["guard"] = map[string]any{"masked": masked}
+	}
+	writeJSON(w, 202, out)
 }
 
 var (

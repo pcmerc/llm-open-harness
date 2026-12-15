@@ -1,7 +1,7 @@
 // Scheduled: run a prompt on a cron schedule, unattended.
 "use strict";
 
-import { el, icon, api, seg, relTime, fmtTime, form, field, toast, errorText, modal, confirmDialog, emptyState, badge } from "../lib.js";
+import { el, icon, api, seg, relTime, fmtTime, form, field, toast, errorText, modal, confirmDialog, emptyState, badge, sendChecked, DECLINED } from "../lib.js";
 import { route, setMain, page, go, canCreate, helpLink } from "../shell.js";
 import { pickPrompt } from "./new.js";
 
@@ -60,7 +60,8 @@ async function scheduleDialog(x, ctx) {
     const body = { name: name.value, prompt: prompt.value, cron: cron.value.trim(), timezone: tz.value.trim() || "UTC",
       on_approval: onApproval.value, enabled: enabled.checked,
       session_id: target.value === "session" ? session.value : "", project_id: target.value === "new" ? project.value : "", model: target.value === "new" ? model.value : "" };
-    close(x ? await api("PATCH", `/v1/schedules/${seg(x.id)}`, body) : await api("POST", "/v1/schedules", body));
+    const r = await sendChecked((extra) => (x ? api("PATCH", `/v1/schedules/${seg(x.id)}`, { ...body, ...extra }) : api("POST", "/v1/schedules", { ...body, ...extra })));
+    if (r !== DECLINED) close(r);
   },
   field("Name", name),
   el("div", { class: "field" }, el("div", { class: "label-row" }, el("label", { text: "Prompt" }),

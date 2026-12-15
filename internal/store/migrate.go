@@ -527,6 +527,14 @@ var migrations = []string{
 	);
 	CREATE UNIQUE INDEX chat_artifact_versions_n ON chat_artifact_versions(artifact_id, version);
 	CREATE INDEX chat_artifact_versions_chat ON chat_artifact_versions(chat_id)`,
+	// 22: sensitive-data guard overrides. A team may change the server's
+	// actions (guard.*) for its members; policy is a JSON object.
+	`CREATE TABLE team_guard (
+		team_id {{ID}} PRIMARY KEY REFERENCES teams(id) ON DELETE CASCADE,
+		policy {{TEXT}} NOT NULL,
+		updated_by {{ID}} NOT NULL DEFAULT '',
+		updated_at {{BIG}} NOT NULL
+	)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

@@ -218,14 +218,19 @@ func (s *Server) enqueueMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Text      string `json:"text"`
-		WebSearch bool   `json:"web_search"`
+		Text           string `json:"text"`
+		WebSearch      bool   `json:"web_search"`
+		AllowSensitive bool   `json:"allow_sensitive"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	if strings.TrimSpace(in.Text) == "" || len(in.Text) > 200_000 || !utf8.ValidString(in.Text) {
 		writeErr(w, 400, "text must be non-empty valid UTF-8 up to 200k bytes")
+		return
+	}
+	masked, ok := s.guardCheck(w, r, sess.UserID, in.AllowSensitive, true, guardText{"message", in.Text})
+	if !ok {
 		return
 	}
 	q := &store.QueuedMessage{SessionID: sess.ID, UserID: principal(r).User.ID, Text: in.Text, WebSearch: in.WebSearch && s.Runner.Search != nil}
@@ -240,7 +245,11 @@ func (s *Server) enqueueMessage(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, "session.queue", sess.ID, map[string]any{"chars": len(in.Text)})
 	s.queueChanged(r.Context(), sess.ID)
 	started := s.drainQueue(sess.ID) == nil
-	writeJSON(w, 201, map[string]any{"queued": q, "started": started})
+	out := map[string]any{"queued": q, "started": started}
+	if len(masked) > 0 {
+		out["guard"] = map[string]any{"masked": masked}
+	}
+	writeJSON(w, 201, out)
 }
 
 func (s *Server) deleteQueued(w http.ResponseWriter, r *http.Request) {
