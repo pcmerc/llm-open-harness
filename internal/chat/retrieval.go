@@ -100,24 +100,37 @@ func projectFits(files []*store.ChatProjectFile, room int) bool {
 	return total <= room/2
 }
 
-// projectIndex is the passages of a project's files, ranked per question.
+// projectIndex is the passages of a project's files (and, for research,
+// of the chat's files), ranked per question.
 type projectIndex struct {
 	rt       *retriever
-	files    []*store.ChatProjectFile
+	docs     []indexDoc
 	passages []docs.Passage
 	// order is each passage's position, to show picks in reading order.
 	order map[string]int
 }
 
+// indexDoc is one file of an index: its semantic item (for similarities)
+// and how many passages it has.
+type indexDoc struct {
+	item semantic.Item
+	n    int
+}
+
 func newProjectIndex(rt *retriever, files []*store.ChatProjectFile) *projectIndex {
-	p := &projectIndex{rt: rt, files: files, order: map[string]int{}}
+	p := &projectIndex{rt: rt, order: map[string]int{}}
 	for _, f := range files {
-		for _, ps := range docs.Chunk(f.ID, f.Name, f.Content, false) {
-			p.order[ps.DocID+"\x00"+ps.Text] = len(p.passages)
-			p.passages = append(p.passages, ps)
-		}
+		p.add(semantic.ProjectFileItem(f), docs.Chunk(f.ID, f.Name, f.Content, false))
 	}
 	return p
+}
+
+func (p *projectIndex) add(it semantic.Item, ps []docs.Passage) {
+	for _, x := range ps {
+		p.order[x.DocID+"\x00"+x.Text] = len(p.passages)
+		p.passages = append(p.passages, x)
+	}
+	p.docs = append(p.docs, indexDoc{item: it, n: len(ps)})
 }
 
 // rank orders the passages for a question, best first.
@@ -125,10 +138,9 @@ func (p *projectIndex) rank(ctx context.Context, question string) []docs.Passage
 	var sims []float32
 	if q := p.rt.query(ctx, question); q != nil {
 		sims = make([]float32, 0, len(p.passages))
-		for _, f := range p.files {
-			fs := p.rt.similarities(ctx, q, semantic.ProjectFileItem(f))
-			n := len(docs.Chunk(f.ID, f.Name, f.Content, false))
-			for i := 0; i < n; i++ {
+		for _, d := range p.docs {
+			fs := p.rt.similarities(ctx, q, d.item)
+			for i := 0; i < d.n; i++ {
 				if i < len(fs) {
 					sims = append(sims, fs[i])
 				} else {

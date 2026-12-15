@@ -37,6 +37,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Search by meaning** | Optional embeddings from any provider (OpenAI-compatible and local servers, Ollama, Bedrock Titan/Cohere, Vertex): long Chat documents and project files are cut to the passages that match by words and meaning, models with tool calling can search project files, and Search adds **Related by meaning**. Vectors are kept in the database, sealed with the encryption key; content of chats on local models stays with local embedding models; access by role. |
 | **Voice** | Dictate messages in Chat and Code, have answers read aloud, and talk hands-free in Chat. Speech-to-text and text-to-speech through any OpenAI-compatible audio API (OpenAI, LocalAI, vLLM, Speaches, Kokoro); otherwise opt-in browser recognition and on-device voices. Recordings are never stored; local models' conversations stay off cloud audio models unless allowed. |
 | **Image generation** | Chat makes pictures with a `generate_image` tool for tool-calling models and an **Image** button for every model. Backends: the OpenAI Images API (OpenAI and compatible local servers), Stable Diffusion WebUI, ComfyUI (your own workflow), Amazon Bedrock (Titan Image, Nova Canvas, Stability) and Vertex AI Imagen. Pictures are checked, stored sealed with the chat and counted in budgets. |
+| **Deep research** | Optional: the **Research** button has the model draft a plan (questions and web searches) that the user edits and starts; the server then searches, reads many pages and the chat's files, has the model take notes and write a report with checked, numbered citations, saved as an artifact. Works with every model, local ones without tools too. |
 | **Code execution in Chat** | Optional: models run Python on the chat's files in the sandbox, with no network, to calculate, analyse spreadsheets and make charts and files. Tool-calling models get a `run_code` tool; the **Analyze** button lets every model (local ones without tools too) run the Python blocks it writes. Files runs save are kept sealed with the chat; runs can need the user's approval. |
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
@@ -744,6 +745,41 @@ chat:
   hashes (`sandbox/analysis/`). Runs are audited as `chat.code.run`, never
   with their code or output.
 
+## Deep research
+
+With `chat.research.enabled` (and `chat.web_search` set up), Chat gets a
+**Research** button with three depths. The chat's model drafts a research
+plan: a few questions, each with web searches. The user edits it and presses
+**Start research**; the server then runs the searches, reads the top pages
+and the chat's and project's files, has the model take notes on each source,
+asks it for follow-up searches between rounds, and has it write a report
+with numbered citations. The report is saved as a Markdown artifact (so it
+downloads as Word or PDF) and the answer is its summary.
+
+```yaml
+chat:
+  web_search: {provider: searxng, url: https://search.example.com}
+  research:
+    enabled: true
+    parallel: 3                     # pages read and noted at once
+    quick:    {rounds: 1, searches: 4,  pages: 6,  timeout: 5m}
+    standard: {rounds: 2, searches: 10, pages: 15, timeout: 10m}
+    deep:     {rounds: 3, searches: 20, pages: 30, timeout: 20m}
+```
+
+- **Any model**: the server drives every step with plain completions, so
+  models without tool calling research as well as the others.
+- **Checked output**: pages and files are untrusted data and the model gets
+  no tools; citations of sources that weren't read are removed, links to
+  anything else are unlinked and the list of sources is written by the
+  server.
+- **Searches leave the server as written**: a plan whose searches the
+  sensitive-data policy flags is refused, and flagged follow-up searches
+  aren't run. Every search and page read is audited, and each run as
+  `chat.research`.
+- **Cost**: one model call per source read, per extra round and for the
+  report; budgets and the guard apply as to any answer.
+
 ## Reasoning effort
 
 List the levels a model accepts under `efforts` and users get an **Effort**
@@ -886,6 +922,8 @@ GET  /v1/models · /v1/me · /v1/apikeys · /v1/admin/{users,audit}
 POST /v1/admin/audit/verify · GET /v1/admin/audit/streams · GET|POST /v1/admin/backups
 POST /v1/voice/transcriptions?model=  (raw audio) → {text} · POST /v1/voice/speech {text, model} → audio
 POST /v1/chats/{id}/messages {text, image: true, image_size?, image_count?}   pictures from the image model
+POST /v1/chats/{id}/messages {text, research: "standard"}   Research: answers with a plan to edit
+POST /v1/chats/{id}/research {message_id, depth, plan}  start a research plan (streamed)
 POST /v1/chats/{id}/messages {text, analyze: true}   Analyze: the model runs Python on the chat's files
 ```
 
