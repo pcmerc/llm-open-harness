@@ -38,6 +38,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Voice** | Dictate messages in Chat and Code, have answers read aloud, and talk hands-free in Chat. Speech-to-text and text-to-speech through any OpenAI-compatible audio API (OpenAI, LocalAI, vLLM, Speaches, Kokoro); otherwise opt-in browser recognition and on-device voices. Recordings are never stored; local models' conversations stay off cloud audio models unless allowed. |
 | **Image generation** | Chat makes pictures with a `generate_image` tool for tool-calling models and an **Image** button for every model. Backends: the OpenAI Images API (OpenAI and compatible local servers), Stable Diffusion WebUI, ComfyUI (your own workflow), Amazon Bedrock (Titan Image, Nova Canvas, Stability) and Vertex AI Imagen. Pictures are checked, stored sealed with the chat and counted in budgets. |
 | **Deep research** | Optional: the **Research** button has the model draft a plan (questions and web searches) that the user edits and starts; the server then searches, reads many pages and the chat's files, has the model take notes and write a report with checked, numbered citations, saved as an artifact. Works with every model, local ones without tools too. |
+| **Assistants** | Reusable chat setups: instructions, knowledge files (text and documents: PDF, Word, Excel, PowerPoint and more), conversation starters, a suggested or fixed model, which modes start on or are hidden, and which MCP tools and skills they get. Shared with co-editors and teams, or with the whole organization after an administrator approves the exact version. Works with every model, cloud or local. |
 | **Code execution in Chat** | Optional: models run Python on the chat's files in the sandbox, with no network, to calculate, analyse spreadsheets and make charts and files. Tool-calling models get a `run_code` tool; the **Analyze** button lets every model (local ones without tools too) run the Python blocks it writes. Files runs save are kept sealed with the chat; runs can need the user's approval. |
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
@@ -780,6 +781,41 @@ chat:
 - **Cost**: one model call per source read, per extra round and for the
   report; budgets and the guard apply as to any answer.
 
+## Assistants
+
+Assistants (on by default with Chat; `chat.assistants.disabled` turns them
+off) let people package a chat setup they repeat: instructions, knowledge
+files, up to six conversation starters, a suggested model or one it always
+uses, which of Search, Analyze, Image and Research start on, off or are not
+offered, and which MCP tools and skills it may use. **Make assistant** on a
+chat project copies its instructions and files.
+
+```yaml
+chat:
+  assistants:
+    create_roles: [admin, operator]   # empty = every role that can start chats
+    max_per_user: 50
+    max_files: 20
+    max_total_bytes: 4194304          # text of an assistant's knowledge files
+    max_editors: 10
+```
+
+- **Sharing**: the owner adds co-editors by email and shares with teams
+  they are in. Sharing with the whole organization needs an administrator's
+  approval (**Admin → Assistants**), and so does every later change, which
+  waits as a draft while everyone keeps the approved version. Approval names
+  a hash of the exact settings and files reviewed, so nothing changed after
+  the administrator looked can go live.
+- **Privacy**: private and team assistants are invisible to administrators.
+  Users of an assistant read its instructions and file names; file contents
+  are only for editors and reviewing administrators. Everything is sealed at
+  rest and checked by the sensitive-data guard when saved.
+- **Enforced on every answer**: hidden modes, the fixed model, the tool and
+  skill lists, and access (a chat whose assistant is no longer shared with
+  its owner is refused; a deleted assistant leaves a plain chat).
+- **Usage**: owners and co-editors see counts of chats, people and messages,
+  never content.
+
 ## Reasoning effort
 
 List the levels a model accepts under `efforts` and users get an **Effort**
@@ -925,6 +961,8 @@ POST /v1/chats/{id}/messages {text, image: true, image_size?, image_count?}   pi
 POST /v1/chats/{id}/messages {text, research: "standard"}   Research: answers with a plan to edit
 POST /v1/chats/{id}/research {message_id, depth, plan}  start a research plan (streamed)
 POST /v1/chats/{id}/messages {text, analyze: true}   Analyze: the model runs Python on the chat's files
+GET|POST /v1/chat/assistants · GET|PATCH|DELETE /v1/chat/assistants/{id} · POST /v1/chats {assistant_id}
+POST /v1/chat/assistants/{id}/publish · POST /v1/admin/assistants/{id}/approve {hash}
 ```
 
 Every route is described in the in-app admin help (**Admin help → HTTP API**).

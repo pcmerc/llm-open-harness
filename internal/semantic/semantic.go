@@ -265,6 +265,24 @@ func ProjectFileItem(f *store.ChatProjectFile) Item {
 		Chunks: passageTexts(Passages(f.ID, f.Name, f.Content, false))}
 }
 
+// AssistantFileItem is the item for an assistant's knowledge file. local:
+// the assistant is locked to a local model, so its files stay with local
+// embedding models.
+func AssistantFileItem(f *store.AssistantFile, local bool) Item {
+	return Item{Kind: store.EmbedAssistantFile, ID: f.ID, UserID: f.UserID, Text: f.Content,
+		Chunks: passageTexts(Passages(f.ID, f.Name, f.Content, false)), Local: local}
+}
+
+// AssistantLocal reports whether an assistant's files count as local
+// content: it is locked to a local model.
+func (s *Service) AssistantLocal(a *store.Assistant) bool {
+	sp := a.Spec
+	if a.Draft != nil && a.Draft.ModelLocked {
+		sp = *a.Draft
+	}
+	return sp.ModelLocked && sp.Model != "" && s.local(sp.Model)
+}
+
 // searchItem builds the Search page item for one chat, session, project or
 // library item: its title and text, cut to a few passages.
 func (s *Service) searchItem(ctx context.Context, kind, id string) (Item, error) {

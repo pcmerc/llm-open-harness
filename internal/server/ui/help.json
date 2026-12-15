@@ -603,6 +603,74 @@
     },
     {
      "p": "Click **Share** on your project and pick a team you're in. Its members see the project under **Shared with your teams** on the Chat projects page and can read its name, description, instructions and knowledge files. They can't change it, add files, start chats in it or see your chats. Remove the team in the same dialog to stop sharing."
+    },
+    {
+     "p": "**Make assistant** turns a project into an assistant you can share with teams or the organization: see **Assistants**."
+    }
+   ]
+  },
+  {
+   "id": "chat-assistants",
+   "title": "Assistants",
+   "blocks": [
+    {
+     "p": "An assistant starts chats with set instructions, knowledge files, a model and modes, so a task you repeat (reviewing contracts, answering HR questions, writing in a house style) starts the same way every time. Open **Assistants** in the Chat sidebar. Assistants work with every model, cloud or local."
+    },
+    {
+     "table": {
+      "head": [
+       "Part",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "Instructions",
+        "Added to the system prompt of every chat with the assistant, after the server's own rules. Everyone who can use the assistant can read them, so never put passwords or keys in them."
+       ],
+       [
+        "Knowledge files",
+        "Text files and documents (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, email, web pages) whose text is given to the model in every chat, like a project's files: whole when short, else the passages that best match each message. People who use the assistant see the files' names, not their contents. Limits: the server's number of files and total size of text per assistant."
+       ],
+       [
+        "Conversation starters",
+        "Up to six prompts shown as buttons on a new chat with the assistant."
+       ],
+       [
+        "Model",
+        "A suggested model that new chats start with (users can pick another), or **Always use this model**, which fixes it: the model picker is locked and the server answers with that model whatever is asked. People whose role can't use a fixed model can't chat with the assistant."
+       ],
+       [
+        "Modes",
+        "For **Web search**, **Analyze**, **Image** and **Research**: the user's choice, on or off at the start, or **Not offered** (the button is hidden and the server refuses it)."
+       ],
+       [
+        "MCP tools and skills",
+        "All the tools and skills the user may use, or only the ones you pick. Users still approve tool calls as usual, and only ever get tools and skills they may use themselves."
+       ]
+      ]
+     }
+    },
+    {
+     "h": "Starting a chat"
+    },
+    {
+     "p": "Click **New chat** on an assistant's page, or pick it with the **Assistant** menu under the box on a new chat. The chat shows the assistant's name above its title. A chat keeps its assistant: to use another, start a new chat. If the assistant is deleted the chat goes on as a plain chat; if it stops being shared with you, the chat can't be continued (you can still read it)."
+    },
+    {
+     "h": "Making and sharing assistants"
+    },
+    {
+     "p": "Click **New assistant**, or **Make assistant** on a chat project, which copies its name, description, instructions and knowledge files (the project stays as it is). Your administrator may limit which roles can make assistants. **Share** on your assistant offers:"
+    },
+    {
+     "ul": [
+      "**Teams…**: people in the teams you add can start chats with it and read its instructions and file names. They can't change it.",
+      "**Co-editors…**: people you add by email change its instructions, settings and knowledge files and read the files. Only you share it, publish it, add co-editors or delete it; a co-editor can leave with **Stop co-editing**.",
+      "**Share with the organization…**: asks an administrator to make it available to everyone. They read it first and approve or reject it, with a note. Once it is shared with the organization, every change (by you or a co-editor) waits for approval as a draft while everyone keeps the approved version; **Discard changes** drops the draft. **Stop sharing with the organization** takes it back (changes waiting apply at once, since they no longer need approval)."
+     ]
+    },
+    {
+     "p": "Owners and co-editors see how much an assistant is used: chats, people, messages in the last 30 days and when it was last used. Never what was said."
     }
    ]
   },
@@ -1110,7 +1178,7 @@
    "title": "Your data",
    "blocks": [
     {
-     "p": "Open **Your data** from the account menu to download everything you own in one zip file: your account and settings, chats with their files and artifacts (every version; as JSON and Markdown), chat projects, memories, coding-session transcripts, projects, schedules, library, your own skills, your token usage and which Git hosts you connected (never the tokens). `harness export` does the same."
+     "p": "Open **Your data** from the account menu to download everything you own in one zip file: your account and settings, chats with their files and artifacts (every version; as JSON and Markdown), chat projects, assistants you own with their knowledge files, memories, coding-session transcripts, projects, schedules, library, your own skills, your token usage and which Git hosts you connected (never the tokens). `harness export` does the same."
     },
     {
      "p": "Workspace files aren't included: download them from each session's Files panel. Chats, sessions and skills that other people shared with you aren't included either. You can download once every few minutes."
@@ -1494,6 +1562,10 @@
         "Create teams, add or remove members, or link a team to an SSO group so its members come from sign-ins (or from SCIM). People share chats, sessions and chat projects read-only with their teams; you give skills to teams."
        ],
        [
+        "Assistants",
+        "Assistants waiting for your approval to be shared with the organization, and those shared with it: read, approve, reject or stop sharing. See Assistants."
+       ],
+       [
         "Audit log",
         "Security-relevant actions with actor, target, IP and details, numbered in a tamper-evident chain. **Check integrity** recomputes the chain; **Audit streams** shows where entries are sent, how far each stream has delivered and its last problem. Filter by action."
        ],
@@ -1853,6 +1925,33 @@
       "**Searches leave the server**: the plan's searches, which the user approves, and the follow-up searches the model asks for are sent to the search service as written, not through the guard's masking. A plan whose searches contain anything the user's sensitive-data policy flags is refused, and follow-up searches it flags are not run. Follow-up searches are made from the web notes only, not from the chat's files.",
       "**Time**: the depth's `timeout` bounds a run (it replaces `chat.run_timeout` for it); `max_steps` bounds the questions in a plan.",
       "Each run is audited as `chat.research` (depth, whether it finished, searches, pages, sources and duration), never the question, the notes or the report."
+     ]
+    }
+   ]
+  },
+  {
+   "id": "assistants-admin",
+   "title": "Assistants",
+   "blocks": [
+    {
+     "p": "Assistants are on by default while Chat is: users make reusable chat setups (instructions, knowledge files, a suggested or fixed model, starters, modes, MCP tools and skills) and share them with co-editors and teams. Sharing one with the whole organization needs your approval."
+    },
+    {
+     "code": "chat:\n  assistants:\n    disabled: false\n    create_roles: [admin, operator]   # empty = every role that can start chats\n    max_per_user: 50\n    max_files: 20\n    max_total_bytes: 4194304          # text of an assistant's knowledge files\n    max_editors: 10"
+    },
+    {
+     "h": "Approving assistants"
+    },
+    {
+     "p": "**Admin → Assistants** lists the assistants waiting for approval and those shared with the organization. Open one to read what would go live: its instructions, settings and every knowledge file (opening it is audited as `assistant.review_view`). **Approve** makes exactly that version live: if the owner or a co-editor changed anything after you opened it, approval is refused and you have to look again. **Reject…** sends a note back to the owner. **Stop sharing with the organization** takes a published assistant away from everyone who doesn't reach it another way; changes waiting for approval are dropped."
+    },
+    {
+     "ul": [
+      "Private and team assistants never appear here: administrators can't read them through the API either.",
+      "An assistant's instructions are shown to everyone who may use it; its knowledge files' contents only to its owner, co-editors and reviewing administrators. Instructions, drafts, notes and files are encrypted at rest like other chat data.",
+      "Instructions and knowledge files go through the sensitive-data guard when they are saved. Knowledge files are framed as untrusted data in prompts, and an assistant's instructions are placed after the server's rules, which win when they conflict.",
+      "Hidden modes, the fixed model and the tool and skill lists are enforced by the server on every answer, and access is checked again on every answer: a chat whose assistant is no longer shared with its owner is refused.",
+      "When a user is deleted, the assistants they shared with the organization pass to the administrator who deleted them; their other assistants are deleted, and chats that used them go on as plain chats."
      ]
     }
    ]
@@ -2574,6 +2673,30 @@
        [
         "chat.projects.max_total_bytes",
         "Text across one Chat project's knowledge files. Default 2 MiB. Files that don't fit in half the model's room for documents are given as the passages that match each message, and tool-capable models get `search_project_files`."
+       ],
+       [
+        "chat.assistants.disabled",
+        "Turn off chat assistants. Chats that had one go on as plain chats. Default false."
+       ],
+       [
+        "chat.assistants.create_roles",
+        "Roles that may make, edit and share assistants; empty = every role that can start chats. Everyone who can chat may use the assistants shared with them."
+       ],
+       [
+        "chat.assistants.max_per_user",
+        "Assistants one person owns (1-1000). Default 50."
+       ],
+       [
+        "chat.assistants.max_files",
+        "Knowledge files per assistant (1-200). Default 20."
+       ],
+       [
+        "chat.assistants.max_total_bytes",
+        "Total text of an assistant's knowledge files (1 KiB-64 MiB). Default 4 MiB. Documents are read to text, so an upload may be larger (up to `chat.attachments.max_bytes`)."
+       ],
+       [
+        "chat.assistants.max_editors",
+        "Co-editors per assistant (1-100). Default 10."
        ],
        [
         "chat.vision.model",
@@ -3807,7 +3930,7 @@
      "p": "**Admin → Users → Delete** (or `harness user-delete ID`) disables the account, revokes its API keys and sign-in sessions, and stops its running sessions and chats at once. After the grace period (`retention.deletion_grace_days`, default 30) the server erases the user's chats, attachments, chat projects, memories, coding sessions with their workspaces, projects, schedules, library, skills, preferences, queued email and usage records, then the account itself. Until then **Restore** (or `harness user-restore ID`) cancels it and enables the account again; its keys stay revoked, so the user signs in again."
     },
     {
-     "p": "Skills the user shared with everyone are kept and pass to the admin who deleted them (if that admin's account still exists; otherwise they are deleted too). Shares other people had of the user's chats and sessions go with them. The audit log keeps its entries, which name the user by id."
+     "p": "Skills the user shared with everyone are kept and pass to the admin who deleted them (if that admin's account still exists; otherwise they are deleted too), and so do assistants they shared with the organization; their other assistants are deleted, and chats that used them go on as plain chats. Shares other people had of the user's chats and sessions go with them. The audit log keeps its entries, which name the user by id."
     },
     {
      "h": "Retention"
@@ -3906,7 +4029,8 @@
       "Voice recordings are held in memory for one request and never stored or logged; the microphone is only allowed for the UI's own pages while voice input is on, and never in the sandboxed frame. Text read aloud by a server voice model passes the sensitive-data policy first; device read-aloud uses on-device voices only.",
       "Image generation keeps only PNG, JPEG or WebP pictures checked from their bytes and within the size limits, never fetches image links or follows redirects, passes prompts through the sensitive-data policy, and stores pictures sealed with the chat. Provider responses are never shown or logged, and a cloud image model isn't used for chats with a local model unless allowed.",
       "Code execution in Chat runs only in a sandbox (local mode only with `chat.code.allow_unsandboxed`), always with no network, on a copy of the chat's files in a workspace deleted after the run; the code goes in a file, never on a command line. Files a run saves are read without following links, stay inside the workspace, are capped in number and size and stored sealed; only checked PNG, JPEG or WebP is shown as a picture. Runs are audited without their code or output.",
-      "Deep research reads only `http(s)` search results on public addresses, frames pages and files as untrusted data, gives the model no tools, removes citations of sources it didn't read and links to anything else, and writes the list of sources itself. Searches go to the search service as written: plans whose searches the sensitive-data policy flags are refused and flagged follow-up searches aren't run."
+      "Deep research reads only `http(s)` search results on public addresses, frames pages and files as untrusted data, gives the model no tools, removes citations of sources it didn't read and links to anything else, and writes the list of sources itself. Searches go to the search service as written: plans whose searches the sensitive-data policy flags are refused and flagged follow-up searches aren't run.",
+      "Chat assistants: private and team assistants are visible only to their owner, co-editors and teams (not to administrators). Sharing one with the organization, and every later change to it, needs an administrator's approval of the exact version (a hash of its settings and files). Knowledge file contents are shown only to editors and reviewing administrators. Hidden modes, a fixed model, tool and skill lists and access are enforced by the server on every answer."
      ]
     }
    ]
@@ -3972,6 +4096,7 @@
       "`chat.image.generate` (the image model was asked for pictures, by the generate_image tool or the Image button: backend, model, size, number of pictures and whether it worked; never the prompt or the pictures)",
       "`chat.code.run` (Python ran for a chat, by the run_code tool or Analyze: exit code, whether it timed out, duration, files kept and code size; never the code, its output or the files)",
       "`chat.research` (a research run ended: depth, whether it finished, searches, pages, sources and duration; never the question, notes or report)",
+      "`assistant.create`, `assistant.update` (`draft`: whether it waits for approval; `file`: added or removed), `assistant.delete`, `assistant.draft_discard`, `assistant.editor_add`, `assistant.editor_remove`, `assistant.publish_request`, `assistant.publish_withdraw`, `assistant.unpublish` (`by_admin` when an administrator took it down), `assistant.review_view` (an administrator opened it for review), `assistant.approve` (with the hash of the version approved), `assistant.reject`; never instructions or file contents",
       "`chat.memory.save`, `chat.memory.update`, `chat.memory.delete`, `chat.memory.clear` (`by`: user or model), `chat.memory.settings` (a user turned their memory on or off)",
       "`chat.artifact.edit` (the chat's owner saved an edited version of an artifact: the chat, version and size, never the content), `chat.artifact.save` (an artifact version was copied to the library or a chat project: the target, the format when not the source, and the new item's id)",
       "`chat_project.create`, `chat_project.update`, `chat_project.delete`",
@@ -4032,7 +4157,7 @@
        ],
        [
         "GET /v1/me",
-        "Current user, auth method, token usage today, which features are on (chat, skills, skill_scripts, skills_github), `voice` (`transcription`, `speech`, `browser_recognition`, `transcription_cloud`, `speech_cloud`, `transcription_not_for_local`, `speech_not_for_local`, `max_seconds`, `speech_max_chars`; null when voice is disabled) and `retention` (`chat_days`, `session_days`)."
+        "Current user, auth method, token usage today, which features are on (chat, skills, skill_scripts, skills_github, assistants), `voice` (`transcription`, `speech`, `browser_recognition`, `transcription_cloud`, `speech_cloud`, `transcription_not_for_local`, `speech_not_for_local`, `max_seconds`, `speech_max_chars`; null when voice is disabled) and `retention` (`chat_days`, `session_days`)."
        ],
        [
         "GET /v1/me/prefs",
@@ -4048,7 +4173,7 @@
        ],
        [
         "GET /v1/me/export",
-        "Download everything the caller owns as a zip: account and settings, chats (JSON and Markdown, with their files), chat projects, memories, coding sessions (full history), projects, schedules, library, own skills and token usage. No workspace files and nothing shared with the caller. One export at a time per user and one per 5 minutes, otherwise 429 with `Retry-After`."
+        "Download everything the caller owns as a zip: account and settings, chats (JSON and Markdown, with their files), chat projects, assistants you own (with their knowledge files), memories, coding sessions (full history), projects, schedules, library, own skills and token usage. No workspace files and nothing shared with the caller. One export at a time per user and one per 5 minutes, otherwise 429 with `Retry-After`."
        ],
        [
         "GET /v1/me/teams",
@@ -4260,7 +4385,7 @@
        ],
        [
         "POST /v1/chats",
-        "Create a chat: `{title?, project_id?, model?}`. The title is set from the first message when empty."
+        "Create a chat: `{title?, project_id?, model?, assistant_id?}`. The title is set from the first message when empty. With `assistant_id` (an assistant you can use) the chat keeps that assistant and starts with its model when no model is given and your role can use it; 400 when assistants are off or it isn't yours to use."
        ],
        [
         "GET /v1/chats/{id}",
@@ -4268,7 +4393,7 @@
        ],
        [
         "PATCH /v1/chats/{id}",
-        "Rename a chat, move it to a Chat project (`project_id`, \"\" for none), set its model, or set `compact_at` (its own auto-compact point: 0 for the server's, or from 0.3 up to `agent.compaction_ratio`)."
+        "Rename a chat, move it to a Chat project (`project_id`, \"\" for none), set its model, or set `compact_at` (its own auto-compact point: 0 for the server's, or from 0.3 up to `agent.compaction_ratio`). A chat's assistant can't be changed (400)."
        ],
        [
         "DELETE /v1/chats/{id}",
@@ -4403,8 +4528,108 @@
         "Stop sharing your chat project with a team."
        ],
        [
+        "GET /v1/chat/assistants",
+        "Assistants: yours and those you co-edit (default, `?scope=mine`), other people's shared with your teams (`?scope=shared`) or shared with the organization (`?scope=org`). `[{id, spec, draft?, access: owner|editor|team|org, org, review, owner, model_usable, …}]`, without instructions (open one to read them). 404 when assistants are off."
+       ],
+       [
+        "POST /v1/chat/assistants",
+        "Make an assistant: `{name, description?, instructions?, starters?, model?, model_locked?, modes?: {search|analyze|image|research: on|off|hidden}, tools_all?, tools?, skills_all?, skills?}`, or `{from_project}` to copy a chat project's name, description, instructions and files. Needs a role in `chat.assistants.create_roles`. Checked by the sensitive-data guard. Audited as `assistant.create`."
+       ],
+       [
+        "GET /v1/chat/assistants/options",
+        "What an assistant can be given: the MCP tools in Chat and the skills you may use, and the modes."
+       ],
+       [
+        "GET /v1/chat/assistants/{id}",
+        "An assistant you can use: `{assistant: {…, files}, can_create, limits}`. Files come without content; owners and co-editors also see files waiting for approval (`state: added|removed`), the draft and the review note. 404 when you can't use it."
+       ],
+       [
+        "PATCH /v1/chat/assistants/{id}",
+        "Change an assistant (owner or co-editor), with the fields of POST. For one shared with the organization the change is saved as a draft waiting for approval. Audited as `assistant.update`."
+       ],
+       [
+        "DELETE /v1/chat/assistants/{id}",
+        "Delete an assistant and its files (owner). Its chats go on as plain chats. Audited as `assistant.delete`."
+       ],
+       [
+        "DELETE /v1/chat/assistants/{id}/draft",
+        "Discard the changes waiting for approval (owner or co-editor). Audited as `assistant.draft_discard`."
+       ],
+       [
+        "POST /v1/chat/assistants/{id}/files",
+        "Add a knowledge file (owner or co-editor; body: the file, `?name=`): UTF-8 text, or a document read to text. 415 for other files or documents with no text; limited by `chat.assistants.max_files` and `max_total_bytes`. Checked by the sensitive-data guard. Audited as `assistant.update`."
+       ],
+       [
+        "GET /v1/chat/assistants/{id}/files/{fid}",
+        "A knowledge file with its content (owner or co-editor)."
+       ],
+       [
+        "DELETE /v1/chat/assistants/{id}/files/{fid}",
+        "Remove a knowledge file (owner or co-editor); for an organization assistant it goes when the change is approved."
+       ],
+       [
+        "GET /v1/chat/assistants/{id}/editors",
+        "An assistant's co-editors: `[{user_id, email, name, added_by, created_at}]` (owner or co-editor)."
+       ],
+       [
+        "POST /v1/chat/assistants/{id}/editors",
+        "Add a co-editor by email: `{email}` (owner; active users only; at most `chat.assistants.max_editors`). Audited as `assistant.editor_add`."
+       ],
+       [
+        "DELETE /v1/chat/assistants/{id}/editors/{user_id}",
+        "Remove a co-editor (owner), or stop co-editing yourself. Audited as `assistant.editor_remove`."
+       ],
+       [
+        "GET /v1/chat/assistants/{id}/team-shares",
+        "Teams your assistant is shared with (owner)."
+       ],
+       [
+        "POST /v1/chat/assistants/{id}/team-shares",
+        "Share your assistant with a team you're in: `{team_id}`. Members start chats with it and read its instructions and file names. Audited as `team.share`."
+       ],
+       [
+        "DELETE /v1/chat/assistants/{id}/team-shares/{team_id}",
+        "Stop sharing your assistant with a team. Audited as `team.unshare`."
+       ],
+       [
+        "POST /v1/chat/assistants/{id}/publish",
+        "Ask administrators to share your assistant with the organization (owner). 409 when it already is or is waiting. Audited as `assistant.publish_request`."
+       ],
+       [
+        "DELETE /v1/chat/assistants/{id}/publish",
+        "Withdraw the request, or stop sharing with the organization (owner); changes waiting for approval apply. Audited as `assistant.publish_withdraw` or `assistant.unpublish`."
+       ],
+       [
+        "GET /v1/chat/assistants/{id}/usage",
+        "How much an assistant is used: `{chats, people, messages_30d, last_used}` (owner or co-editor). Counts only."
+       ],
+       [
+        "GET /v1/admin/assistants",
+        "Assistants waiting for approval and those shared with the organization: `{pending: [...], org: [...]}`. Needs users:manage. Private and team assistants aren't listed."
+       ],
+       [
+        "GET /v1/admin/assistants/{id}",
+        "What an approval would make live (`reviewed`, `reviewed_files`, `hash`) beside the live version (`live`, `live_files`), with usage and teams. Only for assistants waiting for approval or shared with the organization (else 404). Needs users:manage. Audited as `assistant.review_view`."
+       ],
+       [
+        "GET /v1/admin/assistants/{id}/files/{fid}",
+        "A knowledge file of an assistant under review, with its content. Needs users:manage."
+       ],
+       [
+        "POST /v1/admin/assistants/{id}/approve",
+        "Approve: `{hash}` from GET. 409 when the assistant changed since (look again). Needs users:manage. Audited as `assistant.approve`."
+       ],
+       [
+        "POST /v1/admin/assistants/{id}/reject",
+        "Reject with a note to the owner: `{note?}`. Needs users:manage. Audited as `assistant.reject`."
+       ],
+       [
+        "POST /v1/admin/assistants/{id}/unpublish",
+        "Stop sharing an assistant with the organization; changes waiting are dropped. Needs users:manage. Audited as `assistant.unpublish` with `by_admin`."
+       ],
+       [
         "GET /v1/chat/settings",
-        "Your Chat settings and limits: `memory_enabled`, `memory_available`, `web_fetch`, `web_fetch_hosts`, `web_search` (the search service's name, \"\" when search isn't set up), `document_types`, `images` (`enabled`, and when on the `model`, `sizes`, `max_images`, `max_chars`, `local` and `not_for_local`: off for chats with a local model), `code` (`enabled`, and when on `approval`, `max_runs`, `max_rounds` and `timeout_seconds`), attachment and project limits."
+        "Your Chat settings and limits: `memory_enabled`, `memory_available`, `web_fetch`, `web_fetch_hosts`, `web_search` (the search service's name, \"\" when search isn't set up), `document_types`, `images` (`enabled`, and when on the `model`, `sizes`, `max_images`, `max_chars`, `local` and `not_for_local`: off for chats with a local model), `code` (`enabled`, and when on `approval`, `max_runs`, `max_rounds` and `timeout_seconds`), `assistants` (`enabled`, `can_create`, `max_files`, `max_total_bytes`, `max_starters`, `max_editors`), attachment and project limits."
        ],
        [
         "PUT /v1/chat/settings",

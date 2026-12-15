@@ -30,6 +30,7 @@ const (
 	ShareChat        = "chat"
 	ShareChatProject = "chat_project"
 	ShareSkill       = "skill"
+	ShareAssistant   = "assistant"
 )
 
 // Limits on teams and team shares.

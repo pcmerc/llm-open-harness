@@ -886,3 +886,27 @@ pre.snippet { margin-top: 12px; }
   border: 1px solid var(--border); background: var(--panel-2); font-size: 12.5px; white-space: pre; }
 .code-run-out { white-space: pre-wrap; }
 .gen-files { margin-top: 8px; }
+
+/* ---------- chat assistants ---------- */
+.badge.bad { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+.row-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.row-badges:empty { display: none; }
+.notice { padding: 10px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--text); font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.notice.bad { background: var(--danger-soft); }
+.check-list { display: flex; flex-direction: column; max-height: 220px; overflow: auto; padding: 2px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.check-list .check-row { align-items: baseline; gap: 8px; }
+.check-list .check-row .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; }
+.mode-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.mode-row > span { white-space: nowrap; }
+.assistant-form .field > label.check-row, .assistant-form .field-row > label.check-row { display: flex; font-weight: normal; margin-bottom: 0; }
+.mode-row select { width: auto; }
+.field-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 16px; }
+.field-row .field { flex: 1 1 240px; }
+.row-link.struck .row-title { text-decoration: line-through; color: var(--muted); }
+.file-view { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; background: var(--panel-2); padding: 12px; border-radius: 8px; margin: 0; }
+.assistant-hero { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.assistant-hero .muted { max-width: 560px; }
+.starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+.starters .chip { height: auto; min-height: 30px; padding: 6px 12px; text-align: left; white-space: normal; max-width: 320px; }
+.assistant-review .card { margin: 8px 0; }

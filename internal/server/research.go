@@ -17,6 +17,8 @@ type answerMode struct {
 	analyze  bool
 	research string
 	run      *chat.ResearchRun
+	// assistant is the chat's assistant, nil for a plain chat.
+	assistant *store.Assistant
 }
 
 // researchSettings tells the web UI what research offers a user.
@@ -154,11 +156,14 @@ func (s *Server) startResearch(w http.ResponseWriter, r *http.Request) {
 	if alias == "" {
 		alias = m.Model
 	}
-	model, effort, msg := s.chatRunModel(c, user.Role, alias, in.Effort)
-	if msg != "" {
-		writeErr(w, 400, msg)
+	asst, model, effort, ok := s.answerSetup(w, r, c, alias, in.Effort)
+	if !ok {
+		return
+	}
+	if code, msg := checkAssistantModes(asst, false, imageInput{}, codeInput{}, researchInput{Research: in.Depth}); code != 0 {
+		writeErr(w, code, msg)
 		return
 	}
 	s.streamAnswer(w, r, c, parent, model, effort, false, imageInput{},
-		answerMode{run: &chat.ResearchRun{Message: m, Depth: in.Depth, Plan: plan}}, false, masked)
+		answerMode{run: &chat.ResearchRun{Message: m, Depth: in.Depth, Plan: plan}, assistant: asst}, false, masked)
 }

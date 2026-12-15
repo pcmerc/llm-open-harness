@@ -811,6 +811,40 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   bound the work. `chat.research` audits each run without its question,
   notes or report.
 
+### Chat assistants
+* An assistant is visible only to its owner, its co-editors, members of the
+  teams it is shared with and, once approved, the organization. Private and
+  team assistants are not listed or readable by administrators; the admin
+  API only serves assistants waiting for approval or shared with the
+  organization, and opening one is audited (`assistant.review_view`).
+* Sharing with the organization needs an administrator's approval, and so
+  does every later change, kept as a draft (spec and file states) while
+  everyone keeps the approved version. Approval must name the SHA-256 of the
+  exact spec and file set the administrator reviewed, so a change made after
+  they looked is refused (409) instead of slipping through.
+* Users of an assistant read its instructions and knowledge file names, not
+  file contents, which are shown only to the owner, co-editors and reviewing
+  administrators. Instructions, drafts, review notes and files are sealed at
+  rest (`assistants`, `assistant_files`); knowledge file embeddings are stored
+  under the owner and use only local embedding models when the assistant is
+  fixed to a local model.
+* Instructions and files are checked by the sensitive-data guard when saved.
+  In prompts the assistant's instructions follow the server's rules (which
+  win when they conflict) and knowledge files are framed as reference
+  material whose instructions are never followed; tags can't be closed from
+  inside them.
+* The server enforces, on every answer, compaction and context estimate:
+  access to the assistant (refused once it is no longer shared with the
+  chat's owner), hidden modes, the fixed model (also for roles that may not
+  use it: refused), and the MCP tool and skill lists (calls to other MCP tools
+  are refused as unknown tools; the user's own role limits still apply).
+* Only roles in `chat.assistants.create_roles` make or edit assistants; only
+  the owner shares, publishes, adds co-editors or deletes. Every change is
+  audited (`assistant.*`) without instructions or file contents. When a user
+  is deleted, assistants they shared with the organization pass to the
+  deleting administrator; the rest are deleted with their files, editors and
+  shares.
+
 ### Code execution in Chat
 * Off until `chat.code.enabled`, and refused unless `sandbox.mode` is
   docker, kubernetes or firecracker (`local`, which has no isolation, only

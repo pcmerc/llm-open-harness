@@ -599,6 +599,48 @@ var migrations = []string{
 		created_at {{BIG}} NOT NULL
 	);
 	CREATE INDEX chat_summaries_chat ON chat_summaries(chat_id)`,
+	// 26: Chat assistants. spec (and draft: changes to an assistant
+	// shared with the whole organization, waiting for approval) is sealed
+	// JSON; org marks an approved organization-wide assistant; review is
+	// '' / pending / rejected. Knowledge files carry a state for drafts
+	// (live, added, removed). chats.assistant_id ties a chat to one.
+	`CREATE TABLE assistants (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL,
+		spec {{TEXT}} NOT NULL,
+		draft {{TEXT}} NOT NULL,
+		org {{BIG}} NOT NULL DEFAULT 0,
+		review {{ID}} NOT NULL DEFAULT '',
+		review_note {{TEXT}} NOT NULL,
+		reviewed_by {{ID}} NOT NULL DEFAULT '',
+		reviewed_at {{BIG}} NOT NULL DEFAULT 0,
+		created_at {{BIG}} NOT NULL,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX assistants_user ON assistants(user_id, updated_at);
+	CREATE INDEX assistants_org ON assistants(org);
+	CREATE INDEX assistants_review ON assistants(review);
+	CREATE TABLE assistant_files (
+		id {{ID}} PRIMARY KEY,
+		assistant_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		name {{TEXT}} NOT NULL,
+		content {{TEXT}} NOT NULL,
+		size {{BIG}} NOT NULL,
+		state {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX assistant_files_assistant ON assistant_files(assistant_id, created_at);
+	CREATE TABLE assistant_editors (
+		assistant_id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		added_by {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL,
+		PRIMARY KEY (assistant_id, user_id)
+	);
+	CREATE INDEX assistant_editors_user ON assistant_editors(user_id);
+	ALTER TABLE chats ADD COLUMN assistant_id {{ID}} NOT NULL DEFAULT '';
+	CREATE INDEX chats_assistant ON chats(assistant_id)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

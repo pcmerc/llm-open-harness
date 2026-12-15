@@ -4,7 +4,7 @@
 "use strict";
 
 import { el, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, relTime, fmtSize, emptyState } from "../lib.js";
-import { route, page, setMain, go, helpLink, canCreate, refreshRecents } from "../shell.js";
+import { route, page, setMain, go, helpLink, canCreate, refreshRecents, assistantsOn } from "../shell.js";
 import { shareDialog } from "./session.js";
 
 async function editProject(p) {
@@ -91,6 +91,10 @@ route(/^#\/chat\/projects\/([^/]+)$/, async ([id]) => {
         if (!await confirmDialog("Delete project", `Delete "${project.name}" and its files? Its chats are kept, without the project.`, "Delete", true)) return;
         try { await api("DELETE", base); refreshRecents(); go("#/chat/projects"); } catch (e) { toast(errorText(e), "error"); }
       } }, icon("trash"), el("span", { text: "Delete" })),
+      assistantsOn() ? el("button", { type: "button", class: "btn", title: "Make an assistant from this project's instructions and files", onclick: async () => {
+        if (!await confirmDialog("Make an assistant", `Make an assistant from "${project.name}"? It gets a copy of the project's name, description, instructions and knowledge files; the project stays as it is.`, "Make assistant")) return;
+        try { const a = await api("POST", "/v1/chat/assistants", { from_project: project.id }); go(`#/chat/assistants/${seg(a.id)}`); } catch (e) { toast(errorText(e), "error"); }
+      } }, icon("sparkle"), el("span", { text: "Make assistant" })) : null,
       el("a", { href: `#/chat?project=${seg(project.id)}`, class: "btn primary" }, icon("plus"), el("span", { text: "New chat" })));
   }
   setMain(page("", actions,

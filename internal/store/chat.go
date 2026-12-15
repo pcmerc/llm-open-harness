@@ -38,19 +38,21 @@ type Chat struct {
 	CurrentLeaf string `json:"current_leaf"`
 	// CompactAt is the chat's own compaction point (a fraction of the
 	// context window); 0 uses the server's (agent.compaction_ratio).
-	CompactAt float64   `json:"compact_at,omitempty"`
-	RunUntil  time.Time `json:"-"`
-	Running   bool      `json:"running"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	CompactAt float64 `json:"compact_at,omitempty"`
+	// AssistantID is the assistant the chat was started with ("" none).
+	AssistantID string    `json:"assistant_id,omitempty"`
+	RunUntil    time.Time `json:"-"`
+	Running     bool      `json:"running"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-const chatCols = `id, user_id, project_id, title, model, current_leaf, run_until, created_at, updated_at, compact_at`
+const chatCols = `id, user_id, project_id, title, model, current_leaf, run_until, created_at, updated_at, compact_at, assistant_id`
 
 func (s *Store) scanChat(sc interface{ Scan(...any) error }) (*Chat, error) {
 	var c Chat
 	var ru, cr, up, ca int64
-	if err := sc.Scan(&c.ID, &c.UserID, &c.ProjectID, &c.Title, &c.Model, &c.CurrentLeaf, &ru, &cr, &up, &ca); err != nil {
+	if err := sc.Scan(&c.ID, &c.UserID, &c.ProjectID, &c.Title, &c.Model, &c.CurrentLeaf, &ru, &cr, &up, &ca, &c.AssistantID); err != nil {
 		return nil, notFound(err)
 	}
 	if err := s.openCols("chats", c.ID, field{"title", &c.Title}); err != nil {
@@ -66,8 +68,8 @@ func (s *Store) CreateChat(ctx context.Context, c *Chat) error {
 	c.ID = NewID()
 	c.CreatedAt = time.Now().UTC()
 	c.UpdatedAt = c.CreatedAt
-	_, err := s.exec(ctx, `INSERT INTO chats (`+chatCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		c.ID, c.UserID, c.ProjectID, s.sealCol("chats", "title", c.ID, c.Title), c.Model, c.CurrentLeaf, 0, ms(c.CreatedAt), ms(c.UpdatedAt), permille(c.CompactAt))
+	_, err := s.exec(ctx, `INSERT INTO chats (`+chatCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		c.ID, c.UserID, c.ProjectID, s.sealCol("chats", "title", c.ID, c.Title), c.Model, c.CurrentLeaf, 0, ms(c.CreatedAt), ms(c.UpdatedAt), permille(c.CompactAt), c.AssistantID)
 	return err
 }
 

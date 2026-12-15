@@ -60,6 +60,7 @@
 | `internal/chat` | The Chat harness: a message tree with versions, the answer runner (streaming, stop, run leases, context fitting, attachments resent within a budget), linked pages read for every model ("sources"), document text planned into the context window, web search (the `web_search` tool, or an automatic search decision and result pages for models without tools), the vision describer (pictures and scanned PDF pages read by a vision model for models that can't, pages rendered with pdftoppm), the `web_fetch` and memory tools for models that call tools, skills (listed in the prompt, loaded by tool models, given with `/name` or picked by one short call for models without tools), the SSRF-safe page fetcher and the chat system prompt. |
 | `internal/skills` | Skills: SKILL.md parsing and checks, zip import and GitHub archive discovery (Claude Code plugin layout or any folder of skills) read in memory with size, entry and path limits, the download at a pinned commit, the per-user catalog (own skills, then shared ones), the `use_skill`, `read_skill_file` and `run_skill_script` tool definitions shared by Chat and coding sessions, and script runs in the sandbox without network. |
 | `internal/chat/research.go` | Deep research: the plan answer, then searches, page and file reading, notes per source, follow-up rounds and the report with checked citations, saved as an artifact. |
+| `internal/chat/assistant.go` | Chat assistants in answers: the assistant's live knowledge files merged with the project's (`loadKnowledge`, embedded as `assistant_file` items under the owner), the skill catalog and MCP tool filters. The API (`internal/server/assistants.go`) handles drafts, co-editors, team and organization sharing and the hash-checked approval. |
 | `internal/chat/code.go` | Code execution in Chat: run workspaces, copying the chat's files in, finding and keeping the files a run wrote, the `run_code` tool and Analyze for models without tools. |
 | `internal/imagegen` | Text-to-image clients: the OpenAI Images API (OpenAI and compatible local servers), Stable Diffusion WebUI, ComfyUI (an admin workflow with placeholders, queued and polled), Bedrock (Titan Image, Nova Canvas, Stability) and Vertex Imagen. Base64 answers only, size caps, PNG/JPEG/WebP checks, no redirects, errors without provider bodies. |
 | `internal/voice` | Speech-to-text and text-to-speech clients for OpenAI-compatible `/audio/transcriptions` and `/audio/speech` (OpenAI, LocalAI, vLLM, Speaches, Kokoro): multipart uploads from memory, no redirects, size-capped answers, audio signature checks, errors without provider bodies. |
@@ -131,6 +132,18 @@ approval path.
   notes, `cleanReport` checks citations and links, and the report is saved
   with `artifactSet.create`; progress goes out as `research` events and is
   saved with the message.
+* *Assistants:* a chat may carry `assistant_id`, set when it is created.
+  Before each answer, compaction or context estimate the server loads the
+  assistant and checks the user can still use it (`answerSetup`), applies a
+  fixed model and refuses hidden modes, then passes it as
+  `Request.Assistant`. `prepare` adds a "## Assistant" section (instructions
+  in `<assistant_instructions>`) to the prompt, merges the assistant's live
+  files with the project's in one "## Knowledge files" section and project
+  index, wraps the skill catalog when only some skills are allowed and drops
+  MCP tools it doesn't allow (also refused at call time). Organization
+  assistants keep changes in `assistants.draft` and file `state`
+  (`added`/`removed`) until an administrator approves the hash of the
+  reviewed version (`AssistantReviewHash`).
 * *Voice:* the browser records with MediaRecorder (silence detection for
   hands-free) and posts the audio to `/v1/voice/transcriptions`, which checks
   role, model locality and budgets, holds the audio in memory for the one
