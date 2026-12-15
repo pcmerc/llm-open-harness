@@ -119,15 +119,58 @@ type ContextCategory struct {
 	Tokens int    `json:"tokens"`
 }
 
+// ContextItem is one tool, skill or memory and the tokens it takes.
+type ContextItem struct {
+	Name   string `json:"name"`
+	Tokens int    `json:"tokens"`
+}
+
+// ContextItems itemizes what the categories hold. Only what the
+// session's owner may use is listed, and only names and sizes: never the
+// text of prompts, instructions or memory.
+type ContextItems struct {
+	Tools    []ContextItem `json:"tools"`
+	MCPTools []ContextItem `json:"mcp_tools"`
+	Skills   []ContextItem `json:"skills"`
+	Memory   []ContextItem `json:"memory"`
+}
+
 // ContextUsage estimates how full a session's context window is.
 type ContextUsage struct {
-	Window          int               `json:"window"`
-	Tokens          int               `json:"tokens"`
-	Percent         float64           `json:"percent"`
-	CompactAt       float64           `json:"compact_at"` // fraction of the window
+	Window  int     `json:"window"`
+	Tokens  int     `json:"tokens"`
+	Percent float64 `json:"percent"`
+	// CompactAt is where older messages are summarized (a fraction of the
+	// window): the session's own setting or the server's. ServerCompactAt
+	// is the server's (agent.compaction_ratio), the highest a session may
+	// use, and MinCompactAt the lowest.
+	CompactAt       float64 `json:"compact_at"`
+	ServerCompactAt float64 `json:"server_compact_at"`
+	MinCompactAt    float64 `json:"min_compact_at"`
+	// Reserve is room kept for the model's answer (its max_tokens); Free
+	// is what is left after the context and the reserve; UntilCompact is
+	// how many more tokens fit before automatic compaction.
+	Reserve         int               `json:"reserve"`
+	Free            int               `json:"free"`
+	UntilCompact    int               `json:"until_compact"`
 	Categories      []ContextCategory `json:"categories"`
+	Items           ContextItems      `json:"items"`
 	CompactedBefore bool              `json:"compacted_before"`
-	Estimated       bool              `json:"estimated"`
+	// CanCompact says whether there are messages old enough to summarize.
+	CanCompact bool `json:"can_compact"`
+	Estimated  bool `json:"estimated"`
+}
+
+// MinCompactAt is the lowest compaction point a session may choose.
+const MinCompactAt = 0.3
+
+// CompactRatio is the fraction of the window at which a session's older
+// messages are summarized: its own setting when lower than the server's.
+func (r *Runner) CompactRatio(sess *store.Session) float64 {
+	if v := sess.Config.CompactAt; v > 0 && v < r.Cfg.CompactionRatio {
+		return max(v, MinCompactAt)
+	}
+	return r.Cfg.CompactionRatio
 }
 
 func est(n int) int { return (n + 3) / 4 }
@@ -152,10 +195,37 @@ func (r *Runner) Context(ctx context.Context, sess *store.Session, role string) 
 		return nil, err
 	}
 	specList := r.ToolSpecs(role, DisabledTools(project, sess))
+	var skillList []skills.Summary
+	if r.Skills != nil {
+		if skillList, err = r.Skills(sess.UserID).List(ctx); err != nil {
+			skillList = nil
+		}
+	}
+	if len(skillList) == 0 {
+		specList = slices.DeleteFunc(specList, func(s llm.ToolSpec) bool { return slices.Contains(skillTools, s.Name) })
+	}
 	if !model.ToolsEnabled() {
 		specList = nil // as in run: no tools are offered
 	}
-	specs, _ := json.Marshal(specList)
+	items := ContextItems{Tools: []ContextItem{}, MCPTools: []ContextItem{}, Skills: []ContextItem{}, Memory: []ContextItem{}}
+	specTokens := 0
+	for _, sp := range specList {
+		b, _ := json.Marshal(sp)
+		it := ContextItem{sp.Name, est(len(b))}
+		specTokens += it.Tokens
+		if strings.HasPrefix(sp.Name, "mcp__") {
+			items.MCPTools = append(items.MCPTools, it)
+		} else {
+			items.Tools = append(items.Tools, it)
+		}
+	}
+	skillSection := skills.PromptSection(skillList, model.ToolsEnabled())
+	for _, sk := range skillList {
+		items.Skills = append(items.Skills, ContextItem{sk.Name, est(len(sk.Name) + len(sk.Description) + 8)})
+	}
+	if prompt.ProjectMemory != "" {
+		items.Memory = append(items.Memory, ContextItem{"Project memory", est(len(prompt.ProjectMemory))})
+	}
 	var user, assistant, calls, results int
 	// Count what the next call sends: older tool output shortened.
 	for _, m := range r.shorten(conv.msgs, specList) {
@@ -178,22 +248,60 @@ func (r *Runner) Context(ctx context.Context, sess *store.Session, role string) 
 		{"System prompt", est(len(prompt.Base) + len(prompt.Network))},
 		{"Instructions", est(len(prompt.ProjectInstructions) + len(prompt.SessionInstructions))},
 		{"Memory", est(len(prompt.ProjectMemory))},
-		{"Tool definitions", est(len(specs))},
+		{"Skills", est(len(skillSection))},
+		{"Tool definitions", specTokens},
 		{"Summary of earlier turns", est(len(summary))},
 		{"Your messages", est(user)},
 		{"Agent replies", est(assistant)},
 		{"Tool calls", est(calls)},
 		{"Tool results", est(results)},
 	}
-	u := &ContextUsage{Window: model.ContextWindow, CompactAt: r.Cfg.CompactionRatio, Categories: cats,
-		CompactedBefore: summary != "", Estimated: true}
+	u := &ContextUsage{Window: model.ContextWindow, CompactAt: r.CompactRatio(sess), ServerCompactAt: r.Cfg.CompactionRatio,
+		MinCompactAt: min(MinCompactAt, r.Cfg.CompactionRatio), Reserve: model.MaxTokens, Categories: cats, Items: items,
+		CompactedBefore: summary != "", Estimated: true,
+		CanCompact: compactionCut(conv.msgs, r.Cfg.KeepRecentMessages) > 0 && len(conv.seqs) == len(conv.msgs)}
 	for _, c := range cats {
 		u.Tokens += c.Tokens
 	}
 	if u.Window > 0 {
 		u.Percent = float64(u.Tokens) * 100 / float64(u.Window)
+		u.Free = max(u.Window-u.Tokens-u.Reserve, 0)
+		u.UntilCompact = max(int(float64(u.Window)*u.CompactAt)-u.Tokens, 0)
 	}
 	return u, nil
+}
+
+// ErrNothingToCompact means a session has no messages old enough to
+// summarize (the newest agent.keep_recent_messages always stay).
+var ErrNothingToCompact = errors.New("nothing to compact yet: the most recent messages are always kept")
+
+// CompactNow summarizes a session's older messages on request. It holds
+// the session's lease, so it never runs alongside a turn (ErrBusy), and
+// goes through the same model, guard and budget as a run.
+func (r *Runner) CompactNow(ctx context.Context, sess *store.Session, user *store.User) error {
+	release, err := r.Hold(ctx, sess.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if r.Scope != nil {
+		ctx = r.Scope(ctx, user, "session")
+	}
+	model, ok := r.Models.Model(sess.Model)
+	if !ok {
+		return errors.New("model is not configured")
+	}
+	if err := r.checkBudget(ctx, user.ID); err != nil {
+		return err
+	}
+	conv, summary, err := loadConversation(ctx, r.Store, sess.ID)
+	if err != nil {
+		return err
+	}
+	if compactionCut(conv.msgs, r.Cfg.KeepRecentMessages) <= 0 || len(conv.seqs) != len(conv.msgs) {
+		return ErrNothingToCompact
+	}
+	return r.compact(ctx, sess.ID, user.ID, model, summary, conv)
 }
 
 // skillTools are the tools that only make sense when the user has skills.

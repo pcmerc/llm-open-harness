@@ -18,12 +18,12 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Tools** | `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `update_plan` (the agent's step checklist, shown live), `read_tool_output` (reads back shortened earlier output), the skill tools (`use_skill`, `read_skill_file`, `run_skill_script`) and `http_fetch` (host allowlist + SSRF-safe). Inputs are decoded strictly against JSON Schema. |
 | **MCP** | Admin-configured Model Context Protocol servers over streamable HTTP or stdio (run in a hardened container). Tools are role-scoped, need approval by default, and their output is treated as untrusted. |
 | **Sandbox** | Each command runs in a fresh, isolated environment: a **Docker** container, a **Kubernetes** pod, or a **Firecracker** microVM. No network, read-only rootfs, all capabilities dropped, non-root, resource-limited. gVisor is optional. |
-| **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, per-tool output caps, and older tool output sent as a short preview the model can read back in full (`read_tool_output`) to save input tokens. |
+| **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills (in Code and Chat, with a lower per-session or per-chat point and **Compact now**), history repair after crashes, per-tool output caps, and older tool output sent as a short preview the model can read back in full (`read_tool_output`) to save input tokens. |
 | **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, **monthly spending budgets** per team (or per person), and model access by role. |
 | **Sensitive-data guard** | On by default for every model, cloud or local: secrets (cloud and API keys, tokens, private keys, JWTs, passwords) and your own patterns (regex or keywords) are found in everything sent to a model and masked with placeholders, refused, or sent after the user confirms, per category, with per-team overrides. In coding sessions, files the agent writes can get the real values back inside the sandbox. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
 | **Attachments and web search in Code** | Files attached with the paper clip are saved in the workspace and given to the agent with the message: a document's text (PDF, Office, OpenDocument, RTF, EPUB, email, text), pictures for models that see them, or a vision model's description for those that don't. With `agent.web_search: true` the agent gets a `web_search` tool for messages sent with **Search** on (off by default, since queries leave the server even when the sandbox has no network). |
-| **Usage and metrics** | Tokens are counted per user, day, model and Chat/Code. **Admin → Usage** (and `harness usage`) shows them by user, model, day or source, with CSV export and estimated costs from per-model prices. Optional Prometheus metrics (requests, latency, model tokens, tool calls, runs, rate limiting, email) on a separate address, with no user data in them. |
+| **Usage and metrics** | Tokens are counted per user, day, model and Chat/Code. **Admin → Usage** (and `harness usage`) shows them by user, model, day or source, with CSV export and estimated costs from per-model prices. Optional Prometheus metrics (requests, latency, model tokens, tool calls, runs, rate limiting, email, audit streams, backups) on a separate address, with no user data in them. |
 | **Teams** | Administrators group users into teams, by hand or linked to an SSO group so members follow sign-ins (or SCIM). People share chats, sessions and chat projects read-only with their teams; administrators give skills to teams. |
 | **SCIM provisioning** | Optional SCIM 2.0 at `/scim/v2`: Entra ID, Okta and other identity providers create, update, disable and delete accounts and keep teams in step with their groups; group-to-role mapping optional. |
 | **Subagents** | The agent hands self-contained tasks to helper agents with `run_subagent`: read-only **explore** subagents run several at once, **general** ones use all tools one at a time, and projects (or admins) define their own with instructions, tools and a model, e.g. a cheap local model for searching. Each subagent's tool calls follow the same policy and approvals and show nested in the transcript. |
@@ -40,6 +40,8 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
 | **Encryption at rest** | Optional AES-256-GCM encryption of conversations and tool output, session titles and settings, projects, the library (prompts and files), skills, schedules, audit details and change-tracking baselines (`encryption.key_env`), with key rotation and `harness-server reencrypt`. |
 | **Users** | OIDC SSO (Okta, Entra ID, Google, any OIDC IdP) with group→role mapping, API keys, admin/operator/viewer roles, and an audit log. |
+| **Audit log and streaming** | Every audit entry is numbered and chained with a keyed hash, so **Check integrity** (or `harness-server audit verify`) finds an entry that was changed, inserted or removed. Optional **audit streams** send each entry as it is written to an HTTPS webhook (JSON, NDJSON or Splunk HEC, with a signing key), syslog over TLS, a JSON-lines file or standard output: in order, at least once, resuming after outages. |
+| **Backups** | Encrypted backups of the database, library, change baselines and (optionally) workspaces to a directory or any S3-compatible bucket, on a schedule or on demand, with retention. Encrypted with a separate backup key; restore with `harness-server restore` into a new database of any supported driver (SQLite, PostgreSQL, MySQL). |
 | **Email notifications** | Optional SMTP (TLS required) for invitations and for approvals waiting, failed scheduled tasks and shared sessions and chats. Queued in the database, retried with backoff, capped per user, and each user picks which ones they get. Emails carry only a link, never session content. |
 | **Scale** | Stateless replicas with SQLite, Postgres or MySQL. Session leases give one runner per session across the cluster, and events stream over SSE from any replica. |
 
@@ -212,6 +214,16 @@ panel**. The right side shows one panel at a time:
     `/workspace` folder with a file browser, the model, editable instructions
     and project memory, and per-session tool switches.
   - **Context**: how full the context window is, with a per-category breakdown.
+- **Context button** (next to the model and effort picker, in Code and in
+  Chat): the percentage of the context window used; click it for a stacked
+  bar by category, the room reserved for the answer and the free space,
+  expandable lists of tools, MCP tools, skills, memories and project files
+  (names and sizes only), how many tokens remain before auto-compact, the
+  auto-compact point (the server's `agent.compaction_ratio`, or a lower one
+  down to 30% for this session or chat) and **Compact now**, which summarizes
+  older messages with the same model. In Chat the summary is sent instead of
+  the older messages of that branch; the chat still shows them, and editing
+  one starts a branch without the summary.
   - **Changes**: files the agent changed, with +/− line counts and a diff view.
   - **Outputs**: tool calls of the current or last run, with status and output.
 - **Side panel**: the agent's **plan**, a checklist it publishes with the
@@ -336,7 +348,7 @@ what people wrote: the guard decides what models see.
 
 Set `encryption.key_env` to the name of an environment variable holding a
 32-byte key (`openssl rand -hex 32`). Messages, tool output, events,
-approvals, queued messages, compaction summaries, session titles and
+approvals, queued messages, compaction summaries (Code and Chat), session titles and
 settings, projects, library prompts and files, schedules, audit details and
 change-tracking baselines are then stored encrypted (AES-256-GCM), each
 bound to its row or path.
@@ -465,6 +477,56 @@ retention:
   usage_days: 400
   interval: 1h
 ```
+
+## Audit log, streaming and backups
+
+The audit log is tamper-evident: each entry carries a number and an
+HMAC-SHA256 link over its fields and the previous link, keyed from the token
+pepper. **Admin → Audit log → Check integrity**, `POST /v1/admin/audit/verify`
+or `harness-server audit verify` recomputes the chain and names the first
+entry that was changed, inserted or removed. Retention leaves a checkpoint, so
+the chain still verifies after old entries are deleted.
+
+Audit streams copy every entry off the server as it is written. HTTPS webhook
+is the default; syslog over TLS, a JSON-lines file and standard output are
+also available. Delivery is in order and at least once, from a position kept
+per stream, with backoff while a destination is down; retention keeps entries
+a stream hasn't delivered yet.
+
+```yaml
+audit:
+  streams:
+    - name: siem
+      url: https://siem.example.com/ingest/harness
+      token_env: SIEM_TOKEN            # Authorization: Bearer ...
+      secret_env: SIEM_SIGNING_KEY     # X-Harness-Signature: sha256=...
+    - name: syslog
+      type: syslog
+      address: logs.example.com:6514   # TLS
+```
+
+Backups hold the database (as portable rows), the library, the change
+baselines and, optionally, the workspaces, in one file encrypted with a
+separate backup key. Data sealed with the encryption key stays sealed, so a
+restore needs the backup key, the encryption key and the token pepper.
+
+```yaml
+backup:
+  key_env: HARNESS_BACKUP_KEY          # openssl rand -hex 32
+  dir: /mnt/backups/harness            # or s3: {bucket, prefix, region, endpoint, access_key_env, secret_key_env}
+  schedule: "17 2 * * *"               # UTC; empty = on demand only
+  keep_last: 14
+```
+
+```bash
+harness-server -config harness.yaml backup                  # back up now
+harness-server -config harness.yaml backups                 # list backups
+harness-server -config harness.yaml restore -name NAME      # check a backup
+harness-server -config harness.yaml restore -name NAME -yes # restore into a new, empty database
+```
+
+**Admin → Backups** shows the settings and recent runs and has **Back up
+now**. See the admin help (**Backups and restore**) for the restore steps.
 
 ## Streaming and prompt caching
 
@@ -714,6 +776,7 @@ GET  /v1/library · POST /v1/library/prompts · PUT /v1/library/files?name=
 GET|POST /v1/schedules · PATCH|DELETE /v1/schedules/{id} · POST /v1/schedules/{id}/run
 GET  /v1/search?q= · /v1/plugins · /v1/explore · GET|PUT /v1/me/prefs
 GET  /v1/models · /v1/me · /v1/apikeys · /v1/admin/{users,audit}
+POST /v1/admin/audit/verify · GET /v1/admin/audit/streams · GET|POST /v1/admin/backups
 ```
 
 Every route is described in the in-app admin help (**Admin help → HTTP API**).

@@ -14,10 +14,14 @@ var (
 	HTTPRequests = Default.Counter("harness_http_requests_total", "HTTP API requests by route pattern, method and status code.", "route", "method", "code")
 	HTTPDuration = Default.Histogram("harness_http_request_duration_seconds", "HTTP API request time by route pattern. Streams count until they close.", DurationBuckets, "route")
 
-	LLMRequests  = Default.Counter("harness_llm_requests_total", "Model requests by provider, model and outcome (ok or error).", "provider", "model", "outcome")
-	LLMDuration  = Default.Histogram("harness_llm_request_duration_seconds", "Model request time, retries included.", DurationBuckets, "provider", "model")
-	LLMFallbacks = Default.Counter("harness_llm_fallbacks_total", "Requests moved to a fallback model after an outage, by model and fallback.", "model", "fallback")
-	LLMTokens    = Default.Counter("harness_llm_tokens_total", "Tokens by provider, model and kind (input, output, cache_read, cache_write). Input includes cached tokens.", "provider", "model", "kind")
+	LLMRequests   = Default.Counter("harness_llm_requests_total", "Model requests by provider, model and outcome (ok or error).", "provider", "model", "outcome")
+	LLMDuration   = Default.Histogram("harness_llm_request_duration_seconds", "Model request time, retries included.", DurationBuckets, "provider", "model")
+	AuditStreamed = Default.Counter("harness_audit_stream_events_total", "Audit events sent to an audit stream, by stream and outcome (delivered, failed).", "stream", "outcome")
+	AuditBacklog  = Default.Gauge("harness_audit_stream_backlog", "Audit events not yet delivered to an audit stream.", "stream")
+	Backups       = Default.Counter("harness_backups_total", "Backup runs by outcome (ok, failed).", "outcome")
+	BackupLastOK  = Default.Gauge("harness_backup_last_success_timestamp_seconds", "When this replica last finished a backup (Unix time).")
+	LLMFallbacks  = Default.Counter("harness_llm_fallbacks_total", "Requests moved to a fallback model after an outage, by model and fallback.", "model", "fallback")
+	LLMTokens     = Default.Counter("harness_llm_tokens_total", "Tokens by provider, model and kind (input, output, cache_read, cache_write). Input includes cached tokens.", "provider", "model", "kind")
 
 	ToolCalls = Default.Counter("harness_tool_calls_total", "Tool calls by where they ran (code or chat), tool and outcome (ok or error). MCP tools are named mcp:<server>; names the model made up count as unknown.", "source", "tool", "outcome")
 

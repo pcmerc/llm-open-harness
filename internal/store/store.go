@@ -41,6 +41,15 @@ type Store struct {
 	// Mail, when set, queues notification emails for events such as
 	// pending approvals. Set it right after Open.
 	Mail *MailPolicy
+	// AuditKey keys the audit log's HMAC chain (derived from the token
+	// pepper). Set it right after Open.
+	AuditKey []byte
+	// AuditHook, when set, is called after each audit entry is written
+	// (it wakes the audit streams).
+	AuditHook func()
+	// restoreVersion is the backup's schema version while a restore
+	// imports rows (OpenForRestore); 0 otherwise.
+	restoreVersion int
 }
 
 // Additional authenticated data binding each sealed value to its row.

@@ -1,7 +1,7 @@
 // Sign-in, all sessions, API keys and administration.
 "use strict";
 
-import { el, icon, api, seg, fmtTime, relTime, form, field, toast, errorText, confirmDialog, badge, tabs, emptyState, fmtNum, modal } from "../lib.js";
+import { el, icon, api, seg, fmtTime, relTime, form, field, toast, errorText, confirmDialog, badge, tabs, emptyState, fmtNum, fmtSize, modal } from "../lib.js";
 import { state, route, setMain, page, go, loadPrefs, refreshRecents, renderSidebar, isAdmin, canCreate, helpLink, money } from "../shell.js";
 
 // What the sensitive-data guard does with what it finds.
@@ -343,13 +343,97 @@ route(/^#\/admin$/, async (_, q) => {
       const f = filter.value.toLowerCase();
       const items = all.filter((a) => !f || `${a.action} ${a.actor_id} ${a.target}`.toLowerCase().includes(f));
       rows.replaceChildren(...items.map((a) => el("tr", {},
+        el("td", { class: "num muted", text: a.seq ? String(a.seq) : "—" }),
         el("td", { text: fmtTime(a.created_at) }), el("td", {}, el("code", { text: (a.actor_id || "system").slice(0, 8) })), el("td", {}, badge(a.action)),
         el("td", {}, el("code", { text: (a.target || "").slice(0, 12) })), el("td", { text: a.ip }), el("td", {}, el("code", { class: "wrap", text: JSON.stringify(a.detail) })))));
     };
     filter.addEventListener("input", show);
-    api("GET", "/v1/admin/audit?limit=500").then((es) => { all = es || []; show(); }).catch((e) => toast(errorText(e), "error"));
-    return el("div", {}, el("div", { class: "toolbar" }, filter),
-      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Time", "Actor", "Action", "Target", "IP", "Detail"].map((h) => el("th", { text: h })))), rows)));
+    const load = () => api("GET", "/v1/admin/audit?limit=500").then((es) => { all = es || []; show(); }).catch((e) => toast(errorText(e), "error"));
+    load();
+
+    // Integrity: recompute the hash chain on demand.
+    const result = el("p", { class: "muted sm", text: "Every entry is chained to the one before it with a keyed hash, so a changed, inserted or removed entry shows up here." });
+    const verify = el("button", { type: "button", class: "btn", onclick: async () => {
+      verify.disabled = true;
+      result.replaceChildren(el("span", { text: "Checking…" }));
+      try {
+        const v = await api("POST", "/v1/admin/audit/verify");
+        const range = v.checked ? `entries ${v.first_seq} to ${v.last_seq}` : "no entries";
+        result.replaceChildren(v.ok
+          ? el("span", {}, badge("intact", "ok"), el("span", { text: ` Checked ${fmtNum(v.checked)} ${v.checked === 1 ? "entry" : "entries"} (${range}).${v.base_seq ? ` Entries up to ${v.base_seq} were removed by retention.` : ""}` }))
+          : el("span", {}, badge("broken", "failed"), el("span", { text: ` ${v.problem}. Compare with your audit stream's copy, which carries each entry's number and hash.` })));
+        load();
+      } catch (e) { result.replaceChildren(el("span", { class: "error", text: errorText(e) })); }
+      verify.disabled = false;
+    } }, icon("check"), el("span", { text: "Check integrity" }));
+
+    // Streams: where entries are delivered, and how far along each is.
+    const streams = el("div", {});
+    api("GET", "/v1/admin/audit/streams").then((s) => {
+      if (!s.streams.length) {
+        streams.replaceChildren(el("p", { class: "muted sm", text: "No audit streams are configured. Set audit.streams to send every entry to a SIEM webhook, syslog over TLS, a file or standard output." }));
+        return;
+      }
+      streams.replaceChildren(el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Stream", "Destination", "Delivered", "Waiting", "Last delivery", "Problem"].map((h) => el("th", { text: h })))),
+        el("tbody", {}, ...s.streams.map((x) => el("tr", {},
+          el("td", {}, el("span", { text: x.name }), el("span", { class: "muted sm", text: ` ${x.type}${x.format ? ` · ${x.format}` : ""}` })),
+          el("td", {}, el("code", { class: "wrap", text: x.target })),
+          el("td", { class: "num", text: x.started ? fmtNum(x.delivered) : "not started" }),
+          el("td", { class: "num" }, x.backlog > 0 ? badge(fmtNum(x.backlog), x.failures ? "failed" : "waiting") : el("span", { text: "0" })),
+          el("td", { text: x.last_ok_at ? relTime(x.last_ok_at) : "—" }),
+          el("td", { class: x.last_error ? "error sm" : "muted sm", text: x.last_error ? `${x.last_error} (${x.failures} ${x.failures === 1 ? "try" : "tries"})` : "—" }))))));
+    }).catch((e) => streams.replaceChildren(el("p", { class: "error", text: errorText(e) })));
+
+    return el("div", {},
+      el("p", { class: "muted" }, el("span", { text: "Security-relevant actions, newest first. " }), helpLink("audit", true)),
+      el("div", { class: "card" }, el("h2", { text: "Integrity" }), result, el("div", { class: "row-actions" }, verify)),
+      el("div", { class: "card" }, el("h2", { text: "Audit streams" }), streams),
+      el("div", { class: "toolbar" }, filter),
+      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["#", "Time", "Actor", "Action", "Target", "IP", "Detail"].map((h) => el("th", { text: h })))), rows)));
+  };
+
+  // Backups: encrypted copies of the database, library, baselines and
+  // (optionally) workspaces. Restoring is done with the CLI.
+  const backupsTab = () => {
+    const box = el("div", { class: "card" }, el("p", { class: "muted", text: "Loading…" }));
+    const rows = el("tbody");
+    const row = (k, v) => el("tr", {}, el("th", { text: k }), el("td", {}, v));
+    let timer = 0;
+    const load = async () => {
+      clearTimeout(timer);
+      let b;
+      try { b = await api("GET", "/v1/admin/backups"); } catch (e) { box.replaceChildren(el("p", { class: "error", text: errorText(e) })); return; }
+      if (!b.enabled) {
+        box.replaceChildren(el("p", { class: "muted", text: "Backups are off. Set backup.key_env and backup.dir or backup.s3 in the server configuration." }), helpLink("backups", true));
+        rows.replaceChildren();
+        return;
+      }
+      const keep = [b.keep_last ? `newest ${b.keep_last}` : "", b.keep_days ? `${b.keep_days} days` : ""].filter(Boolean).join(" and ") || "all";
+      const start = el("button", { type: "button", class: "btn primary", onclick: async () => {
+        start.disabled = true;
+        try { await api("POST", "/v1/admin/backups"); toast("Backup started"); } catch (e) { toast(errorText(e), "error"); }
+        load();
+      } }, icon("download"), el("span", { text: "Back up now" }));
+      box.replaceChildren(el("table", { class: "table" }, el("tbody", {},
+        row("Stored in", el("code", { text: b.target })),
+        row("Schedule", el("span", { text: b.schedule ? `${b.schedule} (UTC)${b.next_run ? ` · next ${fmtTime(b.next_run)}` : ""}` : "On demand only" })),
+        row("Includes", el("span", { text: `Database, library, change baselines${b.include_workspaces ? ", workspaces" : ""}` })),
+        row("Keeps", el("span", { text: keep })))),
+        el("div", { class: "row-actions" }, start));
+      const runs = b.runs || [];
+      rows.replaceChildren(...(runs.length ? runs.map((r) => el("tr", {},
+        el("td", { text: fmtTime(r.started_at) }), el("td", {}, el("code", { class: "wrap", text: r.name })),
+        el("td", {}, badge(r.status, { ok: "ok", failed: "failed", interrupted: "failed", running: "running" }[r.status] || "")),
+        el("td", { class: "num", text: r.bytes ? fmtSize(r.bytes) : "—" }),
+        el("td", { text: r.started_by ? "Administrator" : "Schedule or CLI" }),
+        el("td", { class: "error sm", text: r.error || "" }))) : [el("tr", {}, el("td", { colspan: 6, class: "muted", text: "No backups yet." }))]));
+      if (runs.some((r) => r.status === "running")) timer = setTimeout(() => { if (box.isConnected) load(); }, 3000);
+    };
+    load();
+    return el("div", {},
+      el("p", { class: "muted" }, el("span", { text: "Encrypted with the backup key. Restore with harness-server restore into a new, empty database. " }), helpLink("backups", true)),
+      box,
+      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Started", "Name", "Status", "Size", "By", "Problem"].map((h) => el("th", { text: h })))), rows)));
   };
 
   const schedulesTab = () => {
@@ -495,7 +579,7 @@ route(/^#\/admin$/, async (_, q) => {
   };
 
   setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Administration" }), helpLink("overview", true)), null,
-    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "teams", label: "Teams", render: teamsTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "usage", label: "Usage", render: usageTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "models", label: "Models", render: modelsTab }, { id: "email", label: "Email", render: emailTab }], q.get("tab") || "users")));
+    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "teams", label: "Teams", render: teamsTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "usage", label: "Usage", render: usageTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "models", label: "Models", render: modelsTab }, { id: "email", label: "Email", render: emailTab }, { id: "backups", label: "Backups", render: backupsTab }], q.get("tab") || "users")));
 });
 
 export { renderSidebar };

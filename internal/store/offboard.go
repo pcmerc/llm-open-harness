@@ -146,15 +146,6 @@ func (s *Store) StaleSessions(ctx context.Context, before time.Time, limit int) 
 		ORDER BY updated_at LIMIT ?`, ms(before), now(), limit)
 }
 
-// DeleteAuditBefore deletes audit entries older than before.
-func (s *Store) DeleteAuditBefore(ctx context.Context, before time.Time) (int64, error) {
-	res, err := s.exec(ctx, `DELETE FROM audit_log WHERE created_at<?`, ms(before))
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
 // DeleteUsageBefore deletes usage rows for days before day (YYYY-MM-DD).
 func (s *Store) DeleteUsageBefore(ctx context.Context, day string) (int64, error) {
 	res, err := s.exec(ctx, `DELETE FROM usage_models WHERE day<?`, day)

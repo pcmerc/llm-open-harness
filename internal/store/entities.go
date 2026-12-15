@@ -226,6 +226,9 @@ type SessionConfig struct {
 	// Effort is the reasoning effort picked for this session; empty uses
 	// the model's default. Checked against the model's levels when set.
 	Effort string `json:"effort,omitempty"`
+	// CompactAt lowers where older messages are summarized, as a fraction
+	// of the context window (0: the server's agent.compaction_ratio).
+	CompactAt float64 `json:"compact_at,omitempty"`
 }
 
 type Session struct {
@@ -642,24 +645,16 @@ type AuditEntry struct {
 	Detail    json.RawMessage `json:"detail"`
 	IP        string          `json:"ip"`
 	CreatedAt time.Time       `json:"created_at"`
-}
-
-func (s *Store) Audit(ctx context.Context, actorID, action, target, ip string, detail any) error {
-	raw, _ := json.Marshal(detail)
-	if detail == nil {
-		raw = []byte("{}")
-	}
-	id := NewID()
-	_, err := s.exec(ctx, `INSERT INTO audit_log (id, actor_id, action, target, detail, ip, created_at) VALUES (?,?,?,?,?,?,?)`,
-		id, actorID, action, target, s.sealCol("audit_log", "detail", id, string(raw)), ip, now())
-	return err
+	// Seq numbers entries in the order they were written; 0 for entries
+	// written before the audit log was chained.
+	Seq int64 `json:"seq"`
 }
 
 func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	rows, err := s.query(ctx, `SELECT id, actor_id, action, target, detail, ip, created_at FROM audit_log ORDER BY created_at DESC LIMIT ?`, limit)
+	rows, err := s.query(ctx, `SELECT id, actor_id, action, target, detail, ip, created_at, seq FROM audit_log ORDER BY seq DESC, created_at DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -669,7 +664,7 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) 
 		var a AuditEntry
 		var d string
 		var c int64
-		if err := rows.Scan(&a.ID, &a.ActorID, &a.Action, &a.Target, &d, &a.IP, &c); err != nil {
+		if err := rows.Scan(&a.ID, &a.ActorID, &a.Action, &a.Target, &d, &a.IP, &c, &a.Seq); err != nil {
 			return nil, err
 		}
 		if err := s.openCols("audit_log", a.ID, field{"detail", &d}); err != nil {

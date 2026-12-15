@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -359,6 +360,7 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 			AutoApprove    *[]string `json:"auto_approve"`
 			DisabledTools  *[]string `json:"disabled_tools"`
 			Effort         *string   `json:"effort"`
+			CompactAt      *float64  `json:"compact_at"`
 		} `json:"config"`
 	}
 	if !readJSON(w, r, &in) {
@@ -425,6 +427,14 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 			}
 			cfg.Effort = *c.Effort
 		}
+		if c.CompactAt != nil {
+			// 0 is the server's setting; a session may only compact sooner.
+			if v := *c.CompactAt; v != 0 && (v < agent.MinCompactAt || v > s.Cfg.Agent.CompactionRatio) {
+				writeErr(w, 400, fmt.Sprintf("compact_at must be 0 (the server's setting) or from %.2f to %.2f", agent.MinCompactAt, s.Cfg.Agent.CompactionRatio))
+				return
+			}
+			cfg.CompactAt = *c.CompactAt
+		}
 		if msg := s.validateRunConfig(owner.Role, cfg.VerifyCommands, cfg.AutoApprove, cfg.DisabledTools); msg != "" {
 			writeErr(w, 400, msg)
 			return
@@ -436,6 +446,6 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "session.update", sess.ID, map[string]any{"title": in.Title != nil, "project": in.ProjectID, "model": in.Model, "config": in.Config != nil,
-		"auto_approve": sess.Config.AutoApprove, "disabled_tools": sess.Config.DisabledTools, "effort": sess.Config.Effort})
+		"auto_approve": sess.Config.AutoApprove, "disabled_tools": sess.Config.DisabledTools, "effort": sess.Config.Effort, "compact_at": sess.Config.CompactAt})
 	writeJSON(w, 200, sess)
 }

@@ -215,7 +215,8 @@ func (s *Server) Janitor(ctx context.Context) {
 		}
 	}
 	if r.AuditDays > 0 {
-		if n, err := s.Store.DeleteAuditBefore(ctx, days(r.AuditDays)); err != nil {
+		// Entries an audit stream hasn't delivered yet are kept.
+		if n, err := s.Store.DeleteAuditBefore(ctx, days(r.AuditDays), s.auditKeepFrom(ctx)); err != nil {
 			slog.Warn("janitor: delete old audit entries", "err", err)
 		} else if n > 0 {
 			done["audit_entries"] = n

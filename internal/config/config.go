@@ -73,6 +73,10 @@ type Config struct {
 	// Guard keeps secrets and administrator-defined sensitive text from
 	// every model: masked by default.
 	Guard Guard `yaml:"guard"`
+	// Audit streams audit events to a SIEM, syslog, a file or stdout.
+	Audit Audit `yaml:"audit"`
+	// Backup writes encrypted backups to a directory or S3.
+	Backup Backup `yaml:"backup"`
 }
 
 // Guard is the sensitive-data policy. Teams can override its actions.
@@ -914,6 +918,7 @@ func (c *Config) applyDefaults() {
 	if c.Budgets.WarnAt == 0 {
 		c.Budgets.WarnAt = 0.8
 	}
+	c.defaultStreams()
 	if c.Usage.Currency == "" {
 		c.Usage.Currency = "USD"
 	}
@@ -1151,6 +1156,12 @@ func (c *Config) Validate() error {
 	if err := c.validateGuard(); err != nil {
 		return err
 	}
+	if err := c.validateStreams(); err != nil {
+		return err
+	}
+	if err := c.validateBackup(); err != nil {
+		return err
+	}
 	if err := c.validateEmbeddings(); err != nil {
 		return err
 	}
@@ -1273,7 +1284,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: scim.enabled needs scim.token_env")
 		}
 		if len(Secret(sc.TokenEnv)) < 32 {
-			return fmt.Errorf("config: scim.token_env names %s, which must hold a token of at least 32 characters", sc.TokenEnv)
+			return errors.New("config: the variable named by scim.token_env must hold a token of at least 32 characters")
 		}
 	}
 	if !validRoles[c.SCIM.DefaultRole] {
@@ -1393,7 +1404,7 @@ func (c *Config) validateMetrics() error {
 			return fmt.Errorf("config: metrics.addr %q is reachable from other hosts; set metrics.token_env or listen on 127.0.0.1", m.Addr)
 		}
 		if m.TokenEnv != "" && len(Secret(m.TokenEnv)) < 16 {
-			return fmt.Errorf("config: metrics.token_env names %s, which must hold a token of at least 16 characters", m.TokenEnv)
+			return errors.New("config: the variable named by metrics.token_env must hold a token of at least 16 characters")
 		}
 	}
 	r := c.Retention

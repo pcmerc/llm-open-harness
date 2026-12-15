@@ -543,6 +543,62 @@ var migrations = []string{
 		updated_by {{ID}} NOT NULL DEFAULT '',
 		updated_at {{BIG}} NOT NULL
 	)`,
+	// 24: tamper-evident audit log, audit streaming and backups. Each audit
+	// entry gets a sequence number and an HMAC chained to the previous
+	// entry; audit_head holds the newest link and the checkpoint retention
+	// leaves when it deletes old entries. audit_cursors records how far
+	// each configured stream has delivered; job_leases lets one replica at
+	// a time run a job; backups records backup runs.
+	`ALTER TABLE audit_log ADD COLUMN seq {{BIG}} NOT NULL DEFAULT 0;
+	ALTER TABLE audit_log ADD COLUMN chain {{ID}} NOT NULL DEFAULT '';
+	CREATE INDEX audit_seq ON audit_log(seq);
+	CREATE TABLE audit_head (
+		id {{BIG}} PRIMARY KEY,
+		seq {{BIG}} NOT NULL,
+		chain {{ID}} NOT NULL,
+		base_seq {{BIG}} NOT NULL,
+		base_chain {{ID}} NOT NULL
+	);
+	INSERT INTO audit_head (id, seq, chain, base_seq, base_chain) VALUES (1, 0, '', 0, '');
+	CREATE TABLE audit_cursors (
+		sink {{STR}} PRIMARY KEY,
+		delivered {{BIG}} NOT NULL,
+		owner {{ID}} NOT NULL DEFAULT '',
+		lease_until {{BIG}} NOT NULL DEFAULT 0,
+		failures {{BIG}} NOT NULL DEFAULT 0,
+		last_error {{STR}} NOT NULL DEFAULT '',
+		last_ok_at {{BIG}} NOT NULL DEFAULT 0,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE TABLE job_leases (
+		name {{STR}} PRIMARY KEY,
+		owner {{ID}} NOT NULL,
+		until_at {{BIG}} NOT NULL
+	);
+	CREATE TABLE backups (
+		id {{ID}} PRIMARY KEY,
+		name {{STR}} NOT NULL,
+		target {{STR}} NOT NULL,
+		status {{STR}} NOT NULL,
+		started_by {{ID}} NOT NULL DEFAULT '',
+		bytes {{BIG}} NOT NULL DEFAULT 0,
+		error {{STR}} NOT NULL DEFAULT '',
+		started_at {{BIG}} NOT NULL,
+		finished_at {{BIG}} NOT NULL DEFAULT 0
+	);
+	CREATE INDEX backups_started ON backups(started_at)`,
+	// 25: Chat compaction: summaries of a branch's older messages (sent
+	// instead of them) and a per-chat compaction point (per mille).
+	`ALTER TABLE chats ADD COLUMN compact_at {{BIG}} NOT NULL DEFAULT 0;
+	CREATE TABLE chat_summaries (
+		id {{ID}} PRIMARY KEY,
+		chat_id {{ID}} NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		through_id {{ID}} NOT NULL,
+		summary {{TEXT}} NOT NULL,
+		messages {{BIG}} NOT NULL,
+		created_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX chat_summaries_chat ON chat_summaries(chat_id)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes
@@ -562,7 +618,10 @@ func widen(dialect, ddl string) string {
 	})
 }
 
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context) error { return s.migrateTo(ctx, len(migrations)) }
+
+// migrateTo applies the migrations up to version.
+func (s *Store) migrateTo(ctx context.Context, version int) error {
 	if _, err := s.exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version `+typeMap[s.dialect]["BIG"]+` PRIMARY KEY)`); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
@@ -570,7 +629,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.queryRow(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&cur); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	for i := cur; i < len(migrations); i++ {
+	for i := cur; i < version; i++ {
 		ddl := widen(s.dialect, migrations[i])
 		for k, v := range typeMap[s.dialect] {
 			ddl = strings.ReplaceAll(ddl, "{{"+k+"}}", v)

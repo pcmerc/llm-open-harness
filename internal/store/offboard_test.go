@@ -196,7 +196,7 @@ func TestRetentionQueries(t *testing.T) {
 			if _, err := s.exec(ctx, `UPDATE audit_log SET created_at=? WHERE action='test.old'`, ms(old)); err != nil {
 				t.Fatal(err)
 			}
-			if n, err := s.DeleteAuditBefore(ctx, time.Now().AddDate(0, 0, -30)); err != nil || n < 1 {
+			if n, err := s.DeleteAuditBefore(ctx, time.Now().AddDate(0, 0, -30), 0); err != nil || n < 1 {
 				t.Fatalf("audit: %d %v", n, err)
 			}
 			if _, err := s.exec(ctx, `INSERT INTO usage_models (user_id, day, model, source, requests) VALUES (?,?,?,?,1)`, u.ID, Day(old), "m", UsageChat); err != nil {

@@ -78,6 +78,10 @@ type Runner struct {
 	LeaseTTL time.Duration
 	// SaveInterval is how often a streaming answer is saved (default 1s).
 	SaveInterval time.Duration
+	// CompactionRatio is the fraction of a model's context window at which
+	// a chat's older messages are summarized (agent.compaction_ratio;
+	// default 0.75). A chat may set a lower point of its own.
+	CompactionRatio float64
 }
 
 // Request asks for an answer to a user message.
@@ -334,94 +338,16 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 		return errors.New("message not found")
 	}
 
-	tools := req.Model.ToolsEnabled()
-	// Memories and linked pages work with every model; only models that
-	// can call tools also get the memory and web_fetch tools.
-	memOn := false
-	var memories []*store.ChatMemory
-	if !r.Cfg.Memory.Disabled {
-		if memOn, err = r.Store.ChatMemoryEnabled(ctx, req.User.ID); err != nil {
-			return err
-		}
-		if memOn {
-			if memories, err = r.Store.ListChatMemories(ctx, req.User.ID); err != nil {
-				return err
-			}
-		}
+	pp, err := r.prepare(ctx, req, path, st)
+	if err != nil {
+		return err
 	}
-	fetchOn := r.Fetcher != nil && !r.Cfg.WebFetch.Disabled
-	searchOn := r.Search != nil && req.Search
-	var project *store.ChatProject
-	var files []*store.ChatProjectFile
-	if req.Chat.ProjectID != "" {
-		if p, err := r.Store.GetChatProject(ctx, req.Chat.ProjectID); err == nil && p.UserID == req.User.ID {
-			project = p
-			if files, err = r.Store.ListChatProjectFiles(ctx, p.ID, true); err != nil {
-				return err
-			}
-		}
-	}
-	// Project files go into the prompt whole when they fit; otherwise the
-	// passages that best match each message go with it, and models with
-	// tools can search the files.
-	room := docRoom(req.Model.ContextWindow, req.Model.MaxTokens)
-	rt := newRetriever(r, req)
-	var pidx *projectIndex
-	if len(files) > 0 && !projectFits(files, room) {
-		pidx = newProjectIndex(rt, files)
-	}
-	pin := PromptInput{Base: r.Cfg.SystemPrompt, Now: time.Now(), UserName: req.User.Name, Project: project, Files: files, FilesExcerpted: pidx != nil,
-		MemoryMax: r.Cfg.Memory.MaxChars, Fetch: fetchOn, Hosts: r.Cfg.WebFetch.AllowedHosts, Tools: tools}
-	var arts *artifactSet
-	if !r.Cfg.Artifacts.Disabled {
-		if arts, err = r.loadArtifacts(ctx, req, path, st); err != nil {
-			return err
-		}
-		st.mu.Lock()
-		st.artifactSet = arts
-		st.mu.Unlock()
-		pin.Artifacts = true
-	}
-	if searchOn {
-		pin.Search = r.Search.Name()
-	}
-	cat := r.catalog(req.User.ID)
-	var skillList []skills.Summary
-	if cat != nil {
-		if skillList, err = cat.List(ctx); err != nil {
-			slog.Warn("chat: list skills", "err", err)
-			skillList = nil
-		}
-		pin.Skills = skills.PromptSection(skillList, tools)
-	}
-	if memOn {
-		pin.Memories = memories
-		if pin.Memories == nil {
-			pin.Memories = []*store.ChatMemory{}
-		}
-	}
-	system := SystemPrompt(pin)
-	var specs []llm.ToolSpec
-	if tools && searchOn {
-		specs = append(specs, webSearchSpec)
-	}
-	if tools && fetchOn {
-		specs = append(specs, webFetchSpec)
-	}
-	if tools && pidx != nil {
-		specs = append(specs, projectSearchSpec)
-	}
-	if tools && arts != nil {
-		specs = append(specs, createArtifactSpec(r.Cfg.Artifacts.MaxBytes), updateArtifactSpec)
-	}
-	if tools && memOn {
-		specs = append(specs, memorySaveSpec(r.Cfg.Memory.MaxChars), memoryDeleteSpec)
-	}
-	if tools && len(skillList) > 0 {
-		specs = append(specs, skillSpecs(r.SkillScripts != nil)...)
-	}
-	if tools {
-		specs = append(specs, r.mcpSpecs(req.User.Role)...)
+	tools, memOn, searchOn, room, rt, pidx, arts, cat, skillList, system, specs :=
+		pp.tools, pp.memOn, pp.searchOn, pp.room, pp.rt, pp.pidx, pp.arts, pp.cat, pp.skillList, pp.system, pp.specs
+	// The messages a summary stands in for are sent as that summary.
+	summary, hist, err := r.summaryFor(ctx, req.Chat.ID, path)
+	if err != nil {
+		return err
 	}
 
 	var userTexts []string
@@ -433,12 +359,12 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	gate := NewGate(userTexts, r.Cfg.WebFetch.AllowedHosts)
 	gate.Add(searchedURLs(path))
 	// Have the vision model read files this model can't take.
-	read := r.describe(ctx, req, path, st, send)
+	read := r.describe(ctx, req, hist, st, send)
 	attachRoom := room
 	if pidx != nil {
 		attachRoom = room - room/4
 	}
-	exchanges, err := r.history(ctx, req, path, tools, attachRoom, rt)
+	exchanges, err := r.history(ctx, req, hist, tools, attachRoom, rt)
 	if err != nil {
 		return err
 	}
@@ -478,6 +404,9 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 		last := exchanges[len(exchanges)-1]
 		last[0] = withSources(last[0], srcs, false)
 	}
+	// Near the compaction point, older exchanges are summarized; what still
+	// doesn't fit is dropped, oldest first.
+	exchanges = r.autoCompact(ctx, req, hist, exchanges, summary, system, specs, send)
 	history := fitContext(system, exchanges, req.Model.ContextWindow-req.Model.MaxTokens)
 
 	// Once web content is in the answer, memories can't change in it.
@@ -542,6 +471,118 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 		st.dirty = true
 		st.mu.Unlock()
 	}
+}
+
+// prepared is what a model call is built from, before the messages.
+type prepared struct {
+	tools, memOn, fetchOn, searchOn bool
+	memories                        []*store.ChatMemory
+	files                           []*store.ChatProjectFile
+	room                            int
+	rt                              *retriever
+	pidx                            *projectIndex
+	pin                             PromptInput
+	arts                            *artifactSet
+	cat                             skills.Catalog
+	skillList                       []skills.Summary
+	system                          string
+	specs                           []llm.ToolSpec
+}
+
+// prepare builds the system prompt and tools for an answer on path.
+func (r *Runner) prepare(ctx context.Context, req Request, path []*store.ChatMessage, st *turnState) (*prepared, error) {
+	tools := req.Model.ToolsEnabled()
+	// Memories and linked pages work with every model; only models that
+	// can call tools also get the memory and web_fetch tools.
+	var err error
+	memOn := false
+	var memories []*store.ChatMemory
+	if !r.Cfg.Memory.Disabled {
+		if memOn, err = r.Store.ChatMemoryEnabled(ctx, req.User.ID); err != nil {
+			return nil, err
+		}
+		if memOn {
+			if memories, err = r.Store.ListChatMemories(ctx, req.User.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	fetchOn := r.Fetcher != nil && !r.Cfg.WebFetch.Disabled
+	searchOn := r.Search != nil && req.Search
+	var project *store.ChatProject
+	var files []*store.ChatProjectFile
+	if req.Chat.ProjectID != "" {
+		if p, err := r.Store.GetChatProject(ctx, req.Chat.ProjectID); err == nil && p.UserID == req.User.ID {
+			project = p
+			if files, err = r.Store.ListChatProjectFiles(ctx, p.ID, true); err != nil {
+				return nil, err
+			}
+		}
+	}
+	// Project files go into the prompt whole when they fit; otherwise the
+	// passages that best match each message go with it, and models with
+	// tools can search the files.
+	room := docRoom(req.Model.ContextWindow, req.Model.MaxTokens)
+	rt := newRetriever(r, req)
+	var pidx *projectIndex
+	if len(files) > 0 && !projectFits(files, room) {
+		pidx = newProjectIndex(rt, files)
+	}
+	pin := PromptInput{Base: r.Cfg.SystemPrompt, Now: time.Now(), UserName: req.User.Name, Project: project, Files: files, FilesExcerpted: pidx != nil,
+		MemoryMax: r.Cfg.Memory.MaxChars, Fetch: fetchOn, Hosts: r.Cfg.WebFetch.AllowedHosts, Tools: tools}
+	var arts *artifactSet
+	if !r.Cfg.Artifacts.Disabled {
+		if arts, err = r.loadArtifacts(ctx, req, path, st); err != nil {
+			return nil, err
+		}
+		st.mu.Lock()
+		st.artifactSet = arts
+		st.mu.Unlock()
+		pin.Artifacts = true
+	}
+	if searchOn {
+		pin.Search = r.Search.Name()
+	}
+	cat := r.catalog(req.User.ID)
+	var skillList []skills.Summary
+	if cat != nil {
+		if skillList, err = cat.List(ctx); err != nil {
+			slog.Warn("chat: list skills", "err", err)
+			skillList = nil
+		}
+		pin.Skills = skills.PromptSection(skillList, tools)
+	}
+	if memOn {
+		pin.Memories = memories
+		if pin.Memories == nil {
+			pin.Memories = []*store.ChatMemory{}
+		}
+	}
+	system := SystemPrompt(pin)
+	var specs []llm.ToolSpec
+	if tools && searchOn {
+		specs = append(specs, webSearchSpec)
+	}
+	if tools && fetchOn {
+		specs = append(specs, webFetchSpec)
+	}
+	if tools && pidx != nil {
+		specs = append(specs, projectSearchSpec)
+	}
+	if tools && arts != nil {
+		specs = append(specs, createArtifactSpec(r.Cfg.Artifacts.MaxBytes), updateArtifactSpec)
+	}
+	if tools && memOn {
+		specs = append(specs, memorySaveSpec(r.Cfg.Memory.MaxChars), memoryDeleteSpec)
+	}
+	if tools && len(skillList) > 0 {
+		specs = append(specs, skillSpecs(r.SkillScripts != nil)...)
+	}
+	if tools {
+		specs = append(specs, r.mcpSpecs(req.User.Role)...)
+	}
+	return &prepared{tools: tools, memOn: memOn, fetchOn: fetchOn, searchOn: searchOn, memories: memories, files: files,
+		room: room, rt: rt, pidx: pidx, pin: pin, arts: arts, cat: cat, skillList: skillList, system: system, specs: specs}, nil
 }
 
 // call makes one model call, streaming text to the client.

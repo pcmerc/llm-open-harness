@@ -451,7 +451,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 			return err
 		}
 		msgs := r.shorten(withSummary(summary, conv.msgs), toolSpecs)
-		if EstimateTokens(system, msgs) > int(float64(model.ContextWindow)*r.Cfg.CompactionRatio) {
+		if EstimateTokens(system, msgs) > int(float64(model.ContextWindow)*r.CompactRatio(sess)) {
 			if err := r.compact(ctx, sessionID, user.ID, model, summary, conv); err != nil {
 				slog.Warn("compaction failed", "session", sessionID, "err", err)
 			} else {
