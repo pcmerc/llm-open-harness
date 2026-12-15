@@ -59,6 +59,7 @@
 | `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
 | `internal/chat` | The Chat harness: a message tree with versions, the answer runner (streaming, stop, run leases, context fitting, attachments resent within a budget), linked pages read for every model ("sources"), document text planned into the context window, web search (the `web_search` tool, or an automatic search decision and result pages for models without tools), the vision describer (pictures and scanned PDF pages read by a vision model for models that can't, pages rendered with pdftoppm), the `web_fetch` and memory tools for models that call tools, skills (listed in the prompt, loaded by tool models, given with `/name` or picked by one short call for models without tools), the SSRF-safe page fetcher and the chat system prompt. |
 | `internal/skills` | Skills: SKILL.md parsing and checks, zip import and GitHub archive discovery (Claude Code plugin layout or any folder of skills) read in memory with size, entry and path limits, the download at a pinned commit, the per-user catalog (own skills, then shared ones), the `use_skill`, `read_skill_file` and `run_skill_script` tool definitions shared by Chat and coding sessions, and script runs in the sandbox without network. |
+| `internal/voice` | Speech-to-text and text-to-speech clients for OpenAI-compatible `/audio/transcriptions` and `/audio/speech` (OpenAI, LocalAI, vLLM, Speaches, Kokoro): multipart uploads from memory, no redirects, size-capped answers, audio signature checks, errors without provider bodies. |
 | `internal/websearch` | Clients for SearXNG, the Brave Search API and Tavily: only the configured endpoint, no redirects, size-capped answers, results reduced to plain text and http(s) URLs. |
 | `internal/docs` | Reads documents attached in Chat (PDF, Word, Excel and PowerPoint including the 97-2003 formats through a bounded compound-file reader, OpenDocument, RTF, EPUB, .eml and Outlook .msg, HTML, text) into text with bounded sizes, optionally converting 97-2003 files with headless LibreOffice, and ranks passages against a question (BM25) for documents too long for the context window. Ported from lounge-mcp-server. |
 | `internal/server` | HTTP API, SSE streaming, workspace file transfer, projects, library, search, schedules, session-rail endpoints, admin endpoints, and the embedded web UI (`ui/`, cookie sessions with CSRF protection) with its help (`ui/help.json`). |
@@ -96,6 +97,13 @@ approval path.
   A session may set a lower point of its own (`config.compact_at`, from 0.3
   up to the server's ratio), and `POST /v1/sessions/{id}/compact` summarizes
   on request under the session lease.
+* *Voice:* the browser records with MediaRecorder (silence detection for
+  hands-free) and posts the audio to `/v1/voice/transcriptions`, which checks
+  role, model locality and budgets, holds the audio in memory for the one
+  provider call and returns text to the message box. Read-aloud strips
+  Markdown in the browser and posts parts of at most `max_chars` to
+  `/v1/voice/speech` (guard applied), or uses on-device voices. Usage is
+  recorded under source `voice`.
 * *Chat compaction:* the chat runner estimates each request the same way.
   Above the chat's point, all but the last two exchanges of the branch are
   summarized by the chat's model (with the previous summary) into a row of

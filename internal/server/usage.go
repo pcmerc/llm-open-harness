@@ -52,6 +52,12 @@ func (s *Server) prices() map[string]*config.Price {
 	if p := s.Cfg.Embeddings.Price; p != nil {
 		prices[store.UsageEmbeddings] = p
 	}
+	if p := s.Cfg.Voice.Transcription.Price; p != nil {
+		prices[store.UsageTranscription] = p
+	}
+	if p := s.Cfg.Voice.Speech.Price; p != nil {
+		prices[store.UsageSpeech] = p
+	}
 	return prices
 }
 
@@ -103,8 +109,8 @@ func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request) {
 		by = "user"
 	}
 	source := q.Get("source")
-	if source != "" && source != store.UsageChat && source != store.UsageCode && source != store.UsageSearch {
-		writeErr(w, 400, "source must be chat, code or search")
+	if source != "" && source != store.UsageChat && source != store.UsageCode && source != store.UsageSearch && source != store.UsageVoice {
+		writeErr(w, 400, "source must be chat, code, search or voice")
 		return
 	}
 	sq := store.UsageQuery{From: store.Day(from), To: store.Day(to), By: by, UserID: q.Get("user"), Model: q.Get("model"), Source: source}

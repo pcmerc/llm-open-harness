@@ -239,6 +239,8 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   fails the build if any UI module (`ui/*.js`, `ui/views/*.js`) contains an
   HTML sink such as `innerHTML`, inline styles, `javascript:` URLs or browser
   storage. Links built from data accept only same-origin paths and fragments.
+* `Permissions-Policy` blocks camera and geolocation, and the microphone
+  unless voice input is on (then only for the UI's own origin).
 * UI preferences (theme, hidden sidebar items, rail state) are stored on the
   server (`/v1/me/prefs`, a JSON object of at most 16 KiB), never in
   `localStorage`, so nothing sensitive persists in the browser.
@@ -728,6 +730,36 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * Embedding requests have per-request timeouts, batch and passage limits
   (`batch_size`, `max_chunks`) and are counted in the usage report; one
   replica indexes at a time and pauses after failures.
+
+### Voice
+* Off until `voice.transcription`, `voice.speech` or
+  `voice.browser_recognition` is set; `voice.disabled` turns all of it off.
+  Audio goes only to the configured provider's address, with the same
+  transport rules as models, no redirects and per-request timeouts. Provider
+  error bodies are never logged or returned.
+* Recordings (`POST /v1/voice/transcriptions`) must be an allowed audio type
+  whose bytes start with a known audio signature, at most `max_bytes`; at
+  most 8 are held in memory at once. They are never written to disk, logged
+  or stored, and the buffer is cleared after the request. The transcript is
+  returned to the user's message box, not sent anywhere else.
+* The sensitive-data guard can't check audio. Text read aloud by a server
+  voice model passes the caller's policy first (masked values become
+  placeholders, blocked ones are withheld).
+* A cloud audio model is refused for conversations with a local model unless
+  its `cloud_for_local` is set (the client names the model; it must be one
+  the caller may use). The UI never offers browser recognition for local
+  models, and only asks for it after warning that most browsers send audio
+  to their maker; device read-aloud uses on-device voices (`localService`)
+  only.
+* Speech responses are returned with the type the server asked for, only
+  after the bytes look like audio, with `Cache-Control: no-store`,
+  `nosniff` and a sandbox CSP. The UI plays them from `blob:` URLs
+  (`media-src blob:`).
+* The UI's `Permissions-Policy` allows the microphone (`microphone=(self)`)
+  only while voice input can be used, and never in the sandboxed diagram
+  frame. Transcription needs session:run:own; both routes honour
+  `allowed_roles`, the daily token budget and monthly budgets, and are
+  rate limited like every API call.
 
 ### Git repositories
 * Off by default, and refused at start-up without `encryption.key_env`:

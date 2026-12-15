@@ -179,6 +179,7 @@
      "ul": [
       "**Send**: type in the box at the bottom and press Enter. Shift+Enter adds a new line.",
       "**Attach files**: the paper clip uploads files into the workspace and attaches them to your next message (shown as chips above the box; the × only detaches, the file stays). The agent can work on them with its tools, and the message also gives it what tools can't read: the text of documents (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, email and text files, up to 100,000 characters each) and pictures, for models that can see them. For models that can't, a vision model describes the picture when your administrator set one up; otherwise the picture is refused. Pictures are read from the workspace each time the model is called, so a picture you delete or replace is no longer shown. Attachments can't be queued: send them when the run ends.",
+      "**Voice input**: the microphone next to the paper clip turns what you say into text in the message box (shown when your server offers it). The speaker under a reply of the agent reads it aloud. See Voice.",
       "**Search** (when your administrator turned it on for coding sessions): lets the agent search the web for this message with the `web_search` tool, for documentation, error messages or release notes. It is off in each session until you turn it on. Only the agent's search queries go to the search service, never your files, but they leave the server even when the sandbox has no network. Results are treated as untrusted. A queued message keeps the Search setting it was queued with.",
       "**Queue**: while the agent is working, press Enter (or the queue button) to queue a follow-up instead of waiting. Ctrl+Enter (⌘↵) queues at any time. Queued messages appear above the box and run in order, each after the previous turn finishes. Remove one with its ×. If a turn fails or you press **Stop**, the queue pauses; click **Run next** to continue. Up to 20 messages can wait.",
       "**Attach** (+ icon): upload files into the workspace root. They become the starting point for change tracking, so they don't show as changes.",
@@ -384,6 +385,51 @@
    ]
   },
   {
+   "id": "voice",
+   "title": "Voice",
+   "blocks": [
+    {
+     "p": "You can speak instead of typing, have answers read aloud, and talk with a model hands-free. What is available depends on how your administrator set up the server."
+    },
+    {
+     "table": {
+      "head": [
+       "Control",
+       "What it does"
+      ],
+      "rows": [
+       [
+        "Microphone",
+        "In the message box of Chat and Code sessions. Click it and speak; click it again to stop (Esc cancels). Your words are added to the message box, where you can correct them before you send. The browser asks once for permission to use the microphone."
+       ],
+       [
+        "Speaker",
+        "Under an answer in Chat and a reply in a Code session. Reads it aloud; click it again to stop. Code blocks, link addresses and formatting are skipped."
+       ],
+       [
+        "Hands-free",
+        "In Chat, next to the model picker. The app listens, sends what you said once you pause, reads the answer aloud and listens again. Esc interrupts the answer and listens again; Esc while it listens, or clicking the button, stops. It stops by itself when nothing is heard three times in a row."
+       ]
+      ]
+     }
+    },
+    {
+     "h": "Where your voice goes"
+    },
+    {
+     "ul": [
+      "**The server's speech model** (when your administrator set one up): the recording is sent to the server, passed to the speech model to make text, and dropped. It isn't stored, logged or kept with your chat; only the text you send is.",
+      "**Your browser's speech recognition**: when the server has no speech model, your administrator can let you use your browser's own. The app asks first, because most browsers do this on their maker's servers (Google for Chrome, Apple for Safari, Microsoft for Edge), outside your organization's controls. Your answer is remembered in your preferences.",
+      "**Local models**: when the model you talk to runs on your organization's own servers, your voice isn't sent to a cloud speech service unless your administrator allows it, and the browser's recognition isn't offered. The microphone then shows why it is off.",
+      "**Reading aloud** uses the server's voice model when there is one; answers then pass the sensitive-data policy first, like anything sent to a model. Otherwise voices installed on your device read them; the browser's online voices are never used, so the text stays on your device."
+     ]
+    },
+    {
+     "p": "Voice input and reading aloud count toward your token budget and your team's budget like other model requests, and stop with them."
+    }
+   ]
+  },
+  {
    "id": "chat",
    "title": "Chat",
    "blocks": [
@@ -400,6 +446,14 @@
        [
         "Paper clip",
         "Attach files, also by pasting or dropping them on the message box. **Documents** work with every model, local or cloud: PDF; Word (.docx, .doc, .docm, .dotx), Excel (.xlsx, .xls, .xlsm, .xltx) and PowerPoint (.pptx, .ppt, .pptm, .potx); OpenDocument (.odt, .ods, .odp); RTF; EPUB; email (.eml and Outlook .msg); web pages; and text files (.txt, .md, .csv, .json, code and the like). Macros in Office files are never run, and password-protected files can't be read. Their text is read once when you attach them; a long document is cut to the passages that best match your message, so it fits small local models too. Models that read PDFs or images themselves get the file instead. **Images** go to models that can see them. For models that can't, the server's vision model (if your administrator set one up) reads them first, and the answer shows a **Read … with the vision model** line; it also reads **scanned PDFs**, which have no text of their own. Its reading is kept with the file and reused. Limits: the server's size per file and files per message."
+       ],
+       [
+        "Microphone",
+        "Shown when your server offers voice input. Click it, speak, and click it again: your words are added to the message box for you to check and send. Esc cancels. The recording is only used to make the text and isn't kept. See Voice."
+       ],
+       [
+        "Hands-free",
+        "Talk with the model: it listens, sends what you said when you pause, reads the answer aloud and listens again. Esc interrupts the answer; click it again to stop. See Voice."
        ],
        [
         "Search",
@@ -432,7 +486,7 @@
      "h": "Answers"
     },
     {
-     "p": "Answers are shown as they are written and formatted from Markdown: headings, lists, tables, quotes and code blocks with a **Copy** button. Images in answers are shown as links, never loaded, and links open in a new tab without telling the site where you came from. Hover a link to see its real address. A **Thought process** section shows a reasoning model's thinking."
+     "p": "Answers are shown as they are written and formatted from Markdown: headings, lists, tables, quotes and code blocks with a **Copy** button. Images in answers are shown as links, never loaded, and links open in a new tab without telling the site where you came from. Hover a link to see its real address. A **Thought process** section shows a reasoning model's thinking. The speaker button under an answer reads it aloud; click it again to stop."
     },
     {
      "h": "Editing, regenerating and versions"
@@ -1574,6 +1628,29 @@
    ]
   },
   {
+   "id": "voice-admin",
+   "title": "Voice",
+   "blocks": [
+    {
+     "p": "Users can dictate messages, have answers read aloud and talk with a model hands-free in Chat. Both directions use OpenAI-compatible audio APIs, so they work with OpenAI and with local servers (LocalAI, vLLM, Speaches, Kokoro-FastAPI and the like). Everything is off until configured, except reading aloud with the device's own voices."
+    },
+    {
+     "code": "providers:\n  - name: speech\n    type: localai              # or openai with api_key_env\n    base_url: http://127.0.0.1:8080/v1\nvoice:\n  transcription:\n    provider: speech\n    model: whisper-1\n    max_seconds: 120\n  speech:\n    provider: speech\n    model: kokoro\n    voice: af_heart\n  browser_recognition: false   # opt-in fallback; may send audio to the browser's maker"
+    },
+    {
+     "ul": [
+      "**Recordings** are held in memory for one request: checked (type allowlist and the file's own signature), passed to the transcription model and dropped. They are never written to disk, logged or stored; the text goes into the user's message box for review. At most 8 recordings are held at once.",
+      "**Speech-to-text**: `POST /v1/voice/transcriptions` needs session:run:own and the model the user is talking to (`?model=`). Without a server model, `browser_recognition` lets users opt in to their browser's recognition after a warning.",
+      "**Reading aloud**: `POST /v1/voice/speech` applies the user's sensitive-data policy to the text first (masked values are read as placeholders, blocked ones are withheld). Without a server model, the UI uses voices installed on the device (`localService`), never online browser voices.",
+      "**Local models**: a cloud audio model is refused for conversations with a local model unless its `cloud_for_local` is set; browser recognition is never offered for them.",
+      "**Budgets**: both routes are refused when the user's daily token budget or a monthly budget is used up, and their tokens are counted in **Admin → Usage** under the models `transcription` and `speech` and the source Voice.",
+      "**Browser**: the UI's Permissions-Policy allows the microphone for its own pages only when voice input can be used (`microphone=()` otherwise, and always in the sandboxed diagram frame); its CSP allows `media-src blob:` to play audio from the server.",
+      "**Errors** never include the provider's response or its key; redirects from the audio provider are not followed."
+     ]
+    }
+   ]
+  },
+  {
    "id": "config",
    "title": "Configuration reference",
    "blocks": [
@@ -2222,6 +2299,86 @@
        [
         "embeddings.price",
         "Price per million input tokens (`input`) for estimated costs in the usage report, under the model `embeddings`."
+       ],
+       [
+        "voice.disabled",
+        "Turn every voice feature off: no microphone or speaker buttons, and the page's Permissions-Policy blocks the microphone. Default false."
+       ],
+       [
+        "voice.transcription.provider",
+        "A `providers[]` entry of type openai or a local preset (vllm, localai, lmstudio, llamacpp, sglang, tgi) that serves the OpenAI `/audio/transcriptions` API. Unset: no server transcription."
+       ],
+       [
+        "voice.transcription.model",
+        "The speech-to-text model, e.g. `gpt-4o-mini-transcribe`, `whisper-1` or `Systran/faster-whisper-small`. Required with a provider."
+       ],
+       [
+        "voice.transcription.language",
+        "Optional two-letter ISO-639-1 hint such as `en`; empty lets the model detect the language."
+       ],
+       [
+        "voice.transcription.max_seconds",
+        "Longest recording, in seconds (5-600). Default 120. The browser stops recording there."
+       ],
+       [
+        "voice.transcription.max_bytes",
+        "Largest upload (64 KiB-100 MiB). Default 25 MiB, OpenAI's limit."
+       ],
+       [
+        "voice.transcription.allowed_roles",
+        "Roles that may use server transcription; empty = every role that can write messages."
+       ],
+       [
+        "voice.transcription.cloud_for_local",
+        "Let a cloud transcription model hear users talking to a local model. Default false: voice input is off for them (browser recognition too)."
+       ],
+       [
+        "voice.transcription.timeout",
+        "Per request (1s-10m). Default 60s."
+       ],
+       [
+        "voice.transcription.price",
+        "Price per million tokens (`input`, `output`) for estimated costs. Models that report no tokens are counted at 10 input tokens per second of audio plus the text at 4 characters a token."
+       ],
+       [
+        "voice.speech.provider",
+        "A `providers[]` entry (openai or a local preset) serving the OpenAI `/audio/speech` API, e.g. OpenAI, Kokoro-FastAPI, Speaches or LocalAI. Unset: answers are read by voices installed on the user's device."
+       ],
+       [
+        "voice.speech.model",
+        "The text-to-speech model, e.g. `gpt-4o-mini-tts`, `tts-1` or `kokoro`. Required with a provider."
+       ],
+       [
+        "voice.speech.voice",
+        "The model's voice, e.g. `alloy` or `af_heart`. Default `alloy`."
+       ],
+       [
+        "voice.speech.format",
+        "Audio format: mp3 (default), opus, aac, flac or wav."
+       ],
+       [
+        "voice.speech.max_chars",
+        "Most characters read in one request (100-20000). Default 4000; the browser sends longer answers in parts."
+       ],
+       [
+        "voice.speech.allowed_roles",
+        "Roles that may use the server's voice; empty = all. Others use their device's voices."
+       ],
+       [
+        "voice.speech.cloud_for_local",
+        "Let a cloud speech model read answers of local models. Default false: those are read by the device's voices."
+       ],
+       [
+        "voice.speech.timeout",
+        "Per request (1s-10m). Default 60s."
+       ],
+       [
+        "voice.speech.price",
+        "Price per million tokens for estimated costs; text read aloud is counted at 4 characters a token."
+       ],
+       [
+        "voice.browser_recognition",
+        "Let users opt in to the browser's own speech recognition when the server has no transcription model (or not for their role). Default false: most browsers send the audio to their maker. Never offered for local models."
        ],
        [
         "guard.secrets",
@@ -3081,7 +3238,7 @@
      "h": "Usage report"
     },
     {
-     "p": "Every model request in Chat and Code is counted per user, day (UTC), model and where it was spent: answers, searches, skill picks, files read by the vision model, and coding-session steps and compaction. Requests to the embedding model (search by meaning) are counted under the model `embeddings` and the source Search, outside the daily token budget. Open **Admin → Usage** to see the totals by user, model, day or Chat/Code/Search over a range of days, or download them as CSV. `harness usage` prints the same report."
+     "p": "Every model request in Chat and Code is counted per user, day (UTC), model and where it was spent: answers, searches, skill picks, files read by the vision model, and coding-session steps and compaction. Requests to the embedding model (search by meaning) are counted under the model `embeddings` and the source Search, outside the daily token budget. Voice input and reading aloud are counted under the models `transcription` and `speech` and the source Voice. Open **Admin → Usage** to see the totals by user, model, day or Chat/Code/Search/Voice over a range of days, or download them as CSV. `harness usage` prints the same report."
     },
     {
      "p": "Give models a `price` (per million tokens) to see estimated costs. Cached input is charged at `cache_read` and `cache_write` when they are set. Rows that include models with no price are marked and listed, so a partial total isn't mistaken for the whole. Costs are estimates from your configuration, not your provider's bill."
@@ -3334,7 +3491,8 @@
       "The sensitive-data guard checks every request to every model, cloud or local: messages, files, tool output, tool calls the model wrote, memories, instructions and text sent to the embedding model. Masked values become placeholders keyed with an HMAC of the value (key derived from the token pepper), so the same value always gets the same placeholder and the placeholder reveals nothing. Stored chats and sessions keep what people wrote; the guard decides only what models see. See **Sensitive-data guard**.",
       "The audit log is a keyed hash chain that **Check integrity** verifies, and `audit.streams` copies every entry off the server as it is written, so changing or removing entries shows up. Webhook requests can be signed with `secret_env`; syslog uses TLS except to a local relay.",
       "Backups are encrypted with their own key and checked end to end on restore. A restore refuses a database or directory that isn't empty, a wrong data key or token pepper, and archive paths that would leave the restore directories.",
-      "Context and compaction: the context view lists only names and sizes of tools, skills, memories and files, never their text, and only to whoever may read the session or chat. Summaries are written by the same model under the same sensitive-data guard and budgets as any call, are stored sealed like messages, and replace older messages only on the model's side; Compact now is limited to the owner (and admins for Code sessions) and never runs alongside a turn."
+      "Context and compaction: the context view lists only names and sizes of tools, skills, memories and files, never their text, and only to whoever may read the session or chat. Summaries are written by the same model under the same sensitive-data guard and budgets as any call, are stored sealed like messages, and replace older messages only on the model's side; Compact now is limited to the owner (and admins for Code sessions) and never runs alongside a turn.",
+      "Voice recordings are held in memory for one request and never stored or logged; the microphone is only allowed for the UI's own pages while voice input is on, and never in the sandboxed frame. Text read aloud by a server voice model passes the sensitive-data policy first; device read-aloud uses on-device voices only."
      ]
     }
    ]
@@ -3457,7 +3615,7 @@
        ],
        [
         "GET /v1/me",
-        "Current user, auth method, token usage today, which features are on (chat, skills, skill_scripts, skills_github) and `retention` (`chat_days`, `session_days`)."
+        "Current user, auth method, token usage today, which features are on (chat, skills, skill_scripts, skills_github), `voice` (`transcription`, `speech`, `browser_recognition`, `transcription_cloud`, `speech_cloud`, `transcription_not_for_local`, `speech_not_for_local`, `max_seconds`, `speech_max_chars`; null when voice is disabled) and `retention` (`chat_days`, `session_days`)."
        ],
        [
         "GET /v1/me/prefs",
@@ -3490,6 +3648,14 @@
        [
         "PUT /v1/me/notifications",
         "Turn notification emails on or off, e.g. `{\"approval\": false}`. Kinds: approval, schedule_failed, share, chat_share. Audited as `notifications.update`."
+       ],
+       [
+        "POST /v1/voice/transcriptions",
+        "Turn a recording into text. Body: the raw audio with its `Content-Type` (audio/webm, ogg, mp4, mpeg, wav or flac); `?model=` the model the user is talking to (required, for role and local-model checks); optional `?seconds=` the recording's length. Returns `{text}`. The audio is never stored. 404 without `voice.transcription`, 403 for a role or a local model it isn't for, 413 over `max_bytes`, 415 for anything that isn't audio, 402/429 over a budget. Needs session:run:own."
+       ],
+       [
+        "POST /v1/voice/speech",
+        "Read text aloud: `{text, model}` (at most `voice.speech.max_chars`). Returns the audio (`audio/mpeg` and the like, `Cache-Control: no-store`, a sandbox CSP). The text passes the caller's sensitive-data policy first. 404 without `voice.speech`. Needs session:read:own."
        ],
        [
         "GET /v1/models",
@@ -4041,7 +4207,7 @@
        ],
        [
         "GET /v1/admin/usage",
-        "Token usage report: `?from=&to=` (days, YYYY-MM-DD, UTC; default the last 30 days; at most 366), `by=user|model|day|source`, optional `user`, `model` and `source=chat|code|search`, `format=csv`. Returns `{from, to, by, currency, priced, unpriced_models, rows, total}`; each row has requests, input, output and cache tokens and `cost` (estimated, null without a price; `cost_partial` when some models have none). CSV cells that would run as a spreadsheet formula start with `'`. Needs users:manage."
+        "Token usage report: `?from=&to=` (days, YYYY-MM-DD, UTC; default the last 30 days; at most 366), `by=user|model|day|source`, optional `user`, `model` and `source=chat|code|search|voice`, `format=csv`. Returns `{from, to, by, currency, priced, unpriced_models, rows, total}`; each row has requests, input, output and cache tokens and `cost` (estimated, null without a price; `cost_partial` when some models have none). CSV cells that would run as a spreadsheet formula start with `'`. Needs users:manage."
        ],
        [
         "GET /v1/admin/mail",

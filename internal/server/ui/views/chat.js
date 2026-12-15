@@ -12,6 +12,7 @@ import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, 
 import { shareDialog } from "./session.js";
 import { artifactPane, artifactCard, splitFences, KIND_NAMES } from "./artifacts.js";
 import { contextButton } from "../context.js";
+import { micButton, insertInto, speakButton, conversation, voiceOn, stopSpeaking } from "../voice.js";
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -49,6 +50,7 @@ function composer(opts) {
   let effort = opts.effort || "";
   let busy = false;
   const atts = []; // {file, info, status: uploading|ready|error, node}
+  const modelWatchers = [];
 
   const input = el("textarea", { class: "composer-input", rows: 1, maxlength: settings.max_message_chars || 100000,
     placeholder: opts.placeholder || "Message", "aria-label": "Message" });
@@ -91,13 +93,19 @@ function composer(opts) {
     effortSel.hidden = !(model && model.efforts && model.efforts.length);
     sendBtn.hidden = busy;
     stopBtn.hidden = !busy;
+    if (mic) mic.refresh();
     for (const x of atts) {
       const scan = !!x.info && x.info.media_type === "application/pdf" && !x.info.read;
       x.node.classList.toggle("bad", !!x.info && ((IMAGE_TYPES.includes(x.info.media_type) && !seesImages()) || (scan && !readsScans())));
     }
   };
   if (model) modelSel.value = model.alias;
-  modelSel.addEventListener("change", () => { model = models.find((m) => m.alias === modelSel.value); refreshTools(); if (opts.onModel) opts.onModel(model.alias); });
+  modelSel.addEventListener("change", () => {
+    model = models.find((m) => m.alias === modelSel.value);
+    refreshTools();
+    if (opts.onModel) opts.onModel(model.alias);
+    for (const fn of modelWatchers) fn();
+  });
   effortSel.addEventListener("change", () => { effort = effortSel.value; });
 
   const addFiles = async (files) => {
@@ -138,13 +146,13 @@ function composer(opts) {
   fileInput.addEventListener("change", () => { addFiles([...fileInput.files]); fileInput.value = ""; });
 
   const budget = budgetNotice();
-  const f = el("form", { class: "composer chat-composer", onsubmit: async (ev) => {
-    ev.preventDefault();
-    if (busy) return;
+  // submit sends what is in the box; false when it wasn't sent.
+  const submit = async () => {
+    if (busy) return false;
     const text = input.value;
-    if (!text.trim() && !atts.length) return;
-    if (atts.some((x) => x.status === "uploading")) { toast("Wait for the files to upload"); return; }
-    if (atts.some((x) => x.status === "error")) { toast("Remove the files that failed to upload", "error"); return; }
+    if (!text.trim() && !atts.length) return false;
+    if (atts.some((x) => x.status === "uploading")) { toast("Wait for the files to upload"); return false; }
+    if (atts.some((x) => x.status === "error")) { toast("Remove the files that failed to upload", "error"); return false; }
     const ok = await opts.onSend({ text, attachments: atts.map((x) => x.info.id), model: model && model.alias, effort, web_search: search });
     budget.refresh();
     if (ok !== false) {
@@ -153,11 +161,15 @@ function composer(opts) {
       atts.splice(0);
       attRow.replaceChildren();
     }
-  } },
+    return ok !== false;
+  };
+  // Voice input: the words land in the box to be checked before sending.
+  const mic = micButton({ model: () => model && model.alias, local: () => !!(model && model.local), insert: (t) => insertInto(input, t), disabled: () => busy });
+  const f = el("form", { class: "composer chat-composer", onsubmit: (ev) => { ev.preventDefault(); submit(); } },
   budget.node,
   el("div", { class: "composer-box" }, attRow, input,
     el("div", { class: "composer-bar" },
-      el("div", { class: "composer-tools" }, attachBtn, fileInput, searchBtn, modelSel, effortSel, opts.extra || null),
+      el("div", { class: "composer-tools" }, attachBtn, fileInput, mic.node, searchBtn, modelSel, effortSel, opts.extra || null),
       el("div", { class: "composer-tools" }, stopBtn, sendBtn))));
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); }
@@ -175,7 +187,12 @@ function composer(opts) {
     focus: () => input.focus(),
     setText: (t) => { input.value = t; grow(); },
     setBusy: (b) => { busy = b; refreshTools(); },
+    // send sends text as if typed (hands-free).
+    send: (t) => { input.value = t; grow(); return submit(); },
+    stopVoice: () => mic.stop(),
+    onModelChange: (fn) => modelWatchers.push(fn),
     model: () => model && model.alias,
+    local: () => !!(model && model.local),
     search: () => search,
   };
 }
@@ -191,7 +208,9 @@ route(/^#\/chat$/, async (_, q) => {
     el("option", { value: "", text: "No project" }), projects.map((p) => el("option", { value: p.id, text: p.name })));
   projectSel.value = projectId;
   const lastModel = (state.prefs.chat && state.prefs.chat.model) || "";
-  const box = composer({ models, settings, model: lastModel, placeholder: "How can I help you today?",
+  const hfSlot = el("span", { class: "hf-slot" });
+  let hf = null;
+  const box = composer({ models, settings, model: lastModel, placeholder: "How can I help you today?", extra: hfSlot,
     search: state.prefs.chat && state.prefs.chat.search,
     onModel: (m) => setPref("chat", { ...(state.prefs.chat || {}), model: m }),
     onSearch: (on) => setPref("chat", { ...(state.prefs.chat || {}), search: on }),
@@ -200,10 +219,16 @@ route(/^#\/chat$/, async (_, q) => {
       try {
         const c = await api("POST", "/v1/chats", { project_id: projectSel.value, model: msg.model || "" });
         pending = { chatId: c.id, body: { text: msg.text, attachments: msg.attachments, model: msg.model, effort: msg.effort, web_search: msg.web_search, parent_id: "" } };
+        if (hf) hf.carry(); // hands-free goes on in the new chat
         go(`#/chat/c/${seg(c.id)}`);
         return true;
       } catch (e) { toast(errorText(e), "error"); return false; }
     } });
+  if (voiceOn() && canCreate()) {
+    hf = conversation({ model: box.model, local: box.local, submit: (t) => box.send(t), answer: () => "" });
+    hfSlot.append(hf.node);
+    box.onModelChange(() => hf.refresh());
+  }
   const proj = projects.find((p) => p.id === projectId);
   setMain(page("", [helpLink("chat")],
     el("div", { class: "chat-hero" },
@@ -212,6 +237,7 @@ route(/^#\/chat$/, async (_, q) => {
       canCreate() ? box.node : el("p", { class: "muted", text: "Your role can read chats but not start them." }),
       el("div", { class: "composer-chips" }, el("span", { class: "chip static" }, icon("folder"), projectSel)),
       models.length ? null : el("p", { class: "error", text: "No model is available to you. Ask an administrator." }))));
+  state.cleanup.push(() => { box.stopVoice(); if (hf) hf.stop(); });
   box.focus();
 });
 
@@ -367,7 +393,8 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   // The context popover sits by the model picker; it estimates for the
   // model picked there. Only the owner sees it (it reads the whole chat).
   const ctxSlot = el("span", { class: "ctx-slot" });
-  const box = composer({ models, settings, model: chat.model, placeholder: "Reply…", extra: ctxSlot,
+  const hfSlot = el("span", { class: "hf-slot" });
+  const box = composer({ models, settings, model: chat.model, placeholder: "Reply…", extra: [ctxSlot, hfSlot],
     search: state.prefs.chat && state.prefs.chat.search,
     onModel: (m) => { setPref("chat", { ...(state.prefs.chat || {}), model: m }); if (ctxBtn) ctxBtn.refresh(); },
     onSearch: (on) => setPref("chat", { ...(state.prefs.chat || {}), search: on }),
@@ -389,6 +416,17 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     busy: () => streaming || chat.running,
   });
   if (ctxBtn) ctxSlot.append(ctxBtn.node);
+  // Answers are read aloud by the voice for the model that wrote them.
+  const modelLocal = (alias) => { const m = models.find((x) => x.alias === alias); return m ? !!m.local : box.local(); };
+  const lastAnswer = () => {
+    const { path } = thread(messages, chat.current_leaf);
+    const m = path[path.length - 1];
+    return m && m.role === "assistant" && m.status !== "error" ? messageText(m) : "";
+  };
+  // Hands-free: talk with the model; it reads each answer aloud.
+  const hf = voiceOn() && canWrite() ? conversation({ model: box.model, local: box.local, submit: (t) => box.send(t), answer: lastAnswer,
+    canRun: () => canWrite() }) : null;
+  if (hf) { hfSlot.append(hf.node); box.onModelChange(() => hf.refresh()); }
 
   // Remember saves (an edited part of) a message to memory, with any model:
   // the user writes the memory, not the model.
@@ -575,6 +613,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     return el("div", { class: "msg assistant", "data-id": m.id }, body,
       m.status === "streaming" ? null : el("div", { class: "msg-actions" }, versionNav(m, sibs),
         text ? el("button", { type: "button", class: "icon-btn sm", title: "Copy", "aria-label": "Copy answer", onclick: () => copyText(text) }, icon("copy")) : null,
+        text ? speakButton(() => text, { model: () => m.model || box.model(), local: () => modelLocal(m.model) }) : null,
         canWrite() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Regenerate", "aria-label": "Regenerate answer", onclick: () => {
           send(`${base}/regenerate`, { message_id: m.parent_id, model: box.model(), web_search: box.search() });
         } }, icon("refresh")) : null,
@@ -721,7 +760,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
       el("div", { class: "composer-wrap" }, canWrite() ? box.node : el("p", { class: "muted center", text: shared ? "Shared with you: you can read this chat but not write in it." : "Your role can read chats but not write in them." }))),
     pane.node));
   // setMain ran the previous view's cleanup; register this one's now.
-  state.cleanup.push(() => { alive = false; document.title = "Open Harness"; });
+  state.cleanup.push(() => { alive = false; document.title = "Open Harness"; box.stopVoice(); if (hf) hf.stop(); else stopSpeaking(); });
   document.getElementById("app").dataset.view = "chat";
   draw();
   scroller.scrollTop = scroller.scrollHeight;
@@ -738,7 +777,11 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     pending = null;
     // If the message wasn't taken (refused, or not confirmed), give the
     // text back rather than lose it.
-    send(`${base}/messages`, p.body).then((ok) => { if (!ok && alive && !messages.length && canWrite()) box.setText(p.body.text); });
+    const handsFree = hf && hf.carried();
+    send(`${base}/messages`, p.body).then((ok) => {
+      if (!ok && alive && !messages.length && canWrite()) box.setText(p.body.text);
+      if (ok && alive && handsFree) hf.resume(); // read the answer, then listen
+    });
   } else if (chat.running) {
     follow();
   }

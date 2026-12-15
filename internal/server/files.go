@@ -342,6 +342,9 @@ func (s *Server) bodyLimit(next http.Handler) http.Handler {
 			// A zip of text is smaller than its files; allow some overhead.
 			limit = s.Cfg.Skills.MaxBytes + 1<<20
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/voice/transcriptions" {
+			limit = s.Cfg.Voice.Transcription.MaxBytes
+		}
 		if r.Method == http.MethodPost && r.URL.Path == "/v1/chat/attachments" {
 			limit = s.Cfg.Chat.Attachments.MaxBytes
 		}

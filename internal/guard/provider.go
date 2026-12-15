@@ -221,3 +221,31 @@ func (e guardedEmbedder) Embed(ctx context.Context, req llm.EmbedRequest) (*llm.
 	}
 	return e.Embedder.Embed(ctx, req)
 }
+
+// Text applies the scope's policy to text bound for a model that isn't a
+// chat model (speech): masked values are replaced by placeholders and
+// blocked ones withheld, where they are.
+func (g *Guard) Text(ctx context.Context, text string) string {
+	if g == nil {
+		return text
+	}
+	sc := FromContext(ctx)
+	pol, user, where := g.global, "", "model request"
+	if sc != nil {
+		if sc.Policy != nil {
+			pol = sc.Policy
+		}
+		user = sc.UserID
+		if sc.Where != "" {
+			where = sc.Where
+		}
+	}
+	if !pol.Active() {
+		return text
+	}
+	m := g.NewMasker()
+	if sc != nil {
+		m = sc.maskerFor(g)
+	}
+	return g.applySpans(pol, text, m, user, where)
+}

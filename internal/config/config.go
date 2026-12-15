@@ -77,6 +77,8 @@ type Config struct {
 	Audit Audit `yaml:"audit"`
 	// Backup writes encrypted backups to a directory or S3.
 	Backup Backup `yaml:"backup"`
+	// Voice is speech input and read-aloud.
+	Voice Voice `yaml:"voice"`
 }
 
 // Guard is the sensitive-data policy. Teams can override its actions.
@@ -919,6 +921,7 @@ func (c *Config) applyDefaults() {
 		c.Budgets.WarnAt = 0.8
 	}
 	c.defaultStreams()
+	c.defaultVoice()
 	if c.Usage.Currency == "" {
 		c.Usage.Currency = "USD"
 	}
@@ -1160,6 +1163,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateBackup(); err != nil {
+		return err
+	}
+	if err := c.validateVoice(); err != nil {
 		return err
 	}
 	if err := c.validateEmbeddings(); err != nil {
@@ -1426,21 +1432,28 @@ func (c *Config) validateMetrics() error {
 		return fmt.Errorf("config: usage.currency must be a short label such as USD")
 	}
 	for _, mc := range c.Models {
-		p := mc.Price
-		if p == nil {
-			continue
+		if err := checkPrice(fmt.Sprintf("models %q", mc.Alias), mc.Price); err != nil {
+			return err
 		}
-		vals := []float64{p.Input, p.Output}
-		if p.CacheRead != nil {
-			vals = append(vals, *p.CacheRead)
-		}
-		if p.CacheWrite != nil {
-			vals = append(vals, *p.CacheWrite)
-		}
-		for _, v := range vals {
-			if v < 0 || v > 1e6 || v != v {
-				return fmt.Errorf("config: models %q: price values must be between 0 and 1000000 per million tokens", mc.Alias)
-			}
+	}
+	return nil
+}
+
+// checkPrice validates a price; field names it in the error.
+func checkPrice(field string, p *Price) error {
+	if p == nil {
+		return nil
+	}
+	vals := []float64{p.Input, p.Output}
+	if p.CacheRead != nil {
+		vals = append(vals, *p.CacheRead)
+	}
+	if p.CacheWrite != nil {
+		vals = append(vals, *p.CacheWrite)
+	}
+	for _, v := range vals {
+		if v < 0 || v > 1e6 || v != v {
+			return fmt.Errorf("config: %s: price values must be between 0 and 1000000 per million tokens", field)
 		}
 	}
 	return nil
