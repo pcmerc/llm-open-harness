@@ -1,0 +1,51 @@
+# Releases when a merge to main changes VERSION: tags that commit vX.Y.Z and
+# starts the release workflow on the tag. A release is then a pull request
+# that bumps VERSION (1.2.3, or 1.2.3-rc.1 for a pre-release); tags pushed by
+# hand still release as before.
+#
+# A tag created with the workflow token starts no workflows of its own, so
+# this starts release.yml with workflow_dispatch on the tag: the release
+# runs, and is signed (release.yml@refs/tags/vX.Y.Z), exactly as for a
+# pushed tag. scripts/check-version.sh, also run by CI on every pull
+# request, refuses a VERSION that goes backwards; a VERSION that is already
+# tagged does nothing.
+name: tag-release
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+permissions: {}
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write      # create the tag
+      actions: write       # start the release workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Check VERSION
+        id: v
+        run: |
+          out=$(scripts/check-version.sh)
+          read -r state tag <<< "$out"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ $state == released ]]; then
+            echo "::notice::$tag is already tagged; nothing to release"
+          fi
+        shell: bash
+      - name: Tag and start the release
+        if: steps.v.outputs.state == 'new'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "::notice::tagged $TAG at $GITHUB_SHA and started the release"
+        shell: bash

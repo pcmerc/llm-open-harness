@@ -272,7 +272,12 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 ### Releases and images
 * Release builds come only from `vX.Y.Z` tags on commits that are on `main`,
   in a workflow whose actions are pinned to commits and which uses no build
-  caches. Binaries are static and reproducible.
+  caches. Binaries are static and reproducible. A merge to `main` that
+  changes `VERSION` is tagged by `tag-release.yml` (the only workflow with
+  `contents: write` outside the release's publish job), which starts the
+  release on that tag, so every release is still signed as
+  `release.yml@refs/tags/vX.Y.Z`; started any other way, the release refuses
+  a ref that isn't a tag.
 * `SHA256SUMS` is signed with Sigstore (keyless, GitHub OIDC); every archive
   has a build provenance attestation; an SPDX SBOM is attached.
 * Images are scanned with Trivy before they are pushed (the release fails on

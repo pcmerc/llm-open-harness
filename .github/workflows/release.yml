@@ -1,6 +1,11 @@
-# Publishes a release when a version tag is pushed:
+# Publishes a release for a version tag. Bump VERSION in a pull request and
+# merge it: tag-release.yml tags the merge commit and starts this workflow on
+# the tag. Or push a tag by hand from an up-to-date main:
 #
 #   git tag -s v1.2.3 -m v1.2.3 && git push origin v1.2.3
+#
+# It can also be started from the Actions tab ("Run workflow", choosing a
+# tag); any other ref is refused.
 #
 # Tags with a suffix (v1.2.3-rc.1) become pre-releases and don't move the
 # "latest" or major.minor image tags. The tag must point at a commit on main.
@@ -17,6 +22,7 @@ name: release
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
+  workflow_dispatch:   # on a tag; started by tag-release.yml
 permissions: {}
 concurrency:
   group: release-${{ github.ref_name }}
@@ -39,12 +45,18 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
+          if [[ $GITHUB_REF_TYPE != tag ]]; then
+            echo "::error::run the release on a version tag, not $GITHUB_REF"; exit 1
+          fi
           if ! [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::tag $TAG is not a version like v1.2.3 or v1.2.3-rc.1"; exit 1
           fi
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::tag $TAG points at a commit that is not on main"; exit 1
+          fi
+          if [[ -f VERSION && v$(tr -d ' \t\r\n' < VERSION) != "$TAG" ]]; then
+            echo "::warning::VERSION says $(cat VERSION), not ${TAG#v}"
           fi
           prerelease=false
           [[ $TAG == *-* ]] && prerelease=true
@@ -153,8 +165,8 @@ jobs:
           images: ${{ env.IMAGE }}
           flavor: latest=${{ needs.check.outputs.prerelease == 'false' }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.check.outputs.prerelease == 'false' }}
+            type=semver,pattern={{version}},value=${{ needs.check.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.check.outputs.version }},enable=${{ needs.check.outputs.prerelease == 'false' }}
       - id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
