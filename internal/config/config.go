@@ -57,6 +57,8 @@ type Config struct {
 	Metrics Metrics `yaml:"metrics"`
 	// Usage sets how token usage is reported to administrators.
 	Usage Usage `yaml:"usage"`
+	// Budgets limits spending per month (teams set theirs in the admin UI).
+	Budgets Budgets `yaml:"budgets"`
 	// Retention deletes old data automatically and sets how long a
 	// deleted account can be restored. Every rule is off by default.
 	Retention Retention `yaml:"retention"`
@@ -202,6 +204,16 @@ type Usage struct {
 	// Currency labels the estimated costs worked out from models' price.
 	// Default USD.
 	Currency string `yaml:"currency"`
+}
+
+// Budgets configures monthly spending limits, worked out from models'
+// prices in usage.currency. Teams get theirs in Admin -> Teams.
+type Budgets struct {
+	// DefaultMonthly limits each person who is in no team with a budget,
+	// on their own. 0 (the default) means no limit.
+	DefaultMonthly float64 `yaml:"default_monthly"`
+	// WarnAt is the share of a budget at which people are warned. Default 0.8.
+	WarnAt float64 `yaml:"warn_at"`
 }
 
 // Price is what a model costs per million tokens, for cost estimates in the
@@ -563,6 +575,14 @@ type ModelConfig struct {
 	// Price per million tokens, for estimated costs in the usage report.
 	// Unset shows tokens only.
 	Price *Price `yaml:"price"`
+	// Fallbacks are tried in order when this model's provider has an
+	// outage (after its own retries), before any answer text was shown.
+	// Each must be usable by every role that can use this model.
+	Fallbacks []string `yaml:"fallbacks"`
+	// FallbackToCloud lets a model on a local provider fall back to cloud
+	// models. Off by default: prompts meant to stay on your servers would
+	// otherwise reach a cloud provider during an outage.
+	FallbackToCloud bool `yaml:"fallback_to_cloud"`
 }
 
 // attachmentKinds lists, per provider type, the file kinds its adapter can
@@ -891,6 +911,9 @@ func (c *Config) applyDefaults() {
 	if c.Metrics.Addr == "" {
 		c.Metrics.Addr = "127.0.0.1:9090"
 	}
+	if c.Budgets.WarnAt == 0 {
+		c.Budgets.WarnAt = 0.8
+	}
 	if c.Usage.Currency == "" {
 		c.Usage.Currency = "USD"
 	}
@@ -1122,6 +1145,9 @@ func (c *Config) Validate() error {
 	if err := c.validateSubagents(); err != nil {
 		return err
 	}
+	if b := c.Budgets; b.DefaultMonthly < 0 || b.DefaultMonthly > 1e9 || b.WarnAt <= 0 || b.WarnAt > 1 {
+		return fmt.Errorf("config: budgets.default_monthly must be 0 to 1e9 and budgets.warn_at above 0 and at most 1")
+	}
 	if err := c.validateGuard(); err != nil {
 		return err
 	}
@@ -1222,6 +1248,9 @@ func (c *Config) Validate() error {
 		if err := validateAttachments(m, ptype[m.Provider]); err != nil {
 			return err
 		}
+	}
+	if err := c.validateFallbacks(); err != nil {
+		return err
 	}
 	for _, o := range c.Auth.OIDC {
 		if o.Name == "" || o.Issuer == "" || o.ClientID == "" {
@@ -1744,6 +1773,52 @@ func (c *Config) validateSubagents() error {
 			return errors.New("agent.subagents.definitions: duplicate name " + d.Name)
 		}
 		seen[d.Name] = true
+	}
+	return nil
+}
+
+// validateFallbacks checks models[].fallbacks: known, distinct models, never
+// the model itself, usable by every role the model is, and, for a model on
+// a local provider, local too unless fallback_to_cloud is set.
+func (c *Config) validateFallbacks() error {
+	models := map[string]ModelConfig{}
+	for _, m := range c.Models {
+		models[m.Alias] = m
+	}
+	local := map[string]bool{}
+	for _, p := range c.Providers {
+		local[p.Name] = p.IsLocal()
+	}
+	for _, m := range c.Models {
+		if len(m.Fallbacks) > 5 {
+			return fmt.Errorf("config: model %q: at most 5 fallbacks", m.Alias)
+		}
+		seen := map[string]bool{}
+		for _, f := range m.Fallbacks {
+			fb, ok := models[f]
+			switch {
+			case !ok:
+				return fmt.Errorf("config: model %q: fallback %q is not a model alias", m.Alias, f)
+			case f == m.Alias:
+				return fmt.Errorf("config: model %q can't fall back to itself", m.Alias)
+			case seen[f]:
+				return fmt.Errorf("config: model %q: fallback %q is listed twice", m.Alias, f)
+			}
+			seen[f] = true
+			if len(fb.AllowedRoles) > 0 {
+				if len(m.AllowedRoles) == 0 {
+					return fmt.Errorf("config: model %q: fallback %q is limited to roles %v, but %q is open to every role", m.Alias, f, fb.AllowedRoles, m.Alias)
+				}
+				for _, r := range m.AllowedRoles {
+					if !slices.Contains(fb.AllowedRoles, r) {
+						return fmt.Errorf("config: model %q: fallback %q isn't allowed for role %q", m.Alias, f, r)
+					}
+				}
+			}
+			if local[m.Provider] && !local[fb.Provider] && !m.FallbackToCloud {
+				return fmt.Errorf("config: model %q runs on a local provider and fallback %q on a cloud one; set fallback_to_cloud: true on %q to allow that", m.Alias, f, m.Alias)
+			}
+		}
 	}
 	return nil
 }

@@ -750,6 +750,16 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   UI shows them as text only. A failing provider's reply body is not passed
   back, only its HTTP status. Provider listings never include API keys or
   their variable names.
+* Fallback models (`models[].fallbacks`) answer only when the chosen model's
+  provider is down (retryable errors, timeouts, refused connections) and
+  before any answer text was streamed. Rejected keys, bad requests and
+  cancellations never fall back, so a fallback can't be used to get around a
+  provider's refusal. At start-up the server refuses a fallback that is
+  open to a role the model isn't (no role escalation through an outage) and
+  a cloud fallback on a local model unless the model sets
+  `fallback_to_cloud: true`, so conversations kept on your own hardware
+  don't leave it silently. Fallback requests go through the sensitive-data
+  guard, are logged and counted, and the user is told which model answered.
 
 ### Change tracking
 * Baselines are stored under `<workspace_root>/.baselines/<session id>`,
@@ -822,6 +832,20 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   a model made up are counted as `unknown`, and each metric keeps at most
   2,000 label sets, so neither a model nor a client can grow memory without
   bound. Metrics never carry user names, emails, ids, prompts or paths.
+
+### Monthly budgets
+* Team budgets and `budgets.default_monthly` are checked before every model
+  call in Chat and Code (subagents and scheduled runs included) and before a
+  session message or queued message starts a run. Someone in several teams is
+  stopped by any team that is over its budget.
+* Spending is estimated from this month's recorded usage and the models'
+  current `price`s, read at most every 30 seconds per replica, so concurrent
+  requests can go slightly over a limit. Changing a price changes past
+  spending too. Unpriced models don't count.
+* If spending can't be read, model calls are refused (fail closed).
+* Setting a team budget needs `users:manage` and is audited as `team.budget`;
+  reaching `budgets.warn_at` and running out are audited as
+  `budget.warning` and `budget.exceeded`.
 
 ### Deleting users, export and retention
 * Deleting a user (`DELETE /v1/admin/users/{id}`, `users:manage`) disables the

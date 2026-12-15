@@ -220,22 +220,24 @@ func TestOff(t *testing.T) {
 // adversarial text: four times the input must take well under 16 times as
 // long (what quadratic work would cost). It compares sizes rather than
 // wall-clock limits, so slow machines and the race detector don't matter.
+// The two sizes are timed in turn, keeping the best of each, so a burst
+// of load from tests running alongside slows both rather than one.
 func TestScanLinear(t *testing.T) {
 	g := mustNew(t, config.Guard{Patterns: []config.GuardPattern{{Name: "K", Keywords: []string{"alpha", "beta"}}}})
 	p := g.Global()
 	units := []string{"password=", "a", "-----BEGIN PRIVATE KEY-----", "postgres://u:", "sk-", "eyJ.", "alpha beta "}
-	best := func(in string) time.Duration {
-		d := time.Duration(1<<63 - 1)
-		for range 3 {
-			start := time.Now()
-			p.scan(in) // uncached
-			d = min(d, time.Since(start))
-		}
-		return max(d, time.Microsecond)
+	timed := func(in string) time.Duration {
+		start := time.Now()
+		p.scan(in) // uncached
+		return max(time.Since(start), time.Microsecond)
 	}
 	for _, u := range units {
 		n := 60000 / len(u)
-		small, large := best(rep(u, n)), best(rep(u, 4*n))
+		in, in4 := rep(u, n), rep(u, 4*n)
+		small, large := time.Duration(1<<63-1), time.Duration(1<<63-1)
+		for range 5 {
+			small, large = min(small, timed(in)), min(large, timed(in4))
+		}
 		if r := float64(large) / float64(small); r > 10 {
 			t.Errorf("scan of %q×%d: 4× the input took %.1f× as long (%v → %v)", u, n, r, small, large)
 		}

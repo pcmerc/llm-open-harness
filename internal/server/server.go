@@ -74,6 +74,8 @@ type Server struct {
 	cancels map[string]context.CancelFunc
 	runs    sync.WaitGroup
 	closing atomic.Bool // set by Shutdown; stops queued messages starting
+
+	budgets budgetCache
 }
 
 type ctxKey int
@@ -114,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	s.setupSkills()
 	s.setupGuard()
+	s.setupBudgets()
 	if s.Cfg.Git.Enabled && s.Runner.Repo == nil {
 		s.Runner.Repo = s.prepareRepo
 	}
@@ -241,7 +244,7 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
-	}, append(append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), s.guardRoutes(a)...), append(s.scimRoutes(), s.gitRoutes(a)...)...)...)
+	}, append(append(append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), s.guardRoutes(a)...), s.budgetRoutes(a)...), append(s.scimRoutes(), s.gitRoutes(a)...)...)...)
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.

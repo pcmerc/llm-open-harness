@@ -356,6 +356,11 @@ a.card:hover { border-color: var(--accent); text-decoration: none; }
 .event::before, .event::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .event.error { color: var(--danger); }
 .event.ok { color: var(--ok); }
+.event.warn { color: var(--warn); }
+.budget-note { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; background: var(--warn-soft); color: var(--text); }
+.budget-note[hidden] { display: none; }
+.budget-note.over { background: var(--danger-soft); }
+.budget-note > span { flex: 1; }
 .verify-out { margin-bottom: 14px; }
 .approval { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius); padding: 12px 14px; margin: 0 0 14px; }
 .approval-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--warn); }

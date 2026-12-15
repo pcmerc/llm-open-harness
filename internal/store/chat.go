@@ -269,9 +269,9 @@ func (s *Store) AddChatMessage(ctx context.Context, userID string, m *ChatMessag
 // UpdateChatMessage stores an answer's content, status, error and usage.
 func (s *Store) UpdateChatMessage(ctx context.Context, m *ChatMessage) error {
 	m.UpdatedAt = time.Now().UTC()
-	return affected(s.exec(ctx, `UPDATE chat_messages SET content=?, status=?, error=?, input_tokens=?, output_tokens=?, updated_at=? WHERE id=?`,
+	return affected(s.exec(ctx, `UPDATE chat_messages SET content=?, status=?, error=?, model=?, input_tokens=?, output_tokens=?, updated_at=? WHERE id=?`,
 		s.sealCol("chat_messages", "content", m.ID, m.Content), m.Status, s.sealCol("chat_messages", "error", m.ID, m.Error),
-		m.InputTokens, m.OutputTokens, ms(m.UpdatedAt), m.ID))
+		m.Model, m.InputTokens, m.OutputTokens, ms(m.UpdatedAt), m.ID))
 }
 
 func (s *Store) GetChatMessage(ctx context.Context, id string) (*ChatMessage, error) {

@@ -42,7 +42,10 @@ type Runner struct {
 	// Scope, when set, attaches the user's sensitive-data scope to an
 	// answer's context, so every model request for it is checked under
 	// the user's policy.
-	Scope   func(ctx context.Context, user *store.User, where string) context.Context
+	Scope func(ctx context.Context, user *store.User, where string) context.Context
+	// Spend, when set, refuses model calls once a monthly budget that
+	// applies to userID is used up (a *budget.Exceeded error).
+	Spend   func(ctx context.Context, userID string) error
 	Store   *store.Store
 	Cfg     config.Chat
 	Budget  int // tokens per user per day, 0 = no limit
@@ -189,6 +192,14 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 	}
 	send("start", MakeView(msg, nil))
 	st := &turnState{msg: msg}
+	// An outage moves the answer to a fallback model: say so, and record
+	// the model that answered.
+	ctx = registry.WithFallbackNotice(ctx, func(from, to, reason string) {
+		st.mu.Lock()
+		msg.Model = to
+		st.mu.Unlock()
+		send("fallback", map[string]string{"from": from, "to": to, "reason": reason})
+	})
 
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -297,15 +308,17 @@ func (r *Runner) keepAlive(ctx context.Context, cancel context.CancelCauseFunc, 
 }
 
 func (r *Runner) checkBudget(ctx context.Context, userID string) error {
-	if r.Budget <= 0 {
-		return nil
+	if r.Budget > 0 {
+		used, err := r.Store.UsageToday(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if used >= int64(r.Budget) {
+			return ErrBudget
+		}
 	}
-	used, err := r.Store.UsageToday(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if used >= int64(r.Budget) {
-		return ErrBudget
+	if r.Spend != nil {
+		return r.Spend(ctx, userID)
 	}
 	return nil
 }
@@ -553,7 +566,7 @@ func (r *Runner) call(ctx context.Context, req Request, st *turnState, send Emit
 		}
 	})
 	if resp != nil {
-		_ = r.Store.RecordUsage(context.WithoutCancel(ctx), store.Used(req.User.ID, req.Model.Alias, store.UsageChat, resp.Usage))
+		_ = r.Store.RecordUsage(context.WithoutCancel(ctx), store.Used(req.User.ID, resp.ModelOr(req.Model.Alias), store.UsageChat, resp.Usage))
 	}
 	return resp, err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -164,7 +165,7 @@ func (s *Store) UpdateTeam(ctx context.Context, t *Team) error {
 
 // DeleteTeam removes a team, its memberships and everything shared with it.
 func (s *Store) DeleteTeam(ctx context.Context, id string) error {
-	for _, q := range []string{`DELETE FROM team_shares WHERE team_id=?`, `DELETE FROM team_members WHERE team_id=?`, `DELETE FROM team_guard WHERE team_id=?`} {
+	for _, q := range []string{`DELETE FROM team_shares WHERE team_id=?`, `DELETE FROM team_members WHERE team_id=?`, `DELETE FROM team_guard WHERE team_id=?`, `DELETE FROM team_budget WHERE team_id=?`} {
 		if _, err := s.exec(ctx, q, id); err != nil {
 			return err
 		}
@@ -417,4 +418,78 @@ func (s *Store) UserTeamGuards(ctx context.Context, userID string) ([]string, er
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// ---------- budgets ----------
+
+// TeamBudget is a team's monthly spending limit and its members.
+type TeamBudget struct {
+	TeamID string `json:"team_id"`
+	Name   string `json:"name"`
+	// Micros is the limit in millionths of the usage currency.
+	Micros    int64     `json:"-"`
+	UpdatedBy string    `json:"updated_by"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Members   []string  `json:"-"` // user ids
+}
+
+// GetTeamBudget returns a team's monthly limit in micros, or ErrNotFound.
+func (s *Store) GetTeamBudget(ctx context.Context, teamID string) (int64, error) {
+	var v int64
+	err := s.queryRow(ctx, `SELECT monthly_micros FROM team_budget WHERE team_id=?`, teamID).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return v, err
+}
+
+// SetTeamBudget sets a team's monthly limit; 0 removes it.
+func (s *Store) SetTeamBudget(ctx context.Context, teamID string, micros int64, by string) error {
+	if micros < 0 {
+		return fmt.Errorf("budget can't be negative")
+	}
+	if _, err := s.GetTeam(ctx, teamID); err != nil {
+		return err
+	}
+	if _, err := s.exec(ctx, `DELETE FROM team_budget WHERE team_id=?`, teamID); err != nil {
+		return err
+	}
+	if micros == 0 {
+		return nil
+	}
+	_, err := s.exec(ctx, `INSERT INTO team_budget (team_id, monthly_micros, updated_by, updated_at) VALUES (?,?,?,?)`, teamID, micros, by, ms(time.Now().UTC()))
+	return err
+}
+
+// ListTeamBudgets returns every team with a budget, with its members.
+func (s *Store) ListTeamBudgets(ctx context.Context) ([]*TeamBudget, error) {
+	rows, err := s.query(ctx, `SELECT b.team_id, t.name, b.monthly_micros, b.updated_by, b.updated_at FROM team_budget b JOIN teams t ON t.id = b.team_id ORDER BY t.name`)
+	if err != nil {
+		return nil, err
+	}
+	var out []*TeamBudget
+	for rows.Next() {
+		var b TeamBudget
+		var u int64
+		if err := rows.Scan(&b.TeamID, &b.Name, &b.Micros, &b.UpdatedBy, &u); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		b.UpdatedAt = fromMS(u)
+		out = append(out, &b)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, b := range out {
+		ms, err := s.ListTeamMembers(ctx, b.TeamID)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range ms {
+			b.Members = append(b.Members, m.UserID)
+		}
+	}
+	return out, nil
 }

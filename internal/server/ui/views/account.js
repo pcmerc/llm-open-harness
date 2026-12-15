@@ -2,7 +2,7 @@
 "use strict";
 
 import { el, icon, api, seg, fmtTime, relTime, form, field, toast, errorText, confirmDialog, badge, tabs, emptyState, fmtNum, modal } from "../lib.js";
-import { state, route, setMain, page, go, loadPrefs, refreshRecents, renderSidebar, isAdmin, canCreate, helpLink } from "../shell.js";
+import { state, route, setMain, page, go, loadPrefs, refreshRecents, renderSidebar, isAdmin, canCreate, helpLink, money } from "../shell.js";
 
 // What the sensitive-data guard does with what it finds.
 const GUARD_ACTIONS = { off: "Off", warn: "Ask first", mask: "Mask", block: "Block" };
@@ -266,8 +266,24 @@ route(/^#\/admin$/, async (_, q) => {
           ...d.server.patterns.map((p, i) => pick(`g_p${i}`, p.name, p.action, (d.override.patterns || {})[p.name]))),
         el("div", { class: "actions" }, el("button", { type: "submit", class: "btn", text: "Save" }))));
       }
+      // Monthly budget: a spending limit its members share.
+      const budgetBox = el("div", {});
+      async function loadBudget() {
+        let d;
+        try { d = await api("GET", `/v1/admin/teams/${seg(t.id)}/budget`); } catch (e) { budgetBox.replaceChildren(el("p", { class: "error", text: errorText(e) })); return; }
+        const resets = new Date(d.resets_at).toLocaleDateString(undefined, { day: "numeric", month: "long", timeZone: "UTC" });
+        budgetBox.replaceChildren(form({ class: "inline-form" }, async (f) => {
+          await api("PUT", `/v1/admin/teams/${seg(t.id)}/budget`, { monthly_limit: Number(f.elements.limit.value || 0) });
+          toast(Number(f.elements.limit.value || 0) > 0 ? "Budget saved" : "Budget removed");
+          await loadBudget();
+          await load();
+        }, field(`Monthly limit (${d.currency})`, el("input", { name: "limit", type: "number", min: 0, max: 1000000000, step: "0.01", value: d.monthly_limit || "", placeholder: "No limit" }),
+          `Spent this month: ${money(d.spent, d.currency)}. Resets on ${resets} (UTC). Empty or 0 means no limit.`),
+        el("button", { type: "submit", class: "btn", text: "Save" })));
+      }
       loadMembers();
       loadGuard();
+      loadBudget();
       return el("div", {},
         form({}, async (f) => {
           const group = f.elements.group.value.trim();
@@ -283,15 +299,20 @@ route(/^#\/admin$/, async (_, q) => {
           "With a group, members come from sign-ins and can't be edited here."),
         el("div", { class: "actions" }, el("button", { type: "submit", class: "btn", text: "Save" }))),
         el("div", { class: "label sm", text: "Members" }), addBox, members,
+        el("div", { class: "label sm" }, el("span", { text: "Monthly budget " }), helpLink("budgets-admin", true)), budgetBox,
         el("div", { class: "label sm" }, el("span", { text: "Sensitive data " }), helpLink("guard", true)), guardBox);
     }, { wide: true });
     async function load() {
-      const ts = await api("GET", "/v1/admin/teams");
-      if (!ts.length) { rows.replaceChildren(el("tr", {}, el("td", { colspan: 4, class: "muted", text: "No teams yet." }))); return; }
+      const [ts, b] = await Promise.all([api("GET", "/v1/admin/teams"), api("GET", "/v1/admin/budgets").catch(() => ({ teams: [] }))]);
+      const budgets = new Map((b.teams || []).map((x) => [x.team_id, x]));
+      if (!ts.length) { rows.replaceChildren(el("tr", {}, el("td", { colspan: 5, class: "muted", text: "No teams yet." }))); return; }
       rows.replaceChildren(...ts.map((t) => el("tr", {},
         el("td", {}, el("span", { text: t.name }), t.description ? el("div", { class: "muted sm", text: t.description }) : null),
         el("td", {}, t.sso_group ? el("code", { text: t.sso_group }) : el("span", { class: "muted", text: "Added by hand" })),
         el("td", { class: "num", text: fmtNum(t.members) }),
+        el("td", { class: "num" }, budgets.has(t.id)
+          ? el("span", { class: budgets.get(t.id).spent >= budgets.get(t.id).monthly_limit ? "error" : "", text: `${money(budgets.get(t.id).spent, b.currency)} of ${money(budgets.get(t.id).monthly_limit, b.currency)}` })
+          : el("span", { class: "muted", text: "No limit" })),
         el("td", { class: "right" },
           el("button", { type: "button", class: "btn sm", text: "Manage", "aria-label": `Manage ${t.name}`, onclick: () => manage(t) }),
           el("button", { type: "button", class: "btn sm danger-ghost", text: "Delete", "aria-label": `Delete ${t.name}`, onclick: async () => {
@@ -311,7 +332,7 @@ route(/^#\/admin$/, async (_, q) => {
       }, field("Name", el("input", { name: "tname", required: true, maxlength: 100 })),
       field("SSO group (optional)", el("input", { name: "group", maxlength: 256 })),
       el("button", { type: "submit", class: "btn primary", text: "Add team" }))),
-      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, el("th", { text: "Team" }), el("th", { text: "Members from" }), el("th", { class: "num", text: "Members" }), el("th", {}))), rows)));
+      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, el("th", { text: "Team" }), el("th", { text: "Members from" }), el("th", { class: "num", text: "Members" }), el("th", { class: "num", text: "Spent this month" }), el("th", {}))), rows)));
   };
 
   const auditTab = () => {

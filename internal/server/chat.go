@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/budget"
 	"github.com/pcmerc/llm-open-harness/internal/chat"
 	"github.com/pcmerc/llm-open-harness/internal/docs"
 	"github.com/pcmerc/llm-open-harness/internal/guard"
@@ -619,6 +620,8 @@ func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.C
 		emit("error", map[string]string{"error": "an answer is still being written"})
 	case errors.Is(err, chat.ErrBudget):
 		emit("error", map[string]string{"error": "Your daily token budget is used up. It resets at midnight UTC."})
+	case errors.As(err, new(*budget.Exceeded)):
+		emit("error", map[string]string{"error": err.Error()})
 	case err != nil:
 		slog.Error("chat answer", "chat", c.ID, "err", err)
 		emit("error", map[string]string{"error": "internal error"})
