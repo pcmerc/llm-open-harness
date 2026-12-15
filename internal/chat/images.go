@@ -175,19 +175,22 @@ func imageName(i int, mediaType string) string {
 }
 
 func imageSpec(cfg config.Images) llm.ToolSpec {
-	sizes, _ := json.Marshal(cfg.Sizes)
-	props := `"prompt":{"type":"string","description":"A detailed description of the picture: subject, setting, style, composition, colors, lighting"},` +
-		`"negative_prompt":{"type":"string","description":"Optional: what the picture should not show (ignored by some models)"},` +
-		`"size":{"type":"string","enum":` + string(sizes) + `,"description":"WIDTHxHEIGHT; default ` + cfg.Sizes[0] + `"}`
-	if cfg.MaxImages > 1 {
-		props += fmt.Sprintf(`,"n":{"type":"integer","minimum":1,"maximum":%d,"description":"How many pictures (default 1)"}`, cfg.MaxImages)
+	type prop map[string]any
+	props := map[string]prop{
+		"prompt":          {"type": "string", "description": "A detailed description of the picture: subject, setting, style, composition, colors, lighting"},
+		"negative_prompt": {"type": "string", "description": "Optional: what the picture should not show (ignored by some models)"},
+		"size":            {"type": "string", "enum": cfg.Sizes, "description": "WIDTHxHEIGHT; default " + cfg.Sizes[0]},
 	}
+	if cfg.MaxImages > 1 {
+		props["n"] = prop{"type": "integer", "minimum": 1, "maximum": cfg.MaxImages, "description": "How many pictures (default 1)"}
+	}
+	schema, _ := json.Marshal(map[string]any{"type": "object", "properties": props, "required": []string{"prompt"}, "additionalProperties": false})
 	return llm.ToolSpec{
 		Name: ToolGenerateImage,
 		Description: "Make pictures from a text description with the image model, when the user asks for an image, drawing, photo, logo or illustration. " +
 			"The pictures are shown to the user below your answer: don't write links or markdown images for them, and don't claim details you can't see. " +
 			"Each call costs time and money, so make one call per request unless the user asks for variations.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` + props + `},"required":["prompt"],"additionalProperties":false}`),
+		InputSchema: schema,
 	}
 }
 
