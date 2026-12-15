@@ -1,5 +1,7 @@
-// Artifacts: documents, code and diagrams a model (or the user) wrote in a
-// chat, shown beside it with their versions. Routes: #/chat/artifacts.
+// Artifacts: documents, code, diagrams, spreadsheets and slides a model (or
+// the user) wrote in a chat, shown beside it with their versions. Documents
+// download as Word or PDF too, spreadsheets as Excel or CSV, and slides as
+// PowerPoint or PDF (the server makes those files). Routes: #/chat/artifacts.
 //
 // Nothing a model wrote ever runs here. Markdown goes through markdown()
 // and code is text. SVG is shown only as an <img> (browsers run no scripts
@@ -11,8 +13,16 @@
 import { el, icon, api, seg, toast, errorText, modal, form, field, menu, relTime, fmtSize, markdown, copyText, emptyState } from "../lib.js";
 import { route, page, setMain, helpLink } from "../shell.js";
 
-export const KIND_NAMES = { markdown: "Document", code: "Code", svg: "Image", mermaid: "Diagram" };
-const KIND_ICONS = { markdown: "file", code: "code", svg: "layers", mermaid: "diff" };
+export const KIND_NAMES = { markdown: "Document", code: "Code", svg: "Image", mermaid: "Diagram", sheet: "Spreadsheet", slides: "Slides" };
+const KIND_ICONS = { markdown: "file", code: "code", svg: "layers", mermaid: "diff", sheet: "table", slides: "slides" };
+
+// FORMATS are the files each kind downloads as, besides its source.
+const FORMATS = {
+  markdown: [["docx", "Word document (.docx)"], ["pdf", "PDF"]],
+  sheet: [["xlsx", "Excel workbook (.xlsx)"], ["csv", "CSV"]],
+  slides: [["pptx", "PowerPoint (.pptx)"], ["pdf", "PDF"]],
+};
+const SOURCE_NAMES = { markdown: "Markdown (.md)", slides: "Markdown (.md)", sheet: "Source (JSON or CSV)" };
 
 export const kindLabel = (a) => (a.kind === "code" && a.language ? `${KIND_NAMES.code} · ${a.language}` : KIND_NAMES[a.kind] || a.kind);
 
@@ -69,6 +79,140 @@ function svgImage(svg, alt, cls) {
   return img;
 }
 
+// ---------- spreadsheets ----------
+
+// parseCSV reads CSV (or tab-separated) text into rows.
+function parseCSV(text) {
+  const first = text.split("\n", 1)[0];
+  const sep = (first.match(/\t/g) || []).length > (first.match(/,/g) || []).length ? "\t" : ",";
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c;
+    } else if (c === '"' && cell === "") quoted = true;
+    else if (c === sep) { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += c;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+// parseSheet reads a spreadsheet artifact: {sheets: [{name, rows, ...}]}.
+export function parseSheet(content) {
+  const t = content.trim();
+  if (t.startsWith("{") || t.startsWith("[")) {
+    const v = JSON.parse(t);
+    if (Array.isArray(v)) return [{ name: "Sheet1", rows: v, header: true }];
+    const sheets = Array.isArray(v.sheets) ? v.sheets : [v];
+    return sheets.map((s, i) => ({ name: s.name || `Sheet${i + 1}`, rows: Array.isArray(s.rows) ? s.rows : [], header: s.header !== false, formats: s.formats || {} }));
+  }
+  return [{ name: "Sheet1", rows: parseCSV(content), header: true, formats: {} }];
+}
+
+const colName = (c) => { let s = ""; for (c++; c > 0; c = Math.floor((c - 1) / 26)) s = String.fromCharCode(65 + ((c - 1) % 26)) + s; return s; };
+
+const NUMBER_FORMATS = {
+  currency: { "style": "currency", currency: "USD" }, dollars: { "style": "currency", currency: "USD" }, euro: { "style": "currency", currency: "EUR" },
+  integer: { maximumFractionDigits: 0 }, number: { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+  decimal: { minimumFractionDigits: 2, maximumFractionDigits: 2 }, percent: { "style": "percent", minimumFractionDigits: 1 }, percentage: { "style": "percent", minimumFractionDigits: 1 },
+};
+
+function cellNode(v, format) {
+  if (v === null || v === undefined) return el("td", {});
+  if (typeof v === "number") {
+    const f = NUMBER_FORMATS[String(format || "").toLowerCase()];
+    return el("td", { class: "num", text: f ? new Intl.NumberFormat(undefined, f).format(v) : String(v) });
+  }
+  if (typeof v === "boolean") return el("td", { class: "num", text: v ? "TRUE" : "FALSE" });
+  const s = String(v);
+  if (s.length > 1 && s.startsWith("=")) return el("td", { class: "formula", title: "Formula: calculated when opened in Excel or another spreadsheet program", text: s });
+  return el("td", { text: s.startsWith("'") ? s.slice(1) : s });
+}
+
+const MAX_ROWS = 500, MAX_COLS = 60;
+
+function sheetView(content) {
+  let sheets;
+  try { sheets = parseSheet(content); } catch (e) { return el("p", { class: "error", text: `This spreadsheet can't be shown: ${errorText(e)}` }); }
+  const box = el("div", { class: "sheet-view" });
+  let cur = 0;
+  const draw = () => {
+    const s = sheets[cur];
+    const cols = Math.min(MAX_COLS, Math.max(0, ...s.rows.map((r) => (Array.isArray(r) ? r.length : 0))));
+    const head = el("tr", {}, el("th", { class: "corner" }), Array.from({ length: cols }, (_, c) => el("th", { text: colName(c) })));
+    const body = s.rows.slice(0, MAX_ROWS).map((r, i) => {
+      const cells = Array.isArray(r) ? r : [];
+      return el("tr", { class: s.header && i === 0 ? "header" : "" }, el("th", { text: String(i + 1) }),
+        Array.from({ length: cols }, (_, c) => cellNode(cells[c], s.header && i === 0 ? "" : (s.formats || {})[colName(c)])));
+    });
+    const more = s.rows.length > MAX_ROWS ? el("p", { class: "muted sm", text: `Showing ${MAX_ROWS} of ${s.rows.length} rows. Download it to see them all.` }) : null;
+    const tabs = sheets.length > 1 ? el("div", { class: "seg sheet-tabs", role: "tablist" }, sheets.map((x, i) => el("button", { type: "button", role: "tab", class: `seg-btn${i === cur ? " on" : ""}`,
+      "aria-selected": String(i === cur), text: x.name, onclick: () => { cur = i; draw(); } }))) : null;
+    box.replaceChildren(tabs || "", el("div", { class: "sheet-scroll" }, el("table", { class: "sheet-table" }, el("thead", {}, head), el("tbody", {}, body))), more || "",
+      el("p", { class: "muted sm", text: "Formulas are worked out when the file is opened in Excel or another spreadsheet program." }));
+  };
+  draw();
+  return box;
+}
+
+// ---------- slides ----------
+
+// splitSlides splits a deck at lines of --- outside code blocks, as the
+// server does.
+export function splitSlides(content) {
+  const chunks = [[]];
+  let fence = "";
+  for (const line of content.replace(/\r\n/g, "\n").split("\n")) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (!fence && f) fence = f[1][0].repeat(f[1].length);
+    else if (fence && line.trim().startsWith(fence) && line.trim().split(fence[0]).join("") === "") fence = "";
+    else if (!fence && /^\s*-{3,}\s*$/.test(line)) { chunks.push([]); continue; }
+    chunks[chunks.length - 1].push(line);
+  }
+  return chunks.map((lines) => {
+    let notes = "";
+    const i = lines.findIndex((l) => /^\s*(speaker\s+)?notes?\s*:/i.test(l));
+    if (i >= 0) { notes = [lines[i].replace(/^\s*(speaker\s+)?notes?\s*:\s*/i, ""), ...lines.slice(i + 1)].join("\n").trim(); lines = lines.slice(0, i); }
+    return { body: lines.join("\n").trim(), notes };
+  }).filter((s) => s.body || s.notes);
+}
+
+function slidesView(content) {
+  const slides = splitSlides(content);
+  return el("div", { class: "slides-view" }, slides.map((s, i) => el("section", { class: "slide-wrap", "aria-label": `Slide ${i + 1}` },
+    el("div", { class: "slide" }, el("div", { class: "slide-body md" }, markdown(s.body))),
+    el("div", { class: "slide-meta muted sm" }, el("span", { text: `Slide ${i + 1}` }), s.notes ? el("span", { class: "slide-notes", text: `Notes: ${s.notes}` }) : null))));
+}
+
+// download starts a download of a version in a format ("" for its source).
+function download(href) {
+  const a = el("a", { href, download: "", hidden: true });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+function downloadItems(v, href) {
+  const items = [{ label: SOURCE_NAMES[v.kind] || "Source", icon: "file", onclick: () => download(href) }];
+  for (const [f, label] of FORMATS[v.kind] || []) {
+    if (f === "csv" && v.kind === "sheet") {
+      let sheets = [];
+      try { sheets = parseSheet(v.content); } catch { /* the server says why */ }
+      if (sheets.length > 1) {
+        sheets.slice(0, 12).forEach((s, i) => items.push({ label: `CSV: ${s.name}`, icon: "table", onclick: () => download(`${href}?format=csv&sheet=${i}`) }));
+        continue;
+      }
+    }
+    items.push({ label, icon: "download", onclick: () => download(`${href}?format=${f}`) });
+  }
+  return items;
+}
+
 // view renders one version's content.
 export function artifactView(v) {
   switch (v.kind) {
@@ -76,6 +220,10 @@ export function artifactView(v) {
       return markdown(v.content);
     case "svg":
       return el("div", { class: "artifact-figure" }, svgImage(v.content, v.title));
+    case "sheet":
+      return sheetView(v.content);
+    case "slides":
+      return slidesView(v.content);
     case "mermaid": {
       const box = el("div", { class: "artifact-figure" }, el("p", { class: "muted", text: "Drawing the diagram…" }));
       renderMermaid(v.content).then((svg) => box.replaceChildren(svgImage(svg, v.title, "diagram")), (e) => box.replaceChildren(
@@ -144,7 +292,7 @@ export function artifactPane(opts) {
     const meta = (art.version_list || []).find((x) => x.version === cur.version) || v;
     const tab = (mode, label) => el("button", { type: "button", class: `seg-btn${cur.mode === mode ? " on" : ""}`, "aria-pressed": String(cur.mode === mode), text: label,
       onclick: () => { cur.mode = mode; draw(); } });
-    const graphic = v.kind === "svg" || v.kind === "mermaid" || v.kind === "markdown";
+    const graphic = v.kind !== "code";
     const tabs = el("div", { class: "seg" }, graphic ? tab("view", "Preview") : null, tab("source", graphic ? "Source" : "Code"),
       idx > 0 ? tab("diff", "Changes") : null);
     if (!graphic && cur.mode === "view") cur.mode = "source";
@@ -181,9 +329,18 @@ export function artifactPane(opts) {
     if (saveBtn) {
       saveBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        menu(saveBtn, [{ label: "Save to library", icon: "book", onclick: () => saveTo(art, v, { target: "library" }) },
+        const lib = (FORMATS[v.kind] || []).filter(([f]) => f !== "csv").map(([f, label]) => (
+          { label: `Save to library as ${label.replace(/ \(.*\)$/, "")}`, icon: "book", onclick: () => saveTo(art, v, { target: "library", format: f }) }));
+        menu(saveBtn, [{ label: lib.length ? "Save to library as source" : "Save to library", icon: "book", onclick: () => saveTo(art, v, { target: "library" }) }, ...lib,
           { label: "Save to a project…", icon: "folder", onclick: () => pickProject(art, v) }]);
       });
+    }
+    let dlBtn;
+    if (FORMATS[v.kind]) {
+      dlBtn = el("button", { type: "button", class: "icon-btn", title: "Download…", "aria-label": "Download as", "aria-haspopup": "menu" }, icon("download"));
+      dlBtn.addEventListener("click", (ev) => { ev.stopPropagation(); menu(dlBtn, [{ heading: "Download as" }, ...downloadItems(v, href)]); });
+    } else {
+      dlBtn = el("a", { href, class: "icon-btn", title: "Download", "aria-label": "Download", download: "" }, icon("download"));
     }
     node.hidden = false;
     node.replaceChildren(
@@ -200,7 +357,7 @@ export function artifactPane(opts) {
         cur.mode === "edit" ? null : tabs,
         el("span", { class: "grow" }),
         el("button", { type: "button", class: "icon-btn", title: "Copy", "aria-label": "Copy content", onclick: () => copyText(v.content) }, icon("copy")),
-        el("a", { href, class: "icon-btn", title: "Download", "aria-label": "Download", download: "" }, icon("download")),
+        dlBtn,
         saveBtn,
         opts.canWrite() && cur.mode !== "edit" ? el("button", { type: "button", class: "icon-btn", title: "Edit", "aria-label": "Edit artifact", onclick: () => { cur.mode = "edit"; draw(); } }, icon("edit")) : null),
       el("div", { class: "artifact-body" }, body));
@@ -293,11 +450,11 @@ route(/^#\/chat\/artifacts$/, async () => {
       el("div", { class: "row-main" }, el("div", { class: "row-title", text: a.title }),
         el("div", { class: "row-sub", text: [kindLabel(a), `${a.versions} version${a.versions === 1 ? "" : "s"}`, a.chat_title ? `in ${a.chat_title}` : "", `changed ${relTime(a.updated_at)}`].filter(Boolean).join(" · ") })))));
     if (!rows.length) body.append(emptyState("layers", needle ? "No artifact titles match" : "No artifacts yet",
-      needle ? "" : "Ask a model in a chat for a document, code file or diagram, and it appears here."));
+      needle ? "" : "Ask a model in a chat for a document, code file, diagram, spreadsheet or slides, and it appears here."));
   };
   q.addEventListener("input", show);
   show();
   setMain(page("Artifacts", [helpLink("chat-artifacts")],
-    el("p", { class: "muted", text: "Documents, code and diagrams from your chats. Open one to see it beside its chat, with every version." }), q, body));
+    el("p", { class: "muted", text: "Documents, code, diagrams, spreadsheets and slides from your chats. Open one to see it beside its chat, with every version, and download it as Word, Excel, PowerPoint or PDF." }), q, body));
   q.focus();
 });

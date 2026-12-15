@@ -745,6 +745,23 @@ pre.snippet { margin-top: 12px; }
 .artifact-figure { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .artifact-img { max-width: 100%; height: auto; background: #fff; border-radius: var(--radius-sm); padding: 8px; }
 .artifact-img.diagram { background: transparent; padding: 0; }
+.sheet-view { display: flex; flex-direction: column; gap: 8px; }
+.sheet-tabs { align-self: flex-start; flex-wrap: wrap; }
+.sheet-scroll { overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); max-height: 70vh; }
+.sheet-table { border-collapse: collapse; font-size: 12.5px; min-width: 100%; }
+.sheet-table th, .sheet-table td { border: 1px solid var(--border); padding: 3px 8px; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.sheet-table thead th, .sheet-table tbody th { background: var(--panel-2); color: var(--muted); font-weight: 500; position: sticky; top: 0; }
+.sheet-table tbody th { position: sticky; left: 0; text-align: right; }
+.sheet-table tr.header td { font-weight: 600; background: var(--panel-2); }
+.sheet-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.sheet-table td.formula { font-family: var(--mono, ui-monospace, monospace); color: var(--accent); }
+.slides-view { display: flex; flex-direction: column; gap: 18px; }
+.slide-wrap { display: flex; flex-direction: column; gap: 6px; }
+.slide { aspect-ratio: 16 / 9; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel-2); box-shadow: var(--shadow, none); overflow: auto; padding: 4% 5%; }
+.slide-body { font-size: 14px; }
+.slide-body h1, .slide-body h2 { margin-top: 0; }
+.slide-meta { display: flex; gap: 12px; }
+.slide-notes { white-space: pre-wrap; }
 .artifact-edit-form { display: flex; flex-direction: column; gap: 8px; height: 100%; }
 .artifact-edit { flex: 1; min-height: 320px; width: 100%; resize: vertical; font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; }
 .artifact-diff { margin: 0; font-size: 12.5px; overflow: auto; }

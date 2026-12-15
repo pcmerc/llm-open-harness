@@ -476,6 +476,22 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   Only validation messages reach the model; database errors are logged.
   Artifact content given back to the model is marked as data, not
   instructions.
+  Word, Excel, PowerPoint and PDF downloads are written in-process by
+  pure-Go writers (`internal/office`): no external program, no network, and
+  no macros, scripts, external images, OLE objects or remote templates in
+  the output. Links are written only for http, https and mailto URLs.
+  Spreadsheet text is stored as inline text, never as a formula; formulas
+  are checked on save against an allowlist of calculation functions
+  (refusing WEBSERVICE, HYPERLINK, INDIRECT, CALL, RTD, INFO, CELL, unknown
+  names, DDE `|` and external references `[…]`), and CSV output prefixes
+  text that starts with `= + - @`, tab or carriage return with `'`.
+  Markdown parsing is linear-time and depth-bounded, sheets are capped
+  (sheets, rows, columns, cells, text and formula length), PDFs at 3000
+  pages, and at most `chat.artifacts.converters` conversions run at once
+  (others wait 30 seconds, then get 503). An optional `pdf_font` is read
+  once at startup (at most 30 MB, TrueType outlines only) and refused when
+  its OS/2 embedding bits forbid embedding or subsetting; only the glyphs a
+  PDF uses are embedded.
 * **Vision model** (`chat.vision`). When set, a vision model reads pictures
   and scanned PDF pages for chat models that can't take them, and its
   reading is stored sealed with the file. A cloud vision model never reads

@@ -309,14 +309,11 @@ func (x *exporter) chats() error {
 			return err
 		}
 		for _, v := range vs {
-			name, body := chat.ArtifactFileName(v.Title, v.Kind, v.Language), v.Content
-			if v.Kind == "svg" {
-				// Cleaned as for downloads, so opening it runs nothing.
-				if clean, err := chat.SanitizeSVG(body); err == nil {
-					body = clean
-				} else {
-					name += ".txt"
-				}
+			// As for downloads: SVG cleaned, CSV guarded, so opening it
+			// runs nothing. Content that can't be cleaned is kept as text.
+			name, body := chat.ArtifactFileName(v.Title, v.Kind, v.Language, v.Content)+".txt", v.Content
+			if src, err := artifactSource(v); err == nil {
+				name, body = src.name, string(src.body)
 			}
 			f, err := x.file(fmt.Sprintf("chats/%s/artifacts/%s-v%d-%s", id, v.ArtifactID, v.Version, name))
 			if err != nil {

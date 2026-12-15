@@ -34,6 +34,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/mail"
 	"github.com/pcmerc/llm-open-harness/internal/mcp"
 	"github.com/pcmerc/llm-open-harness/internal/metrics"
+	"github.com/pcmerc/llm-open-harness/internal/office"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
@@ -204,6 +205,12 @@ func run(cfgPath string, args []string) error {
 	srv := &server.Server{
 		Cfg: cfg, Store: st, Tokens: tokens, OIDC: oidc, Runner: runner, Models: models,
 		Limiter: limiter,
+	}
+	if p := cfg.Chat.Artifacts.PDFFont; p != "" {
+		// A font that can't be used stops the server, so the problem is seen.
+		if srv.PDFFont, err = office.LoadFont(p); err != nil {
+			return fmt.Errorf("chat.artifacts.pdf_font %s: %w", p, err)
+		}
 	}
 	if cfg.Mail.Enabled() {
 		if srv.Mailer, err = startMail(ctx, cfg, st); err != nil {

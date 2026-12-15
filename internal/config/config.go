@@ -228,6 +228,16 @@ type ChatArtifacts struct {
 	// MaxVersions is how many versions of an artifact are kept; older ones
 	// are deleted. Default 50, at most 500.
 	MaxVersions int `yaml:"max_versions"`
+	// PDFPageSize is the page size of PDF downloads: a4 (default) or letter.
+	PDFPageSize string `yaml:"pdf_page_size"`
+	// PDFFont is a TrueType font file (.ttf or .ttc, at most 30 MB) embedded
+	// in PDF downloads, subset to the characters used, for text the
+	// built-in PDF fonts can't show (Greek, Cyrillic, CJK and others). The
+	// font's license must allow embedding. Empty: built-in fonts only.
+	PDFFont string `yaml:"pdf_font"`
+	// Converters bounds the Word, Excel, PowerPoint and PDF files being
+	// made at once. Default 4.
+	Converters int `yaml:"converters"`
 }
 
 // ChatVision names a model that reads pictures and scanned PDF pages for
@@ -940,6 +950,10 @@ func (c *Config) applyDefaults() {
 	def(&c.Chat.Artifacts.MaxBytes, 256<<10)
 	def(&c.Chat.Artifacts.MaxPerChat, 50)
 	def(&c.Chat.Artifacts.MaxVersions, 50)
+	def(&c.Chat.Artifacts.Converters, 4)
+	if c.Chat.Artifacts.PDFPageSize == "" {
+		c.Chat.Artifacts.PDFPageSize = "a4"
+	}
 	def(&c.Chat.Projects.MaxProjects, 100)
 	def(&c.Chat.Projects.MaxFiles, 20)
 	if c.Chat.Projects.MaxTotalBytes == 0 {
@@ -1556,6 +1570,12 @@ func (c *Config) validateChat() error {
 	}
 	if a := ch.Artifacts; a.MaxBytes < 1 || a.MaxBytes > 2<<20 || a.MaxPerChat < 1 || a.MaxPerChat > 500 || a.MaxVersions < 1 || a.MaxVersions > 500 {
 		return fmt.Errorf("config: chat.artifacts.max_bytes must be 1 to 2 MiB, max_per_chat and max_versions 1-500")
+	}
+	if a := ch.Artifacts; a.PDFPageSize != "a4" && a.PDFPageSize != "letter" {
+		return fmt.Errorf("config: chat.artifacts.pdf_page_size must be a4 or letter")
+	}
+	if a := ch.Artifacts; a.Converters < 1 || a.Converters > 64 {
+		return fmt.Errorf("config: chat.artifacts.converters must be 1-64")
 	}
 	if err := validateWebSearch(ch.WebSearch); err != nil {
 		return err

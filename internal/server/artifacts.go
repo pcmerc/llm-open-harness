@@ -86,28 +86,26 @@ func (s *Server) getArtifactVersion(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// downloadArtifactVersion serves a version as a file. SVG is cleaned first:
-// opened straight from disk, a browser would run scripts in it.
+// downloadArtifactVersion serves a version as a file: its source, or with
+// ?format= a Word, Excel, PowerPoint, PDF or CSV file made from it.
 func (s *Server) downloadArtifactVersion(w http.ResponseWriter, r *http.Request) {
 	_, v, ok := s.loadArtifactVersion(w, r)
 	if !ok {
 		return
 	}
-	body, ctype := v.Content, "text/plain; charset=utf-8"
-	switch v.Kind {
-	case "markdown":
-		ctype = "text/markdown; charset=utf-8"
-	case "svg":
-		clean, err := chat.SanitizeSVG(v.Content)
-		if err != nil {
-			writeErr(w, 422, "this SVG can't be downloaded: "+err.Error())
-			return
-		}
-		body, ctype = clean, "image/svg+xml"
+	sheet, ok := sheetParam(r)
+	if !ok {
+		writeErr(w, 400, "sheet must be a sheet's number, counted from 0")
+		return
 	}
-	attachmentHeaders(w, chat.ArtifactFileName(v.Title, v.Kind, v.Language), ctype)
+	f, err := s.convertArtifact(r.Context(), v, r.URL.Query().Get("format"), sheet)
+	if err != nil {
+		s.convertErr(w, r, err)
+		return
+	}
+	attachmentHeaders(w, f.name, f.ctype)
 	w.Header().Set("Cache-Control", "private, no-store")
-	_, _ = w.Write([]byte(body))
+	_, _ = w.Write(f.body)
 }
 
 // editArtifact stores the owner's edit as a new version, on the branch the
@@ -164,6 +162,8 @@ func (s *Server) saveArtifact(w http.ResponseWriter, r *http.Request) {
 		Version   int    `json:"version"`
 		ProjectID string `json:"project_id"`
 		Name      string `json:"name"`
+		Format    string `json:"format"`
+		Sheet     int    `json:"sheet"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -181,24 +181,34 @@ func (s *Server) saveArtifact(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "artifact version not found")
 		return
 	}
+	if in.Target != "library" && in.Target != "project" {
+		writeErr(w, 400, `target must be "library" or "project"`)
+		return
+	}
+	if in.Target == "project" && in.Format != "" && in.Format != "source" {
+		writeErr(w, 400, "projects keep an artifact's source text; save other formats to the library")
+		return
+	}
+	f, err := s.convertArtifact(r.Context(), v, in.Format, in.Sheet)
+	if err != nil {
+		s.convertErr(w, r, err)
+		return
+	}
 	name := in.Name
 	if name == "" {
-		name = chat.ArtifactFileName(v.Title, v.Kind, v.Language)
+		name = f.name
 	}
 	name, ok = fileName(name)
 	if !ok {
 		writeErr(w, 400, "name must be a file name without slashes")
 		return
 	}
-	content := v.Content
-	if v.Kind == "svg" {
-		if content, err = chat.SanitizeSVG(content); err != nil {
-			writeErr(w, 422, "this SVG can't be saved: "+err.Error())
-			return
-		}
-	}
+	content := string(f.body)
 	uid := principal(r).User.ID
 	detail := map[string]any{"chat": c.ID, "version": v.Version, "target": in.Target}
+	if in.Format != "" {
+		detail["format"] = in.Format
+	}
 	switch in.Target {
 	case "library":
 		if !s.libraryRoom(w, r, uid) {

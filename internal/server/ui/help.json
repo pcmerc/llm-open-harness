@@ -90,7 +90,7 @@
        ],
        [
         "Artifacts",
-        "Documents, code and diagrams from your chats, with a search by title. See Artifacts."
+        "Documents, code, diagrams, spreadsheets and slides from your chats, with a search by title. See Artifacts."
        ],
        [
         "Memory",
@@ -518,10 +518,44 @@
    "title": "Artifacts",
    "blocks": [
     {
-     "p": "An **artifact** is a document, code file or diagram a model writes beside the chat instead of in its answer, so you can read, edit, copy and download it and keep every version. There are four kinds: **Document** (Markdown), **Code**, **Image** (SVG) and **Diagram** (Mermaid). Ask for one in your own words, such as \"write the plan as a document\" or \"draw this as a flowchart\"."
+     "p": "An **artifact** is a document, code file, diagram, spreadsheet or slide deck a model writes beside the chat instead of in its answer, so you can read, edit, copy and download it and keep every version. There are six kinds: **Document** (Markdown), **Code**, **Image** (SVG), **Diagram** (Mermaid), **Spreadsheet** and **Slides**. Ask for one in your own words, such as \"write the plan as a Word document\", \"draw this as a flowchart\", \"make a budget spreadsheet\" or \"turn this into a 5-slide deck\"."
     },
     {
      "p": "It works with every model. Models that can call tools use create_artifact and update_artifact. Other models (most local ones) write the artifact as a marked block in their answer and the app turns it into an artifact; while the answer is being written it shows as **Writing an artifact…**. If a block can't be saved (for example an SVG that isn't valid), it stays in the answer as text with a note saying why."
+    },
+    {
+     "h": "Word, Excel, PowerPoint and PDF"
+    },
+    {
+     "p": "Artifacts download as Office files and PDFs, made by the server itself from the artifact (no other program or service is involved):"
+    },
+    {
+     "table": {
+      "head": [
+       "Kind",
+       "Downloads as"
+      ],
+      "rows": [
+       [
+        "Document",
+        "Markdown (.md), **Word** (.docx) or **PDF**. Headings, lists, task lists, tables, code, quotes and links carry over; images in the Markdown become their description."
+       ],
+       [
+        "Spreadsheet",
+        "**Excel** (.xlsx), **CSV** (one sheet at a time) or its source (JSON or CSV). Each sheet's first row is a bold, frozen header; number formats such as currency and percent carry over; formulas are worked out when the file is opened in Excel, LibreOffice or Google Sheets."
+       ],
+       [
+        "Slides",
+        "**PowerPoint** (.pptx, with speaker notes), **PDF** (a slide per page) or Markdown. Text shrinks to fit a full slide."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "A spreadsheet is written by the model as a list of sheets and rows (or as CSV); the preview shows the cells, with formulas as their text. Slides are Markdown with `---` between slides, a heading as each slide's title and a line starting `Notes:` for the speaker notes; the preview shows each slide with its notes. You can edit either in the pane like any artifact."
+    },
+    {
+     "note": "PDFs use the built-in PDF fonts, which cover Western European languages. Characters they lack (for example Greek, Cyrillic, Chinese or emoji) show as ? with a note at the end, unless an administrator has added a font that has them; the Word download always keeps every character."
     },
     {
      "h": "Opening and working with an artifact"
@@ -542,7 +576,7 @@
        ],
        [
         "Preview / Source / Code",
-        "Show the rendered document, image or diagram, or its source."
+        "Show the rendered document, image, diagram, spreadsheet or slides, or its source."
        ],
        [
         "Changes",
@@ -554,11 +588,11 @@
        ],
        [
         "Download",
-        "Save it as a file (.md, .svg, .mmd, or the code's extension)."
+        "Save it as a file: its source (.md, .svg, .mmd, the code's extension, or JSON/CSV) or, for documents, spreadsheets and slides, pick Word, PDF, Excel, CSV or PowerPoint from the menu."
        ],
        [
         "Save to…",
-        "Copy it into **Your library** or one of your chat projects, where the model can read it in that project's chats."
+        "Copy it into **Your library** (as its source, or as Word, PDF, Excel or PowerPoint) or into one of your chat projects (as its source text), where the model can read it in that project's chats."
        ],
        [
         "Pencil",
@@ -583,10 +617,10 @@
      "h": "Sharing and safety"
     },
     {
-     "p": "People and teams a chat is shared with see its artifacts read-only; only you can edit or save them. Nothing in an artifact ever runs: images and diagrams are shown as pictures, and diagrams are drawn in an isolated frame that can't reach the network or this page. Artifacts are deleted with their chat and included in **Your data** exports."
+     "p": "People and teams a chat is shared with see its artifacts read-only and can download them; only you can edit or save them. Nothing in an artifact ever runs: images and diagrams are shown as pictures, and diagrams are drawn in an isolated frame that can't reach the network or this page. Downloaded files contain no macros or scripts: links are kept only for web and email addresses, spreadsheet formulas can use only common calculation functions (none that reach the network or other files), and CSV text that a spreadsheet program could mistake for a formula is written with a leading apostrophe. Artifacts are deleted with their chat and included in **Your data** exports."
     },
     {
-     "note": "An administrator can turn artifacts off and limit their size, how many a chat has and how many versions are kept."
+     "note": "An administrator can turn artifacts off; limit their size, how many a chat has and how many versions are kept; and choose the PDF page size (A4 or Letter) and a font for PDFs."
     }
    ]
   },
@@ -2016,6 +2050,18 @@
         "Versions kept per artifact; the oldest are deleted beyond this. Default 50, at most 500."
        ],
        [
+        "chat.artifacts.pdf_page_size",
+        "Page size of PDF downloads of documents: `a4` (default) or `letter`. Slides are always 16:9."
+       ],
+       [
+        "chat.artifacts.pdf_font",
+        "A TrueType font file (.ttf, or the first font of a .ttc; at most 30 MB) embedded in PDF downloads, subset to the characters used, for text the built-in PDF fonts (Helvetica and Courier, Western European only) can't show: Greek, Cyrillic, CJK and others; for example a Noto Sans or DejaVu Sans file. Text in scripts that need shaping (Arabic, Indic) isn't shaped. Fonts with PostScript (CFF) outlines, and fonts whose license forbids embedding or subsetting, are refused; the server won't start with a font it can't use. Empty (default): the built-in fonts only, and characters they lack show as ?."
+       ],
+       [
+        "chat.artifacts.converters",
+        "How many Word, Excel, PowerPoint and PDF files the server makes at once; further downloads wait up to 30 seconds, then get 503. Default 4, at most 64."
+       ],
+       [
         "chat.projects.max_projects",
         "Chat projects per user. Default 100."
        ],
@@ -2841,7 +2887,7 @@
       "Git (off by default): each user's Git token is sealed with `encryption.key_env` and used only by the server; it never enters the sandbox. Clones, fetches and pushes use a pure-Go client limited to https to the configured host, with byte and time budgets, and treat the workspace's `.git` as hostile: remotes, URL rewrites and alternates in it are ignored or refused. Pushes go only to new prefixed branches without force, and `git_push` and `create_pull_request` always need approval or a rule that names them. Sign-in uses PKCE and a single-use state bound to the user and the browser.",
       "Subagents (`run_subagent`) run in the session's own sandbox and workspace with a subset of the session's tools; read-only ones get only read-only tools and no Git tools. Every tool call they make goes through the same policy, approvals and audit as the main agent's, they can't start subagents, they only use models the user's role may use, and their token use counts against the user's budget. Limits: `agent.subagents.max_per_run`, `max_iterations`, `timeout`.",
       "Search by meaning (off by default) sends text only to the configured embedding model, only for roles in `embeddings.allowed_roles`, and never sends chats or sessions on a local model to a cloud embedding model unless `embeddings.cloud_for_local` is set. Vectors are sealed at rest with the other data, results list only the caller's own items, and project-file passages are given to the model as untrusted data.",
-      "Chat artifacts never run. Markdown is built node by node like answers, code is shown as text, and SVG is shown only as an image (browsers run no scripts and load nothing in images). Mermaid diagrams are drawn by a vendored, checksum-pinned Mermaid inside a frame sandboxed with `sandbox allow-scripts` (an opaque origin with no cookies, storage or access to the page) whose CSP blocks all network access; its SVG is again shown only as an image. Downloaded SVG is cleaned of scripts, event handlers and external references. Artifact titles and content are encrypted at rest like messages."
+      "Chat artifacts never run. Markdown is built node by node like answers, code is shown as text, and SVG is shown only as an image (browsers run no scripts and load nothing in images). Mermaid diagrams are drawn by a vendored, checksum-pinned Mermaid inside a frame sandboxed with `sandbox allow-scripts` (an opaque origin with no cookies, storage or access to the page) whose CSP blocks all network access; its SVG is again shown only as an image. Downloaded SVG is cleaned of scripts, event handlers and external references. Artifact titles and content are encrypted at rest like messages. Word, Excel, PowerPoint and PDF downloads are made in-process by a pure-Go writer (no LibreOffice or other program, no network): they contain no macros, scripts, external images or embedded objects; links are written only for http, https and mailto addresses; spreadsheet text is stored as text (never as a formula), and formulas are checked against an allowlist of calculation functions, so WEBSERVICE, HYPERLINK, INDIRECT, RTD, CALL, DDE (`|`), external workbook references (`[…]`) and the like are refused when the artifact is saved; CSV output prefixes text starting with = + - @, tab or carriage return with an apostrophe. Conversions are bounded by the artifact size limit, a page limit and `chat.artifacts.converters`."
      ]
     }
    ]
@@ -2880,7 +2926,7 @@
       "`chat.web_search` (Chat searched the web: the provider, whether it worked, the number of results and `by`: `model` for the web_search tool or `auto` when the app searched for a model without tools; never the query or results)",
       "`chat.vision` (the vision model read a picture or scanned PDF for a model that can't: the vision model's alias, the kind of file, pages read and whether it worked; never the file or its text)",
       "`chat.memory.save`, `chat.memory.update`, `chat.memory.delete`, `chat.memory.clear` (`by`: user or model), `chat.memory.settings` (a user turned their memory on or off)",
-      "`chat.artifact.edit` (the chat's owner saved an edited version of an artifact: the chat, version and size, never the content), `chat.artifact.save` (an artifact version was copied to the library or a chat project: the target and the new item's id)",
+      "`chat.artifact.edit` (the chat's owner saved an edited version of an artifact: the chat, version and size, never the content), `chat.artifact.save` (an artifact version was copied to the library or a chat project: the target, the format when not the source, and the new item's id)",
       "`chat_project.create`, `chat_project.update`, `chat_project.delete`",
       "`scim.user_create`, `scim.user_update` (email, name, `active` or a role from `scim.role_mapping`; `tokens_revoked` when the user was signed out), `scim.group_create`, `scim.group_update`, `scim.group_delete`: changes by the identity provider, with the actor `scim`",
       "`git.connect` (host, login, `kind` oauth or token), `git.disconnect`, `git.clone` (repository, branch, commit), `git.push` (branch, commit, `new_branch`), `git.pull_request` (branch, base, URL): never tokens"
@@ -3184,7 +3230,7 @@
        ],
        [
         "GET /v1/chats/{id}/artifacts/{aid}/versions/{n}/download",
-        "Download a version as a file named from its title (.md, .svg, .mmd or the code's extension), with a sandbox CSP. SVG is cleaned first: scripts, event handlers, foreign content and external references are removed."
+        "Download a version as a file named from its title, with a sandbox CSP. Without `?format=` it is the source (.md, .svg, .mmd, the code's extension, or a spreadsheet's JSON or CSV); SVG is cleaned first (scripts, event handlers, foreign content and external references are removed) and CSV is written again with formula-like text guarded. `?format=` converts: documents to `docx` or `pdf`, spreadsheets to `xlsx` or `csv` (`&sheet=` picks a sheet, counted from 0), slides to `pptx` or `pdf`. 422 for a format the kind doesn't have or content that can't be converted; 503 with Retry-After when every converter is busy."
        ],
        [
         "POST /v1/chats/{id}/artifacts/{aid}/versions",
@@ -3192,7 +3238,7 @@
        ],
        [
         "POST /v1/chats/{id}/artifacts/{aid}/save",
-        "Copy a version into your library or one of your chat projects: `{target: \"library\"|\"project\", version?, project_id?, name?}` (the newest version by default). Owner only; library and project limits apply. Audited as `chat.artifact.save`."
+        "Copy a version into your library or one of your chat projects: `{target: \"library\"|\"project\", version?, project_id?, name?, format?, sheet?}` (the newest version by default). `format` takes the download formats and applies to the library only; projects keep the source text. Owner only; library and project limits apply. Audited as `chat.artifact.save`."
        ],
        [
         "GET /v1/chats/{id}/shares",

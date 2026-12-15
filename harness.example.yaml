@@ -334,11 +334,15 @@ chat:
   memory:                     # the model saves short notes the user sees and can delete
     max_items: 100
     max_chars: 500
-  artifacts:                  # documents, code, SVG and Mermaid diagrams kept beside a chat, with versions
+  artifacts:                  # documents, code, SVG and Mermaid diagrams, spreadsheets and slides kept beside a chat, with versions
     disabled: false
     max_bytes: 262144         # per version; at most 2 MiB
     max_per_chat: 50
     max_versions: 50          # versions kept per artifact
+    pdf_page_size: a4         # a4 or letter, for PDF downloads of documents
+    pdf_font: ""              # optional TrueType font (.ttf/.ttc, at most 30 MB) embedded in PDFs for characters
+                              # Helvetica/Courier lack, e.g. /usr/share/fonts/noto/NotoSans-Regular.ttf
+    converters: 4             # Word/Excel/PowerPoint/PDF conversions at once (1-64)
   projects:
     max_projects: 100
     max_files: 20

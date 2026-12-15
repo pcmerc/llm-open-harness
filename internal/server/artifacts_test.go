@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/pcmerc/llm-open-harness/internal/chat"
+	"github.com/pcmerc/llm-open-harness/internal/docs"
 	"github.com/pcmerc/llm-open-harness/internal/llm"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
@@ -330,3 +331,108 @@ const (
 	mermaidDir    = "mermaid-12.4.1"
 	mermaidSHA256 = "9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820"
 )
+
+func TestArtifactFormats(t *testing.T) {
+	e := setup(t)
+	var c store.Chat
+	e.call(t, "alice", "POST", "/v1/chats", map[string]any{"model": "fake"}, &c)
+	base := "/v1/chats/" + c.ID
+	answer := "Made these.\n\n````artifact type=\"markdown\" title=\"Q3 report\"\n# Q3 report\n\nRevenue **grew**. [Site](https://example.com)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n````\n\n" +
+		"````artifact type=\"sheet\" title=\"Budget\"\n" + `{"sheets":[{"name":"Plan","formats":{"B":"currency"},"rows":[["Item","Cost"],["Rent",1200],["Total","=SUM(B2:B2)"]]},{"name":"Notes","rows":[["note"],["+cmd|' /C calc'!A0"]]}]}` + "\n````\n\n" +
+		"````artifact type=\"sheet\" title=\"Raw\"\nname,value\n@SUM(1),-2\nx,=A1\n````\n\n" +
+		"````artifact type=\"slides\" title=\"Deck\"\n# Deck\nIntro\n\n---\n\n## Point\n\n- one\n\nNotes: say it\n````\n\n" +
+		"````artifact type=\"code\" language=\"go\" title=\"main\"\npackage main\n````\n"
+	e.model.route = func(_ context.Context, req llm.Request) (llm.Message, bool) {
+		return llm.TextMessage(llm.RoleAssistant, answer), true
+	}
+	e.stream(t, "alice", base+"/messages", map[string]any{"text": "make files"})
+	var d artifactDetail
+	e.call(t, "alice", "GET", base, nil, &d)
+	ids := map[string]string{}
+	for _, a := range d.Artifacts {
+		ids[a.Title] = a.ID
+	}
+	if len(ids) != 5 {
+		t.Fatalf("artifacts: %+v", d.Artifacts)
+	}
+	dl := func(who, title, query string) (int, http.Header, []byte) {
+		return e.raw(t, who, "GET", base+"/artifacts/"+ids[title]+"/versions/1/download"+query, nil)
+	}
+	text := func(name string, body []byte) string {
+		r, err := docs.Extract(context.Background(), name, body)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return r.Text
+	}
+	for _, c := range []struct{ title, query, ctype, name, magic, want string }{
+		{"Q3 report", "?format=docx", "wordprocessingml", "Q3 report.docx", "PK", "Revenue grew"},
+		{"Q3 report", "?format=pdf", "application/pdf", "Q3 report.pdf", "%PDF", "Revenue grew"},
+		{"Budget", "?format=xlsx", "spreadsheetml", "Budget.xlsx", "PK", "Rent"},
+		{"Deck", "?format=pptx", "presentationml", "Deck.pptx", "PK", "Point"},
+		{"Deck", "?format=pdf", "application/pdf", "Deck.pdf", "%PDF", "Point"},
+	} {
+		code, h, body := dl("alice", c.title, c.query)
+		if code != 200 || !strings.Contains(h.Get("Content-Type"), c.ctype) || !strings.Contains(h.Get("Content-Disposition"), c.name) ||
+			!strings.HasPrefix(string(body), c.magic) || h.Get("Content-Security-Policy") == "" {
+			t.Fatalf("%s %s: %d %v", c.title, c.query, code, h)
+		}
+		if got := text(c.name, body); !strings.Contains(got, c.want) {
+			t.Errorf("%s %s: text %q lacks %q", c.title, c.query, got, c.want)
+		}
+	}
+	// CSV: one sheet at a time; text that reads as a formula is guarded.
+	if code, h, body := dl("alice", "Budget", "?format=csv&sheet=1"); code != 200 || string(body) != "note\n'+cmd|' /C calc'!A0\n" ||
+		!strings.Contains(h.Get("Content-Disposition"), "Budget - Notes.csv") {
+		t.Errorf("csv: %d %v %q", code, h, body)
+	}
+	if code, _, body := dl("alice", "Raw", ""); code != 200 || string(body) != "name,value\n'@SUM(1),-2\nx,=A1\n" {
+		t.Errorf("csv source: %d %q", code, body)
+	}
+	if code, _, body := dl("alice", "Budget", ""); code != 200 || !strings.HasPrefix(string(body), `{"sheets"`) {
+		t.Errorf("json source: %d %q", code, body)
+	}
+	for _, c := range []struct {
+		title, query string
+		code         int
+	}{
+		{"Budget", "?format=csv&sheet=2", 422}, {"Budget", "?format=csv&sheet=x", 400}, {"main", "?format=pdf", 422},
+		{"Q3 report", "?format=exe", 422}, {"Deck", "?format=xlsx", 422},
+	} {
+		if code, _, body := dl("alice", c.title, c.query); code != c.code {
+			t.Errorf("%s %s: %d %s", c.title, c.query, code, body)
+		}
+	}
+	if code, _, _ := dl("bob", "Q3 report", "?format=pdf"); code != 404 {
+		t.Errorf("bob downloaded alice's artifact: %d", code)
+	}
+
+	// Saving to the library in a format; projects keep the source.
+	var saved struct {
+		Item store.LibraryItem `json:"item"`
+	}
+	if code := e.call(t, "alice", "POST", base+"/artifacts/"+ids["Q3 report"]+"/save", map[string]any{"target": "library", "format": "docx"}, &saved); code != 201 || saved.Item.Name != "Q3 report.docx" {
+		t.Fatalf("save docx: %d %+v", code, saved)
+	}
+	var p store.ChatProject
+	e.call(t, "alice", "POST", "/v1/chat/projects", map[string]any{"name": "P"}, &p)
+	if code := e.call(t, "alice", "POST", base+"/artifacts/"+ids["Q3 report"]+"/save", map[string]any{"target": "project", "project_id": p.ID, "format": "pdf"}, nil); code != 400 {
+		t.Errorf("project save in a format: %d", code)
+	}
+	if code := e.call(t, "alice", "POST", base+"/artifacts/"+ids["Q3 report"]+"/save", map[string]any{"target": "elsewhere", "format": "pdf"}, nil); code != 400 {
+		t.Errorf("bad target: %d", code)
+	}
+
+	// A busy server says so rather than queueing forever.
+	for i := 0; i < cap(e.server.converters); i++ {
+		e.server.converters <- struct{}{}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.server.converting(ctx); err == nil {
+		t.Error("converting with every converter busy and a cancelled context succeeded")
+	}
+	for i := 0; i < cap(e.server.converters); i++ {
+		<-e.server.converters
+	}
+}
