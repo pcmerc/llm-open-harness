@@ -486,7 +486,7 @@ route(/^#\/admin$/, async (_, q) => {
     const to = el("input", { type: "date", value: day(now), max: day(now) });
     const opts = (xs) => xs.map(([v, t]) => el("option", { value: v, text: t }));
     const by = el("select", {}, opts([["user", "User"], ["model", "Model"], ["day", "Day"], ["source", "Where"]]));
-    const source = el("select", {}, opts([["", "Everywhere"], ["chat", "Chat only"], ["code", "Code only"], ["search", "Search only"]]));
+    const source = el("select", {}, opts([["", "Everywhere"], ["chat", "Chat only"], ["code", "Code only"], ["search", "Search only"], ["voice", "Voice only"]]));
     const csv = el("a", { class: "btn", download: "" }, icon("download"), el("span", { text: "Download CSV" }));
     const summary = el("div", { class: "usage-summary" });
     const box = el("div", {});
@@ -498,7 +498,7 @@ route(/^#\/admin$/, async (_, q) => {
     const money = (n, cur) => `${new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 }).format(n)} ${cur}`;
     const stat = (label, value) => el("div", { class: "usage-stat" }, el("div", { class: "muted sm", text: label }), el("div", { class: "usage-num", text: value }));
     const heads = { user: "User", model: "Model", day: "Day", source: "Where" };
-    const labelOf = (b, x) => b === "source" ? ({ chat: "Chat", code: "Code", search: "Search" }[x.key] || x.key) : x.label;
+    const labelOf = (b, x) => b === "source" ? ({ chat: "Chat", code: "Code", search: "Search", voice: "Voice" }[x.key] || x.key) : x.label;
     async function load() {
       const p = params();
       csv.href = `/v1/admin/usage?${p}&format=csv`;

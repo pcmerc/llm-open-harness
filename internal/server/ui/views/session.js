@@ -8,6 +8,7 @@ import { el, fill, icon, api, seg, sendChecked, maskedNotice, DECLINED, effortNa
 import { state, route, setMain, go, leftToggle, togglePanel, setPref, refreshRecents, helpLink, budgetNotice } from "../shell.js";
 import { pickPrompt } from "./new.js";
 import { contextButton } from "../context.js";
+import { micButton, insertInto, speakButton, voiceOn, stopSpeaking } from "../voice.js";
 
 // summary of a tool call for display ("go test ./...", "src/main.go").
 function subject(name, input) {
@@ -104,6 +105,8 @@ function renderPlan(steps, collapse) {
 route(/^#\/s\/([^/]+)$/, async ([id]) => {
   const base = `/v1/sessions/${seg(id)}`;
   let sess = await api("GET", base);
+  let models = null; // loaded when needed (the model menu, voice)
+  const sessLocal = () => !!(models && (models.find((x) => x.alias === sess.model) || {}).local);
   let projects = [];
   try { projects = await api("GET", "/v1/projects"); } catch (_) { /* viewers */ }
   const role = state.me.user.role;
@@ -112,8 +115,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   const canRun = !shared && role !== "viewer" && (access === "owner" || role === "admin");
   const canShare = !shared && (access === "owner" ? role !== "viewer" : role === "admin");
   const app = document.getElementById("app");
-  const timers = [];
-  state.cleanup.push(() => timers.forEach(clearInterval));
+  const timers = []; // cleared when the page is left (registered after setMain)
 
   // ---------- header ----------
   const titleEl = el("h1", { class: "session-title", text: sess.title || "Untitled session" });
@@ -305,8 +307,11 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     // Reasoning a local model showed before answering: plain text, folded.
     const thoughts = role === "assistant" ? blocks.filter((b) => b.type === "thought" && b.text) : [];
     if (texts.length || thoughts.length) {
+      const said = texts.map((b) => b.text).join("\n\n");
+      const reader = role === "assistant" && said ? speakButton(() => said, { model: () => sess.model, local: sessLocal }) : null;
       transcript.append(msgBox(role, ...thoughts.map((b) => thoughtBox(b.text, false)),
-        ...texts.map((b) => role === "assistant" ? richText(b.text) : el("div", { class: "text", text: b.text }))));
+        ...texts.map((b) => role === "assistant" ? richText(b.text) : el("div", { class: "text", text: b.text })),
+        reader ? el("div", { class: "msg-actions" }, reader) : null));
     }
     for (const b of blocks.filter((x) => x.type === "tool_use")) {
       if (b.tool_name === PLAN_TOOL) { planCalls.add(b.tool_use_id); continue; }
@@ -443,6 +448,9 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     searchBtn.hidden = false;
     searchBtn.title = `Let the agent search the web with ${env.web_search} for this message. Only its search queries are sent to the search service, never your files.`;
   }).catch(() => {});
+  // Voice input: the words land in the box to be checked before sending.
+  const mic = micButton({ model: () => sess.model, local: sessLocal, insert: (t) => insertInto(input, t), disabled: () => !canRun });
+  if (voiceOn()) loadModels().then(() => mic.refresh()).catch(() => {});
   let localEcho = null; // text this tab sent and already shows
   let forceQueue = false;
   const budget = budgetNotice();
@@ -484,6 +492,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     el("div", { class: "composer-bar" },
       el("div", { class: "composer-tools" },
         el("button", { type: "button", class: "icon-btn", title: "Attach files: they are saved in the workspace, and the agent also gets a document's text or the picture", "aria-label": "Attach files", disabled: !canRun, onclick: () => attach.click() }, icon("clip")),
+        mic.node,
         el("button", { type: "button", class: "icon-btn", title: "Insert a saved prompt", "aria-label": "Insert a saved prompt", disabled: !canRun, onclick: async () => {
           const t = await pickPrompt().catch((e) => toast(errorText(e), "error"));
           if (t) { input.value = input.value ? `${input.value}\n\n${t}` : t; autosize(); input.focus(); }
@@ -498,7 +507,6 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
 
   // Chips under the composer: model, workspace folder, sandbox, project.
   const chips = el("div", { class: "composer-chips" });
-  let models = null;
   let sandboxMode = "";
   let ctxBtn = null; // the context popover's button, next to the model chip
   function refreshCtx() { ctxCard.refresh(); if (ctxBtn) ctxBtn.refresh(); }
@@ -511,7 +519,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     menu(anchor, [{ heading: "Model for the next turn" }, ...models.map((m) => ({
       label: `${m.alias}${m.alias === sess.model ? " ✓" : ""}`, icon: "sparkle", onclick: async () => {
         if (m.alias === sess.model) return;
-        try { sess = { ...sess, ...(await api("PATCH", base, { model: m.alias })) }; renderChips(); envCard.refresh(); refreshCtx(); toast(`Model: ${m.alias}`); }
+        try { sess = { ...sess, ...(await api("PATCH", base, { model: m.alias })) }; renderChips(); envCard.refresh(); refreshCtx(); mic.refresh(); toast(`Model: ${m.alias}`); }
         catch (e) { toast(errorText(e), "error"); }
       },
     }))]);
@@ -671,6 +679,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   // ---------- live events ----------
   const es = new EventSource(`${base}/events?after=${last}`);
   state.cleanup.push(() => es.close());
+  state.cleanup.push(() => { mic.stop(); stopSpeaking(); timers.forEach(clearInterval); });
   const on = (type, fn) => es.addEventListener(type, (ev) => {
     let d = {};
     try { d = JSON.parse(ev.data); } catch (_) { return; }

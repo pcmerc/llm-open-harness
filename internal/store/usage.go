@@ -14,10 +14,19 @@ const (
 	UsageCode = "code"
 	// UsageSearch is embedding tokens: indexing and searching by meaning.
 	UsageSearch = "search"
+	// UsageVoice is speech input and read-aloud.
+	UsageVoice = "voice"
 )
 
 // UsageEmbeddings is the model name embedding tokens are reported under.
 const UsageEmbeddings = "embeddings"
+
+// UsageTranscription and UsageSpeech are the model names voice tokens are
+// reported under.
+const (
+	UsageTranscription = "transcription"
+	UsageSpeech        = "speech"
+)
 
 // UsageEvent is the tokens one model request used.
 type UsageEvent struct {

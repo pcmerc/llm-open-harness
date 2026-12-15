@@ -150,6 +150,35 @@ models:
 #   index_interval: 1m
 #   price: {input: 0.02}           # per million tokens, for Admin -> Usage
 
+# Voice: dictation, read-aloud and hands-free chat through OpenAI-compatible
+# audio APIs (OpenAI, LocalAI, vLLM, Speaches, Kokoro-FastAPI). Recordings are
+# transcribed in memory and never stored. Without transcription, users can
+# opt in to browser recognition (browser_recognition); without speech,
+# answers are read by voices installed on the device.
+# voice:
+#   disabled: false
+#   transcription:
+#     provider: local-speech       # a providers[] entry: openai or a local preset
+#     model: whisper-1             # e.g. gpt-4o-mini-transcribe, Systran/faster-whisper-small
+#     language: ""                 # ISO-639-1 hint such as en; empty = detect
+#     max_seconds: 120
+#     max_bytes: 26214400          # 25 MiB
+#     allowed_roles: []            # empty = every role that can write messages
+#     cloud_for_local: false       # may a cloud model hear users of local models?
+#     timeout: 60s
+#     price: {input: 2.5, output: 10}   # per million tokens, for Admin -> Usage
+#   speech:
+#     provider: local-speech
+#     model: kokoro                # e.g. gpt-4o-mini-tts, tts-1
+#     voice: af_heart              # default alloy
+#     format: mp3                  # mp3 | opus | aac | flac | wav
+#     max_chars: 4000              # longer answers are read in parts
+#     allowed_roles: []
+#     cloud_for_local: false       # may a cloud model read answers of local models?
+#     timeout: 60s
+#     price: {input: 0.6}
+#   browser_recognition: false     # opt-in; most browsers send audio to their maker
+
 # Sensitive-data guard: what is kept from models (every model, cloud or
 # local). Secrets are masked by default; teams can override in Admin -> Teams.
 guard:

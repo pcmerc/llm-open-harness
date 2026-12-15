@@ -35,8 +35,9 @@ import (
 //go:embed ui
 var uiFiles embed.FS
 
-// uiCSP lets the page draw diagrams (blob: images) with the diagram frame.
-const uiCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; " +
+// uiCSP lets the page draw diagrams (blob: images) with the diagram frame
+// and play answers read aloud by the server (blob: audio).
+const uiCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src blob:; " +
 	"frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 // frameCSP is for ui/frame/: the diagram renderer, a sandboxed frame (an
@@ -224,7 +225,13 @@ func (s *Server) uiHandler() http.Handler {
 		h.Set("Content-Security-Policy", uiCSP)
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
-		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		// The microphone is for voice input, on this page only (the
+		// sandboxed frame is another origin), and only when it is on.
+		mic := "microphone=()"
+		if s.Cfg.Voice.MicrophoneOn() {
+			mic = "microphone=(self)"
+		}
+		h.Set("Permissions-Policy", "camera=(), "+mic+", geolocation=()")
 		h.Set("Cache-Control", "no-cache")
 		if strings.HasSuffix(r.URL.Path, "/") && r.URL.Path != "/ui/" {
 			http.NotFound(w, r) // no directory listings
@@ -235,6 +242,7 @@ func (s *Server) uiHandler() http.Handler {
 			// The sandboxed frame has an opaque origin, so its own script
 			// is a cross-origin load.
 			h.Set("Content-Security-Policy", frameCSP)
+			h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 			h.Set("X-Frame-Options", "SAMEORIGIN")
 			h.Set("Cross-Origin-Resource-Policy", "cross-origin")
 		case strings.HasPrefix(r.URL.Path, "/ui/vendor/"):

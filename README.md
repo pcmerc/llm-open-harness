@@ -35,6 +35,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Projects** | Group sessions with shared instructions, user-edited memory, a default model, verify commands, auto-approved and disabled tools. |
 | **Library and search** | Private saved prompts and files you can reuse in any session; full-text search over sessions, messages, projects, the library and your own chats. |
 | **Search by meaning** | Optional embeddings from any provider (OpenAI-compatible and local servers, Ollama, Bedrock Titan/Cohere, Vertex): long Chat documents and project files are cut to the passages that match by words and meaning, models with tool calling can search project files, and Search adds **Related by meaning**. Vectors are kept in the database, sealed with the encryption key; content of chats on local models stays with local embedding models; access by role. |
+| **Voice** | Dictate messages in Chat and Code, have answers read aloud, and talk hands-free in Chat. Speech-to-text and text-to-speech through any OpenAI-compatible audio API (OpenAI, LocalAI, vLLM, Speaches, Kokoro); otherwise opt-in browser recognition and on-device voices. Recordings are never stored; local models' conversations stay off cloud audio models unless allowed. |
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
@@ -637,6 +638,40 @@ embeddings:
   model `embeddings` and source Search, outside the daily budget;
   `GET /v1/admin/embeddings` shows the index.
 
+## Voice
+
+Users can dictate messages (the microphone in Chat and Code sessions), have
+answers read aloud (the speaker under each answer) and talk with a model
+hands-free in Chat: it listens, sends what was said when the user pauses,
+reads the answer aloud and listens again. Both directions use the
+OpenAI-compatible audio APIs, so a cloud or a local server works:
+
+```yaml
+providers:
+  - {name: speech, type: localai, base_url: "http://127.0.0.1:8080/v1"}   # or type: openai with api_key_env
+voice:
+  transcription: {provider: speech, model: whisper-1, max_seconds: 120}    # POST /audio/transcriptions
+  speech: {provider: speech, model: kokoro, voice: af_heart, format: mp3}  # POST /audio/speech
+  browser_recognition: false   # opt-in fallback when there is no transcription model
+```
+
+- **Recordings** are held in memory for one request (type allowlist and
+  signature check, at most `max_bytes` and 8 at once), transcribed and
+  dropped: never stored or logged. The text lands in the message box to be
+  checked before sending.
+- **Without a server model**, users may opt in to their browser's speech
+  recognition if `browser_recognition` is on (the UI warns that most
+  browsers send audio to their maker), and answers are read by voices
+  installed on the device; online browser voices are never used.
+- **Local models.** A cloud audio model doesn't hear or read conversations
+  with a local model unless its `cloud_for_local` is set, and browser
+  recognition isn't offered for them.
+- **Policy and cost.** Text read by the server voice passes the
+  sensitive-data guard. Both routes respect token and monthly budgets and are
+  counted in Admin → Usage under the models `transcription` and `speech`,
+  source Voice. `allowed_roles` limits each direction. The UI allows the
+  microphone (Permissions-Policy) only while voice input is on.
+
 ## Reasoning effort
 
 List the levels a model accepts under `efforts` and users get an **Effort**
@@ -777,6 +812,7 @@ GET|POST /v1/schedules · PATCH|DELETE /v1/schedules/{id} · POST /v1/schedules/
 GET  /v1/search?q= · /v1/plugins · /v1/explore · GET|PUT /v1/me/prefs
 GET  /v1/models · /v1/me · /v1/apikeys · /v1/admin/{users,audit}
 POST /v1/admin/audit/verify · GET /v1/admin/audit/streams · GET|POST /v1/admin/backups
+POST /v1/voice/transcriptions?model=  (raw audio) → {text} · POST /v1/voice/speech {text, model} → audio
 ```
 
 Every route is described in the in-app admin help (**Admin help → HTTP API**).
