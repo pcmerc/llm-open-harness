@@ -226,6 +226,9 @@ type SessionConfig struct {
 	// Effort is the reasoning effort picked for this session; empty uses
 	// the model's default. Checked against the model's levels when set.
 	Effort string `json:"effort,omitempty"`
+	// CompactAt lowers where older messages are summarized, as a fraction
+	// of the context window (0: the server's agent.compaction_ratio).
+	CompactAt float64 `json:"compact_at,omitempty"`
 }
 
 type Session struct {

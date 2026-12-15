@@ -30,30 +30,34 @@ const (
 
 // Chat is one conversation.
 type Chat struct {
-	ID          string    `json:"id"`
-	UserID      string    `json:"user_id"`
-	ProjectID   string    `json:"project_id"`
-	Title       string    `json:"title"`
-	Model       string    `json:"model"`
-	CurrentLeaf string    `json:"current_leaf"`
-	RunUntil    time.Time `json:"-"`
-	Running     bool      `json:"running"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          string `json:"id"`
+	UserID      string `json:"user_id"`
+	ProjectID   string `json:"project_id"`
+	Title       string `json:"title"`
+	Model       string `json:"model"`
+	CurrentLeaf string `json:"current_leaf"`
+	// CompactAt is the chat's own compaction point (a fraction of the
+	// context window); 0 uses the server's (agent.compaction_ratio).
+	CompactAt float64   `json:"compact_at,omitempty"`
+	RunUntil  time.Time `json:"-"`
+	Running   bool      `json:"running"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-const chatCols = `id, user_id, project_id, title, model, current_leaf, run_until, created_at, updated_at`
+const chatCols = `id, user_id, project_id, title, model, current_leaf, run_until, created_at, updated_at, compact_at`
 
 func (s *Store) scanChat(sc interface{ Scan(...any) error }) (*Chat, error) {
 	var c Chat
-	var ru, cr, up int64
-	if err := sc.Scan(&c.ID, &c.UserID, &c.ProjectID, &c.Title, &c.Model, &c.CurrentLeaf, &ru, &cr, &up); err != nil {
+	var ru, cr, up, ca int64
+	if err := sc.Scan(&c.ID, &c.UserID, &c.ProjectID, &c.Title, &c.Model, &c.CurrentLeaf, &ru, &cr, &up, &ca); err != nil {
 		return nil, notFound(err)
 	}
 	if err := s.openCols("chats", c.ID, field{"title", &c.Title}); err != nil {
 		return nil, err
 	}
 	c.RunUntil, c.CreatedAt, c.UpdatedAt = fromMS(ru), fromMS(cr), fromMS(up)
+	c.CompactAt = float64(ca) / 1000
 	c.Running = ru > now()
 	return &c, nil
 }
@@ -62,8 +66,8 @@ func (s *Store) CreateChat(ctx context.Context, c *Chat) error {
 	c.ID = NewID()
 	c.CreatedAt = time.Now().UTC()
 	c.UpdatedAt = c.CreatedAt
-	_, err := s.exec(ctx, `INSERT INTO chats (`+chatCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
-		c.ID, c.UserID, c.ProjectID, s.sealCol("chats", "title", c.ID, c.Title), c.Model, c.CurrentLeaf, 0, ms(c.CreatedAt), ms(c.UpdatedAt))
+	_, err := s.exec(ctx, `INSERT INTO chats (`+chatCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		c.ID, c.UserID, c.ProjectID, s.sealCol("chats", "title", c.ID, c.Title), c.Model, c.CurrentLeaf, 0, ms(c.CreatedAt), ms(c.UpdatedAt), permille(c.CompactAt))
 	return err
 }
 
@@ -101,9 +105,12 @@ func (s *Store) ListChats(ctx context.Context, userID, projectID string, limit i
 // UpdateChat stores title, model and project.
 func (s *Store) UpdateChat(ctx context.Context, c *Chat) error {
 	c.UpdatedAt = time.Now().UTC()
-	return affected(s.exec(ctx, `UPDATE chats SET title=?, model=?, project_id=?, updated_at=? WHERE id=?`,
-		s.sealCol("chats", "title", c.ID, c.Title), c.Model, c.ProjectID, ms(c.UpdatedAt), c.ID))
+	return affected(s.exec(ctx, `UPDATE chats SET title=?, model=?, project_id=?, compact_at=?, updated_at=? WHERE id=?`,
+		s.sealCol("chats", "title", c.ID, c.Title), c.Model, c.ProjectID, permille(c.CompactAt), ms(c.UpdatedAt), c.ID))
 }
+
+// permille stores a fraction as an integer (the stores keep no floats).
+func permille(v float64) int64 { return int64(v*1000 + 0.5) }
 
 // SetChatLeaf selects the branch shown (and continued) in a chat.
 func (s *Store) SetChatLeaf(ctx context.Context, chatID, leafID string) error {
@@ -129,6 +136,9 @@ func (s *Store) DeleteChat(ctx context.Context, id string) error {
 		return err
 	}
 	if err := s.deleteChatArtifacts(ctx, id); err != nil {
+		return err
+	}
+	if _, err := s.exec(ctx, `DELETE FROM chat_summaries WHERE chat_id=?`, id); err != nil {
 		return err
 	}
 	if _, err := s.exec(ctx, `DELETE FROM chat_attachments WHERE chat_id=?`, id); err != nil {

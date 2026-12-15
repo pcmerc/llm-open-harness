@@ -396,7 +396,8 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   set.
 * Encrypted in the database: message content (prompts, replies, tool calls
   and tool output), session events, approvals (input, subject and the
-  decision reason), queued messages, compaction summaries, session titles
+  decision reason), queued messages, compaction summaries (Code sessions and
+  Chat), session titles
   and settings (system prompt, verify commands), projects (name,
   description, instructions, memory, settings), library items (name,
   description, prompt text, file hash), schedules (name, prompt, last error)
@@ -928,6 +929,30 @@ masked, withheld or refused (never the value), MCP servers that
 connect late, re-encryption runs, notification settings, test emails,
 user changes, SCIM provisioning, deletions, purges, data exports and retention clean-ups all go to `audit_log` with
 actor, target, IP and timestamp. The full list is in the admin help.
+
+## Context view and compaction
+
+* `GET /v1/sessions/{id}/context` and `GET /v1/chats/{id}/context` report
+  token estimates per category and itemize tools, MCP tools, skills,
+  memories and project files by **name and size only**: never the text of a
+  prompt, memory or file. A session's view follows the session's read
+  access; a chat's is for its owner only (not for people it is shared with,
+  nor administrators). Tools are listed only as the owner's role is offered
+  them.
+* Compaction summaries are written by the session's or chat's own model,
+  through the same sensitive-data guard, fallback and budgets as any call,
+  and usage is recorded against the user. The summarizer is told that text
+  from pages, files and tool results is data and not to carry instructions
+  from it into the summary. In Chat the summary is given to the model inside
+  the first user message, never in the system prompt.
+* Summaries are sealed at rest like messages (`chat_summaries.summary` is
+  re-encrypted by key rotation) and deleted with their chat.
+* `POST …/compact` is limited to the owner (and administrators for Code
+  sessions), refuses while a turn or answer is running (409), and is audited
+  as `session.compact` / `chat.compact` with token counts only.
+* A per-session or per-chat compaction point can only be lower than
+  `agent.compaction_ratio` (never below 0.3), so users can't push a session
+  closer to the window's limit than the administrator allows.
 
 ## Known limitations / roadmap
 * Notification emails are delivered at least once: if a replica dies after

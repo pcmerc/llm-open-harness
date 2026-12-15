@@ -11,6 +11,7 @@ import { el, fill, icon, api, seg, toast, errorText, modal, form, field, confirm
 import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref, budgetNotice } from "../shell.js";
 import { shareDialog } from "./session.js";
 import { artifactPane, artifactCard, splitFences, KIND_NAMES } from "./artifacts.js";
+import { contextButton } from "../context.js";
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -41,7 +42,7 @@ function greeting() {
 // ---------- composer ----------
 
 // composer builds the message box with attachments and the model picker.
-// opts: {models, settings, model, effort, search, onSend({text, attachments, model, effort, web_search}), onSearch, onStop, placeholder}
+// opts: {models, settings, model, effort, search, onSend({text, attachments, model, effort, web_search}), onSearch, onStop, placeholder, extra}
 function composer(opts) {
   const { models, settings } = opts;
   let model = models.find((m) => m.alias === opts.model) || models[0];
@@ -156,7 +157,7 @@ function composer(opts) {
   budget.node,
   el("div", { class: "composer-box" }, attRow, input,
     el("div", { class: "composer-bar" },
-      el("div", { class: "composer-tools" }, attachBtn, fileInput, searchBtn, modelSel, effortSel),
+      el("div", { class: "composer-tools" }, attachBtn, fileInput, searchBtn, modelSel, effortSel, opts.extra || null),
       el("div", { class: "composer-tools" }, stopBtn, sendBtn))));
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); }
@@ -363,9 +364,12 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   const atBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   const nodes = new Map();
 
-  const box = composer({ models, settings, model: chat.model, placeholder: "Reply…",
+  // The context popover sits by the model picker; it estimates for the
+  // model picked there. Only the owner sees it (it reads the whole chat).
+  const ctxSlot = el("span", { class: "ctx-slot" });
+  const box = composer({ models, settings, model: chat.model, placeholder: "Reply…", extra: ctxSlot,
     search: state.prefs.chat && state.prefs.chat.search,
-    onModel: (m) => setPref("chat", { ...(state.prefs.chat || {}), model: m }),
+    onModel: (m) => { setPref("chat", { ...(state.prefs.chat || {}), model: m }); if (ctxBtn) ctxBtn.refresh(); },
     onSearch: (on) => setPref("chat", { ...(state.prefs.chat || {}), search: on }),
     onSend: (msg) => {
       const { path } = thread(messages, chat.current_leaf);
@@ -377,6 +381,14 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
       return send(`${base}/messages`, { ...msg, parent_id: last ? last.id : "" });
     },
     onStop: () => api("POST", `${base}/stop`).catch((e) => toast(errorText(e), "error")) });
+  const withModel = (path) => (box.model() ? `${path}?model=${seg(box.model())}` : path);
+  const ctxBtn = shared ? null : contextButton({
+    load: () => api("GET", withModel(`${base}/context`)),
+    setCompactAt: canWrite() ? async (v) => { chat = { ...chat, ...(await api("PATCH", base, { compact_at: v })) }; } : null,
+    compact: canWrite() ? () => api("POST", withModel(`${base}/compact`)) : null,
+    busy: () => streaming || chat.running,
+  });
+  if (ctxBtn) ctxSlot.append(ctxBtn.node);
 
   // Remember saves (an edited part of) a message to memory, with any model:
   // the user writes the memory, not the model.
@@ -402,7 +414,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     const pick = async (j) => {
       if (streaming || chat.running) return;
       if (shared) { chat.current_leaf = leafFrom(messages, sibs[j].id); draw(); return; }
-      try { const r = await api("POST", `${base}/leaf`, { message_id: sibs[j].id }); chat.current_leaf = r.current_leaf; draw(); } catch (e) { toast(errorText(e), "error"); }
+      try { const r = await api("POST", `${base}/leaf`, { message_id: sibs[j].id }); chat.current_leaf = r.current_leaf; draw(); if (ctxBtn) ctxBtn.refresh(); } catch (e) { toast(errorText(e), "error"); }
     };
     return el("span", { class: "versions" },
       el("button", { type: "button", class: "icon-btn sm", "aria-label": "Previous version", title: "Previous version", disabled: i <= 0, onclick: () => pick(i - 1) }, icon("left")),
@@ -663,6 +675,9 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
           const i = messages.findIndex((x) => x.id === data.id);
           if (i >= 0) messages[i] = { ...data, attachments: messages[i].attachments }; else messages.push(data);
           liveId = null;
+        } else if (ev === "compacted") {
+          // Older messages on this branch were summarized to make room.
+          toast(`Older messages were summarized to make room (${data.messages} messages). They still show here.`);
         } else if (ev === "error") {
           ok = false;
           toast(data.error || "The answer failed", "error");
@@ -679,6 +694,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
         try { apply(await api("GET", base)); } catch (_) { /* keep local */ }
         draw();
         refreshRecents();
+        if (ctxBtn) ctxBtn.refresh();
       }
     }
     return ok;
@@ -691,6 +707,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
       if (!alive || streaming) return;
       try { apply(await api("GET", base)); draw(); } catch (_) { return; }
     }
+    if (alive && ctxBtn) ctxBtn.refresh();
   };
 
   setMain(fill(pageNode,

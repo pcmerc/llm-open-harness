@@ -5,11 +5,13 @@ package server
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/archive"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/budget"
 	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 )
@@ -125,6 +127,53 @@ func (s *Server) contextUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, u)
+}
+
+// compactSession summarizes a session's older messages now. Only the
+// owner (or an admin) may; it waits for no run: a running session is 409.
+func (s *Server) compactSession(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadOwnedSession(w, r, auth.PermSessionAdminAll)
+	if !ok {
+		return
+	}
+	owner, err := s.Store.GetUser(r.Context(), sess.UserID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	before, _ := s.Runner.Context(r.Context(), sess, owner.Role)
+	err = s.Runner.CompactNow(r.Context(), sess, owner)
+	switch {
+	case errors.Is(err, agent.ErrBusy):
+		writeErr(w, 409, "the session is running; compact it between turns")
+		return
+	case errors.Is(err, agent.ErrNothingToCompact):
+		writeErr(w, 400, err.Error())
+		return
+	case err != nil:
+		if errors.Is(err, agent.ErrBudget) {
+			writeErr(w, 429, "your daily token budget is used up")
+			return
+		}
+		if errors.As(err, new(*budget.Exceeded)) {
+			writeErr(w, 429, err.Error())
+			return
+		}
+		slog.Warn("compact session", "session", sess.ID, "err", err)
+		writeErr(w, 502, "the model couldn't summarize the conversation; try again later")
+		return
+	}
+	after, err := s.Runner.Context(r.Context(), sess, owner.Role)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	detail := map[string]any{"tokens_after": after.Tokens}
+	if before != nil {
+		detail["tokens_before"] = before.Tokens
+	}
+	s.audit(r, "session.compact", sess.ID, detail)
+	writeJSON(w, 200, after)
 }
 
 func (s *Server) listChanges(w http.ResponseWriter, r *http.Request) {

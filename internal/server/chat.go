@@ -40,6 +40,7 @@ const (
 func (s *Server) newChatRunner() *chat.Runner {
 	c := s.Cfg.Chat
 	r := &chat.Runner{Store: s.Store, Cfg: c, Budget: s.Cfg.RateLimit.TokensPerDay, Semantic: s.Semantic,
+		CompactionRatio: s.Cfg.Agent.CompactionRatio,
 		Audit: func(ctx context.Context, actor, action, target string, detail any) {
 			if err := s.Store.Audit(ctx, actor, action, target, "", detail); err != nil {
 				slog.Error("audit write failed", "action", action, "err", err)
@@ -183,6 +184,9 @@ type chatInput struct {
 	Title     *string `json:"title"`
 	ProjectID *string `json:"project_id"`
 	Model     *string `json:"model"`
+	// CompactAt: the chat's own compaction point, lower than the
+	// server's; 0 uses the server's.
+	CompactAt *float64 `json:"compact_at"`
 }
 
 func (s *Server) applyChat(r *http.Request, c *store.Chat, in chatInput) string {
@@ -208,6 +212,13 @@ func (s *Server) applyChat(r *http.Request, c *store.Chat, in chatInput) string 
 			}
 		}
 		c.Model = *in.Model
+	}
+	if in.CompactAt != nil {
+		v, srv := *in.CompactAt, s.Chat.ServerRatio()
+		if v != 0 && (v < min(chat.MinCompactAt, srv) || v > srv) {
+			return fmt.Sprintf("compact_at must be 0 (the server's) or from %.2f to %.2f", min(chat.MinCompactAt, srv), srv)
+		}
+		c.CompactAt = v
 	}
 	return ""
 }
@@ -1200,6 +1211,8 @@ func (s *Server) chatRoutes(a func(m, p string, perm auth.Permission, h http.Han
 		a("POST", "/v1/chats/{id}/regenerate", auth.PermSessionRunOwn, s.regenerateChat),
 		a("POST", "/v1/chats/{id}/leaf", auth.PermSessionReadOwn, s.setChatLeaf),
 		a("POST", "/v1/chats/{id}/stop", auth.PermSessionRunOwn, s.stopChat),
+		a("GET", "/v1/chats/{id}/context", auth.PermSessionReadOwn, s.chatContext),
+		a("POST", "/v1/chats/{id}/compact", auth.PermSessionRunOwn, s.compactChat),
 		a("POST", "/v1/chats/{id}/approvals/{aid}", auth.PermSessionRunOwn, s.decideChatApproval),
 		a("GET", "/v1/chats/{id}/artifacts/{aid}/versions/{n}", auth.PermSessionReadOwn, s.getArtifactVersion),
 		a("GET", "/v1/chats/{id}/artifacts/{aid}/versions/{n}/download", auth.PermSessionReadOwn, s.downloadArtifactVersion),

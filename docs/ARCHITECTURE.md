@@ -93,6 +93,18 @@ approval path.
   the same model into a rolling `<conversation_summary>` and marked
   `compacted`. They're kept for audit but no longer sent. The cut point is
   always a plain user message, so a tool_use/tool_result pair is never split.
+  A session may set a lower point of its own (`config.compact_at`, from 0.3
+  up to the server's ratio), and `POST /v1/sessions/{id}/compact` summarizes
+  on request under the session lease.
+* *Chat compaction:* the chat runner estimates each request the same way.
+  Above the chat's point, all but the last two exchanges of the branch are
+  summarized by the chat's model (with the previous summary) into a row of
+  `chat_summaries` (sealed), keyed by the last message it covers. A branch
+  that contains that message is sent the summary instead of the messages
+  before it; a branch that doesn't (an earlier message was edited) is sent in
+  full. If summarizing fails the oldest exchanges are dropped instead.
+  `POST /v1/chats/{id}/compact` does the same on request under the chat's run
+  lease, and `GET /v1/chats/{id}/context` estimates the branch shown.
 * *Repair:* if a run is interrupted between a tool call and its result, the
   next load injects synthetic error results. Every provider rejects dangling
   tool_use blocks, so without this the session would be stuck.

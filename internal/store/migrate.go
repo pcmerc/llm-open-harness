@@ -587,6 +587,18 @@ var migrations = []string{
 		finished_at {{BIG}} NOT NULL DEFAULT 0
 	);
 	CREATE INDEX backups_started ON backups(started_at)`,
+	// 25: Chat compaction: summaries of a branch's older messages (sent
+	// instead of them) and a per-chat compaction point (per mille).
+	`ALTER TABLE chats ADD COLUMN compact_at {{BIG}} NOT NULL DEFAULT 0;
+	CREATE TABLE chat_summaries (
+		id {{ID}} PRIMARY KEY,
+		chat_id {{ID}} NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		through_id {{ID}} NOT NULL,
+		summary {{TEXT}} NOT NULL,
+		messages {{BIG}} NOT NULL,
+		created_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX chat_summaries_chat ON chat_summaries(chat_id)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

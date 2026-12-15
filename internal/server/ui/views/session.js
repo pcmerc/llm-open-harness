@@ -7,6 +7,7 @@ import { el, fill, icon, api, seg, sendChecked, maskedNotice, DECLINED, effortNa
   menu, badge, form, field, debounce, csrfToken, APIError, extLink } from "../lib.js";
 import { state, route, setMain, go, leftToggle, togglePanel, setPref, refreshRecents, helpLink, budgetNotice } from "../shell.js";
 import { pickPrompt } from "./new.js";
+import { contextButton } from "../context.js";
 
 // summary of a tool call for display ("go test ./...", "src/main.go").
 function subject(name, input) {
@@ -147,7 +148,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
       el("p", { class: "hint", text: "The session picks up the project's instructions, memory and disabled tools on its next run." }),
       el("div", { class: "actions" }, el("a", { class: "btn ghost", href: "#/projects", text: "Manage projects" }), el("button", { type: "submit", class: "btn primary", text: "Move" }))));
     if (pid === undefined) return;
-    try { sess = { ...sess, ...(await api("PATCH", base, { project_id: pid })) }; renderCrumb(); renderChips(); envCard.refresh(); ctxCard.refresh(); toast("Moved"); } catch (e) { toast(errorText(e), "error"); }
+    try { sess = { ...sess, ...(await api("PATCH", base, { project_id: pid })) }; renderCrumb(); renderChips(); envCard.refresh(); refreshCtx(); toast("Moved"); } catch (e) { toast(errorText(e), "error"); }
   };
   moreBtn.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -499,6 +500,8 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   const chips = el("div", { class: "composer-chips" });
   let models = null;
   let sandboxMode = "";
+  let ctxBtn = null; // the context popover's button, next to the model chip
+  function refreshCtx() { ctxCard.refresh(); if (ctxBtn) ctxBtn.refresh(); }
   async function loadModels() {
     if (!models) models = await api("GET", "/v1/models");
     return models;
@@ -508,7 +511,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     menu(anchor, [{ heading: "Model for the next turn" }, ...models.map((m) => ({
       label: `${m.alias}${m.alias === sess.model ? " ✓" : ""}`, icon: "sparkle", onclick: async () => {
         if (m.alias === sess.model) return;
-        try { sess = { ...sess, ...(await api("PATCH", base, { model: m.alias })) }; renderChips(); envCard.refresh(); ctxCard.refresh(); toast(`Model: ${m.alias}`); }
+        try { sess = { ...sess, ...(await api("PATCH", base, { model: m.alias })) }; renderChips(); envCard.refresh(); refreshCtx(); toast(`Model: ${m.alias}`); }
         catch (e) { toast(errorText(e), "error"); }
       },
     }))]);
@@ -526,6 +529,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
       p ? el("a", { class: "chip", href: `#/projects/${seg(p.id)}`, title: "Project" }, icon("book"), el("span", { text: p.name }))
         : canRun ? el("button", { type: "button", class: "chip ghost", title: "Move into a project", onclick: move }, icon("book"), el("span", { text: "No project" })) : null,
       el("span", { class: "grow" }),
+      ctxBtn && ctxBtn.node,
       effortChip(),
       modelChip);
   }
@@ -585,6 +589,15 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   // ---------- panels ----------
   const envCard = environmentCard(sess, canRun, shared, (s) => { sess = { ...sess, ...s }; renderCrumb(); }, (mode) => { sandboxMode = mode; renderChips(); });
   const ctxCard = contextCard(base);
+  // Owners and admins may change the compaction point and compact now.
+  ctxBtn = contextButton({
+    load: () => api("GET", base + "/context"),
+    setCompactAt: canRun ? async (v) => { sess = { ...sess, ...(await api("PATCH", base, { config: { compact_at: v } })) }; ctxCard.refresh(); } : null,
+    compact: canRun ? () => api("POST", base + "/compact") : null,
+    busy: () => busy(),
+    onCompacted: () => ctxCard.refresh(),
+  });
+  renderChips();
   const changesCard = changesCardFor(base, canRun, shared);
   const outCard = outputsCard();
   const repoCard = repoCardFor(base, sess.repo);
@@ -665,7 +678,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   });
   let live = null;
   const dropLive = () => { if (live) { live.box.remove(); live = null; } };
-  const refreshAfterTools = debounce(() => { changesCard.refresh(); ctxCard.refresh(); }, 800);
+  const refreshAfterTools = debounce(() => { changesCard.refresh(); refreshCtx(); }, 800);
   on("run_started", (d) => {
     if ((d.text || d.attachments) && d.text !== localEcho) {
       stick(() => transcript.append(msgBox("user", d.text ? el("div", { class: "text", text: d.text }) : null, attChips(d.attachments))));
@@ -701,6 +714,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     setActivity("Thinking");
     if (d.usage && (d.usage.cache_read_tokens || d.usage.cache_write_tokens)) {
       ctxCard.setUsage(d.usage);
+      if (ctxBtn) ctxBtn.refresh();
     }
   });
   on("tool_call", (d) => {
@@ -729,7 +743,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   on("approval_requested", (d) => { setStatus("waiting_approval"); addApproval({ id: d.approval_id, tool: d.tool, input: d.input, agent: d.agent_id }); });
   on("approval_resolved", (d) => { removeApproval(d.approval_id); stick(() => note(`Approval ${d.status}`)); setStatus("running"); });
   on("model_fallback", (d) => stick(() => note(`${d.from} is unavailable right now, so ${d.to} answered instead`, "warn")));
-  on("context_compacted", (d) => { stick(() => note(`Earlier messages were summarized to free context (${d.messages_compacted} messages)`)); ctxCard.refresh(); });
+  on("context_compacted", (d) => { stick(() => note(`Earlier messages were summarized to free context (${d.messages_compacted} messages)`)); refreshCtx(); });
   on("verification", (d) => {
     setActivity(`Verifying: ${d.command}`);
     stick(() => {
@@ -746,7 +760,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     outCard.runFinished(d);
     repoCard.refresh();
     changesCard.refresh();
-    ctxCard.refresh();
+    refreshCtx();
     refreshRecents();
     loadQueue();
   });

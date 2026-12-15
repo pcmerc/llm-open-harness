@@ -217,6 +217,7 @@
       "**/workspace**: opens the workspace file browser.",
       "**Sandbox** (for example *docker*): where commands run; opens the Activity panel.",
       "**Project** or **No project**: opens the project, or moves the session into one.",
+      "**Context** (for example *12%*): how full the model's context window is. Click it for what fills it, the auto-compact point and **Compact now** (see Context window).",
       "**Effort** (only for models that offer it): how hard the model thinks before acting. Low is fast and cheap, higher levels suit hard tasks but are slower and use more tokens. **Default** uses the level set for the model. A change applies from the next turn, so you can change it while the agent is working. Switching to a model that doesn't offer the chosen level goes back to Default.",
       "**Model**: switch the model used from the next turn. Only models your role may use are listed, and the model can't be changed while a turn is running. A model marked **(text only)** in the New page can't run tools: it answers in text, and earlier tool calls in the session are shown to it as text."
      ]
@@ -235,7 +236,7 @@
      ]
     },
     {
-     "p": "Long sessions: when the context window fills past the threshold, the oldest messages are summarized automatically and a note appears in the transcript."
+     "p": "Long sessions: when the context window fills past the auto-compact point, the oldest messages are summarized automatically and a note appears in the transcript. The context button next to the model picker sets a lower point for this session or summarizes now."
     },
     {
      "p": "When the agent hands work to a subagent, the transcript shows a **subagent** entry with its task, its own tool calls and its report. See Subagents."
@@ -337,7 +338,7 @@
      "h": "Context"
     },
     {
-     "p": "How full the model's context window is, as a percentage of the model's window, with a marker where automatic summarizing starts. Expand **Breakdown** to see the tokens per category: system prompt, instructions, memory, tool definitions, summary of earlier turns, your messages, agent replies, tool calls and tool results. Tool results count what is sent: older long output goes to the model as a short preview, and the agent reads the rest again when it needs it (`read_tool_output`). Your transcript always shows the full output. Figures are estimates."
+     "p": "How full the model's context window is, as a percentage of the model's window, with a marker where automatic summarizing starts. Expand **Breakdown** to see the tokens per category: system prompt, instructions, memory, tool definitions, summary of earlier turns, your messages, agent replies, tool calls and tool results. Tool results count what is sent: older long output goes to the model as a short preview, and the agent reads the rest again when it needs it (`read_tool_output`). Your transcript always shows the full output. Figures are estimates. The context button next to the model picker shows the same figures in more detail, with the auto-compact point and **Compact now** (see Context window)."
     },
     {
      "h": "Changes"
@@ -350,6 +351,35 @@
     },
     {
      "p": "What the current or last run is doing: each tool call with its status (running, done, failed), how long it took and its output, plus verify command results. Newest first."
+    }
+   ]
+  },
+  {
+   "id": "context",
+   "title": "Context window",
+   "blocks": [
+    {
+     "p": "Models read a limited amount of text at once: their **context window**. The button next to the model and effort picker, in a Code session and in a chat, shows how full it is (for example **12%**); it turns amber past the auto-compact point. Click it for the details. The same view works with every model, cloud or local; for models whose window isn't configured it says so."
+    },
+    {
+     "ul": [
+      "**Tokens used** out of the window, and one bar with each category's share and a marker where auto-compact starts.",
+      "**Auto-compact at**: where older messages are summarized automatically. **Server default** is your administrator's setting (`agent.compaction_ratio`, 75% unless changed). You can pick a lower point for this session or chat, down to 30%, to keep more free room; you can't pick a higher one. Only the owner can change it.",
+      "**Categories**: in Code, system prompt, instructions, memory, skills, tool definitions, summary of earlier turns, your messages, agent replies, tool calls and tool results; in Chat, system prompt, project files, memory, skills, tool definitions, summary of earlier messages, your messages, attachments, artifacts, answers, tool calls and tool results. Each shows its tokens and its share of the window.",
+      "**Reserved for the answer**: room kept for the model's reply (its maximum output). **Free space**: what is left.",
+      "**Tools**, **MCP tools**, **Skills**, **Memory** and **Project files**: expand to see each item and its size. Only names and sizes are shown, never the text of prompts, memories or files.",
+      "**N tokens until auto-compact**, and a note when earlier messages have already been summarized.",
+      "**Compact now**: summarize the older messages right away with the same model. The most recent messages always stay as they are (in Code `agent.keep_recent_messages`, in Chat the last two exchanges). It's available to the owner (and in Code to administrators) between turns, not while the model is working, and counts against your token budget like any other call."
+     ]
+    },
+    {
+     "h": "What summarizing changes"
+    },
+    {
+     "p": "The summary is sent to the model instead of the older messages, so the conversation can go on with less context. Nothing is deleted: the transcript and the chat still show every message. In Chat a summary belongs to the branch it was made on: editing one of the summarized messages starts a branch that is sent in full again (or summarized anew when it gets long). If summarizing fails, the oldest messages are left out instead, as before. Summaries are stored encrypted, like messages, when the server has an encryption key."
+    },
+    {
+     "p": "Figures are estimates (about four characters per token); the model's own count can differ a little. In Code, the **Context** card in the Activity panel shows the same figures."
     }
    ]
   },
@@ -439,6 +469,12 @@
     },
     {
      "p": "An attached document shows as a card with its name, pages and size; click it to download the original. If no text could be read (for example a scanned PDF), the card says **no text found** until a vision model reads it; then it says **read by a vision model**. To keep files sent to a local model on your own hardware, a cloud vision model only reads them if your administrator allows it. Documents are only read, never opened or run: the server's own reader extracts the text, and downloads always save the file rather than opening it in the browser. A document too long for the model is given as the passages that best match your message: matched by words, and also by meaning when your administrator has set up an embedding model."
+    },
+    {
+     "h": "Long chats"
+    },
+    {
+     "p": "When a chat gets close to the model's context window, its older messages are summarized by the chat's own model and the summary is sent instead of them; a notice says so. The chat still shows every message, and editing an older one starts a branch without the summary. The context button next to the model picker shows how full the window is, lets you summarize sooner (down to 30%) and has **Compact now**. See Context window."
     },
     {
      "h": "Privacy"
@@ -1849,7 +1885,7 @@
        ],
        [
         "agent.compaction_ratio",
-        "Summarize older messages past this fraction of the context window. Default 0.75."
+        "Summarize older messages past this fraction of the context window, in Code sessions and in Chat. Default 0.75. Users may choose a lower point (down to 0.3) per session or chat, never a higher one."
        ],
        [
         "agent.keep_recent_messages",
@@ -3297,7 +3333,8 @@
       "Chat artifacts never run. Markdown is built node by node like answers, code is shown as text, and SVG is shown only as an image (browsers run no scripts and load nothing in images). Mermaid diagrams are drawn by a vendored, checksum-pinned Mermaid inside a frame sandboxed with `sandbox allow-scripts` (an opaque origin with no cookies, storage or access to the page) whose CSP blocks all network access; its SVG is again shown only as an image. Downloaded SVG is cleaned of scripts, event handlers and external references. Artifact titles and content are encrypted at rest like messages. Word, Excel, PowerPoint and PDF downloads are made in-process by a pure-Go writer (no LibreOffice or other program, no network): they contain no macros, scripts, external images or embedded objects; links are written only for http, https and mailto addresses; spreadsheet text is stored as text (never as a formula), and formulas are checked against an allowlist of calculation functions, so WEBSERVICE, HYPERLINK, INDIRECT, RTD, CALL, DDE (`|`), external workbook references (`[…]`) and the like are refused when the artifact is saved; CSV output prefixes text starting with = + - @, tab or carriage return with an apostrophe. Conversions are bounded by the artifact size limit, a page limit and `chat.artifacts.converters`.",
       "The sensitive-data guard checks every request to every model, cloud or local: messages, files, tool output, tool calls the model wrote, memories, instructions and text sent to the embedding model. Masked values become placeholders keyed with an HMAC of the value (key derived from the token pepper), so the same value always gets the same placeholder and the placeholder reveals nothing. Stored chats and sessions keep what people wrote; the guard decides only what models see. See **Sensitive-data guard**.",
       "The audit log is a keyed hash chain that **Check integrity** verifies, and `audit.streams` copies every entry off the server as it is written, so changing or removing entries shows up. Webhook requests can be signed with `secret_env`; syslog uses TLS except to a local relay.",
-      "Backups are encrypted with their own key and checked end to end on restore. A restore refuses a database or directory that isn't empty, a wrong data key or token pepper, and archive paths that would leave the restore directories."
+      "Backups are encrypted with their own key and checked end to end on restore. A restore refuses a database or directory that isn't empty, a wrong data key or token pepper, and archive paths that would leave the restore directories.",
+      "Context and compaction: the context view lists only names and sizes of tools, skills, memories and files, never their text, and only to whoever may read the session or chat. Summaries are written by the same model under the same sensitive-data guard and budgets as any call, are stored sealed like messages, and replace older messages only on the model's side; Compact now is limited to the owner (and admins for Code sessions) and never runs alongside a turn."
      ]
     }
    ]
@@ -3338,7 +3375,7 @@
       "`apikey.bootstrap`, `apikey.create`, `apikey.revoke`",
       "`auth.web_login`, `auth.sso_login`, `auth.sso_state_mismatch`, `auth.logout`",
       "`approval.approved`, `approval.denied`, `tool.denied` (blocked by policy, or needing approval in an unattended run)",
-      "`session.create`, `session.update` (includes model switches and the effort level), `session.delete`, `session.run`, `session.queue`, `session.cancel`, `session.changes_reviewed`",
+      "`session.create`, `session.update` (includes model switches, the effort level and compact_at), `session.delete`, `session.run`, `session.queue`, `session.cancel`, `session.changes_reviewed`, `session.compact` (the owner or an admin summarized older messages now: tokens before and after)",
       "`session.share`, `session.unshare` (with the user affected)",
       "`project.create`, `project.update`, `project.delete`",
       "`library.create`, `library.update`, `library.delete`, `library.upload`, `library.download`, `library.save_from_session`, `library.copy_to_session`",
@@ -3354,7 +3391,7 @@
       "`mcp.server_connected` (an MCP server that was down at startup connected; lists the tools added)",
       "`sandbox.egress_allowed`, `sandbox.egress_blocked` (first attempt per command and host through the sandbox egress proxy, with host, port and reason)",
       "`workspace.upload`, `workspace.download`, `workspace.upload_archive`, `workspace.download_archive`, `workspace.upload_archive_failed`, `workspace.download_archive_failed`",
-      "`chat.delete` (a chat and its messages were deleted)",
+      "`chat.delete` (a chat and its messages were deleted), `chat.compact` (the owner summarized a chat's older messages now: messages covered, tokens before and after; never the summary)",
       "`chat.share`, `chat.unshare` (a chat was shared read-only with a user, or a share was revoked; the user and, on share, their email)",
       "`chat.mcp` (an MCP tool call in Chat: the tool and whether it was allowed, approved, denied or expired, and whether it succeeded; never its arguments or output), `chat.approval` (the chat's owner approved or denied an MCP tool call)",
       "`chat.web_fetch` (Chat read a web page: the host only, never the URL or text; `linked` when the page was linked in the user's message and read before the model answered, `search` when it was a search result read for a model without tools, otherwise the model's web_fetch tool; and whether it worked)",
@@ -3496,7 +3533,7 @@
        ],
        [
         "PATCH /v1/sessions/{id}",
-        "Rename, move to a project, switch model (between turns; checked against the owner's role), or change config (system_prompt, verify_commands, auto_approve, disabled_tools, effort). effort must be one of the model's levels, or empty for the model default."
+        "Rename, move to a project, switch model (between turns; checked against the owner's role), or change config (system_prompt, verify_commands, auto_approve, disabled_tools, effort, compact_at). effort must be one of the model's levels, or empty for the model default. compact_at is 0 (the server's) or from 0.3 up to `agent.compaction_ratio`."
        ],
        [
         "DELETE /v1/sessions/{id}",
@@ -3575,6 +3612,10 @@
         "Session rail: context window usage by category."
        ],
        [
+        "POST /v1/sessions/{id}/compact",
+        "Summarize the session's older messages now with its model (owner or admin, between turns: 409 while running, 400 when nothing is old enough). Goes through the guard and budgets; returns the new context usage."
+       ],
+       [
         "GET /v1/sessions/{id}/changes",
         "Session rail: changed files with line counts."
        ],
@@ -3644,7 +3685,7 @@
        ],
        [
         "PATCH /v1/chats/{id}",
-        "Rename a chat, move it to a Chat project (`project_id`, \"\" for none) or set its model."
+        "Rename a chat, move it to a Chat project (`project_id`, \"\" for none), set its model, or set `compact_at` (its own auto-compact point: 0 for the server's, or from 0.3 up to `agent.compaction_ratio`)."
        ],
        [
         "DELETE /v1/chats/{id}",
@@ -3665,6 +3706,14 @@
        [
         "POST /v1/chats/{id}/stop",
         "Stop the answer being written. What was written so far is kept, with status `stopped`."
+       ],
+       [
+        "GET /v1/chats/{id}/context",
+        "Owner only: context usage on the branch shown (same shape as a session's, plus `files` and `summarized_messages`). `?model=` estimates for another model the user may use."
+       ],
+       [
+        "POST /v1/chats/{id}/compact",
+        "Owner only: summarize the older messages of the branch shown (the last two exchanges stay) with the chat's model or `?model=`. Takes the chat's run lease: 409 while an answer is written. Goes through the guard and budgets; returns the new context usage."
        ],
        [
         "POST /v1/chats/{id}/approvals/{aid}",

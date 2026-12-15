@@ -200,6 +200,7 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/sessions/{id}/approvals", auth.PermSessionReadOwn, s.listApprovals),
 		a("GET", "/v1/sessions/{id}/environment", auth.PermSessionReadOwn, s.environment),
 		a("GET", "/v1/sessions/{id}/context", auth.PermSessionReadOwn, s.contextUsage),
+		a("POST", "/v1/sessions/{id}/compact", auth.PermSessionRunOwn, s.compactSession),
 		a("GET", "/v1/sessions/{id}/changes", auth.PermSessionReadOwn, s.listChanges),
 		a("GET", "/v1/sessions/{id}/changes/diff", auth.PermSessionReadOwn, s.changeDiff),
 		a("POST", "/v1/sessions/{id}/changes/reset", auth.PermSessionRunOwn, s.resetChanges),
