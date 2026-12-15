@@ -944,6 +944,18 @@
    ]
   },
   {
+   "id": "budgets",
+   "title": "Budgets and backup models",
+   "blocks": [
+    {
+     "p": "Your administrator may give your team a **monthly budget**: a spending limit, worked out from token usage, that everyone in the team shares. People in no team may have a budget of their own. When most of it is used, a note above the message box shows how much is left and when it resets (the first of the month, UTC). Once it is used up, models can't be used until then; ask your administrator if you need more. If you are in several teams with budgets, any one of them running out stops you."
+    },
+    {
+     "p": "If the model you picked is down, the server may answer with a **backup model** your administrator chose. A note tells you which model answered, and Chat shows it under the answer. It only happens before any of the answer was shown, and only with a model you are allowed to use."
+    }
+   ]
+  },
+  {
    "id": "git",
    "title": "Git repositories",
    "blocks": [
@@ -1804,6 +1816,14 @@
         "Price per million tokens for estimated costs in the usage report: `input`, `output`, and optional `cache_read` and `cache_write` (which default to `input`). Input is charged on uncached input tokens. Unset shows tokens only. Prices are for reports, not limits."
        ],
        [
+        "models[].fallbacks",
+        "Up to 5 model aliases tried in order when this model's provider is down (after its retries: overloaded, rate-limited, timed out or unreachable) and before any answer text was shown. Errors such as a bad request or a refused key never fall back. A fallback must allow every role this model allows, and a fallback that lacks what the request needs (tools, pictures, a big enough context window) is skipped. Fallbacks don't chain. See **Model fallback and budgets**."
+       ],
+       [
+        "models[].fallback_to_cloud",
+        "For a model on a local provider (see `providers[].local`): allow its `fallbacks` to include cloud models, which then receive the conversation. Default `false`: the server refuses to start with a cloud fallback on a local model without it. Cloud to local is always allowed."
+       ],
+       [
         "agent.max_iterations",
         "Model calls per run. Default 50."
        ],
@@ -2540,6 +2560,14 @@
         "Currency label for estimated costs in the usage report. Default `USD`."
        ],
        [
+        "budgets.default_monthly",
+        "Monthly spending limit, in `usage.currency`, for each person who is in no team with a budget. 0 (the default) means none. Spending is the estimated cost at the models' `price`s, so unpriced models don't count."
+       ],
+       [
+        "budgets.warn_at",
+        "Fraction of a budget at which people see a warning and `budget.warning` is audited. Default `0.8`."
+       ],
+       [
         "retention.deletion_grace_days",
         "Days between deleting a user and erasing their data; the account stays disabled meanwhile and can be restored. 1 to 365, default 30."
        ],
@@ -2637,6 +2665,9 @@
     },
     {
      "p": "Teams are recorded in the audit log: `team.create`, `team.update`, `team.delete`, `team.member_add`, `team.member_remove`, `team.sync` (an SSO sign-in or SCIM changed someone's teams), `team.share` and `team.unshare`."
+    },
+    {
+     "p": "**Manage** also sets the team's **monthly budget**, a spending limit its members share (see **Model fallback and budgets**), and its sensitive-data settings."
     }
    ]
   },
@@ -2875,7 +2906,7 @@
      "code": "models:\n  - alias: claude-sonnet\n    provider: claude\n    model: claude-sonnet-5-5\n    price: {input: 3, output: 15, cache_read: 0.3, cache_write: 3.75}\nusage:\n  currency: USD"
     },
     {
-     "p": "The daily token budget (`agent.daily_token_budget`) counts the same tokens."
+     "p": "The daily token budget (`rate_limit.tokens_per_day`) counts the same tokens. Monthly spending budgets use the same estimated costs (see **Model fallback and budgets**)."
     },
     {
      "h": "Prometheus metrics"
@@ -2943,12 +2974,57 @@
        [
         "`go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes`, `go_gc_cycles_total`, `process_start_time_seconds`",
         "Go runtime figures."
+       ],
+       [
+        "`harness_llm_fallbacks_total`",
+        "Answers handed to a fallback model because the chosen one was down, by `model` and `fallback`."
        ]
       ]
      }
     },
     {
      "p": "Counters are per replica: sum them across replicas in your queries."
+    }
+   ]
+  },
+  {
+   "id": "budgets-admin",
+   "title": "Model fallback and budgets",
+   "blocks": [
+    {
+     "h": "Fallback models"
+    },
+    {
+     "p": "Give a model `fallbacks` and, when its provider is down, the next fallback that can take the request answers instead. Only outages count: the provider's own retries failed with overloaded, rate-limited, a 5xx error, a timeout or no connection, and no answer text had been shown yet. A rejected key, a bad request, a refusal or someone pressing Stop never falls back, and an answer that fails halfway isn't restarted elsewhere."
+    },
+    {
+     "code": "models:\n  - alias: claude-sonnet\n    provider: claude\n    model: claude-sonnet-5-5\n    fallbacks: [gpt, local-qwen]\n  - alias: local-qwen\n    provider: ollama\n    model: qwen3:32b\n    fallbacks: [claude-sonnet]\n    fallback_to_cloud: true   # needed: claude-sonnet is a cloud model"
+    },
+    {
+     "ul": [
+      "The server checks at start-up that each fallback exists, allows **every role** the model allows (so a fallback never opens a model to someone who couldn't pick it), and that a local model falls back to a cloud model only with `fallback_to_cloud: true`.",
+      "For each request, fallbacks that can't handle it are skipped: no tools when tools are needed, no support for an attached picture or PDF, or a context window too small for the conversation. The request uses the fallback's own `max_tokens`, effort levels and prompt caching; reasoning from the first model isn't sent on.",
+      "People see which model answered: Chat shows a note and saves the answering model on the message; a coding session shows a note in the transcript. Usage and cost are counted against the model that answered.",
+      "Each fallback is logged, counted in `harness_llm_fallbacks_total` and goes through the sensitive-data guard like any other request."
+     ]
+    },
+    {
+     "h": "Monthly budgets"
+    },
+    {
+     "p": "A budget is a monthly spending limit in `usage.currency`, worked out from the models' `price` exactly as **Admin → Usage** does; models with no price don't count. Set a team's budget in **Admin → Teams → Manage**: everyone in the team shares it, and the team's spending is what its current members spent this month. Someone in several teams counts in each, and is stopped when **any** of their teams' budgets is used up. People in no team with a budget get `budgets.default_monthly` each, if you set it."
+    },
+    {
+     "code": "usage:\n  currency: EUR\nbudgets:\n  default_monthly: 50   # per person not in a budgeted team; 0 = no limit\n  warn_at: 0.8          # warn at 80%"
+    },
+    {
+     "ul": [
+      "From `warn_at`, people see a note above the message box with what is left and when it resets; `budget.warning` is audited.",
+      "Once a budget is used up, new chat answers, session messages, queued messages and scheduled runs are refused with the reason and the reset date (HTTP 402 for session messages), and `budget.exceeded` is audited. A run already going stops at its next model call.",
+      "Budgets reset at 00:00 UTC on the first of each month. Spending is read at most every 30 seconds, so a burst can go a little over.",
+      "If spending can't be read (for example the database is down), model calls are refused rather than allowed.",
+      "The daily token limit (`rate_limit.tokens_per_day`) still applies on top."
+     ]
     }
    ]
   },
@@ -3060,7 +3136,8 @@
       "`chat.artifact.edit` (the chat's owner saved an edited version of an artifact: the chat, version and size, never the content), `chat.artifact.save` (an artifact version was copied to the library or a chat project: the target, the format when not the source, and the new item's id)",
       "`chat_project.create`, `chat_project.update`, `chat_project.delete`",
       "`scim.user_create`, `scim.user_update` (email, name, `active` or a role from `scim.role_mapping`; `tokens_revoked` when the user was signed out), `scim.group_create`, `scim.group_update`, `scim.group_delete`: changes by the identity provider, with the actor `scim`",
-      "`git.connect` (host, login, `kind` oauth or token), `git.disconnect`, `git.clone` (repository, branch, commit), `git.push` (branch, commit, `new_branch`), `git.pull_request` (branch, base, URL): never tokens"
+      "`git.connect` (host, login, `kind` oauth or token), `git.disconnect`, `git.clone` (repository, branch, commit), `git.push` (branch, commit, `new_branch`), `git.pull_request` (branch, base, URL): never tokens",
+      "`budget.warning` and `budget.exceeded` (a budget passed `budgets.warn_at` or ran out; once per budget a month on each replica, by the person who reached it), `team.budget` (a team's monthly limit was set or removed)"
      ]
     }
    ]
@@ -3140,6 +3217,10 @@
         "The sensitive-data policy that applies to the caller: `{secrets, patterns: [{name, action}], restore_in_files}`, with their teams' overrides applied. 404 when the guard isn't set up."
        ],
        [
+        "GET /v1/me/budget",
+        "The monthly budgets that apply to the caller: `{currency, resets_at, warn_at, state: ok|warn|over, budgets: [{kind: team|user, team_id?, name?, limit, spent}]}`. `kind: user` is the server default (`budgets.default_monthly`)."
+       ],
+       [
         "PUT /v1/me/notifications",
         "Turn notification emails on or off, e.g. `{\"approval\": false}`. Kinds: approval, schedule_failed, share, chat_share. Audited as `notifications.update`."
        ],
@@ -3193,7 +3274,7 @@
        ],
        [
         "POST /v1/sessions/{id}/messages",
-        "Send a message and start a run (409 if one is active): `{text, attachments?, web_search?, allow_sensitive?}`. `attachments` are up to chat.attachments.max_per_message workspace paths (each at most chat.attachments.max_bytes); the message also carries a document's text, a picture for models that take pictures (stored by path and read from the workspace for each request) or a vision model's description of it, and other files are named for the agent to read. 400 with the reason when a file can't be attached. `web_search: true` offers the web_search tool for this run when agent.web_search is on. Audited as `session.run` with the number of attachments and whether search was on. Text the sensitive-data guard blocks is refused with 422 `{error, guard: {action: \"block\", found: [{label, action, count}]}}`; text set to warn gets 422 with `action: \"warn\"` until it is sent again with `allow_sensitive: true`. The 202 response lists what was masked: `guard.masked`."
+        "Send a message and start a run (409 if one is active): `{text, attachments?, web_search?, allow_sensitive?}`. `attachments` are up to chat.attachments.max_per_message workspace paths (each at most chat.attachments.max_bytes); the message also carries a document's text, a picture for models that take pictures (stored by path and read from the workspace for each request) or a vision model's description of it, and other files are named for the agent to read. 400 with the reason when a file can't be attached. `web_search: true` offers the web_search tool for this run when agent.web_search is on. Audited as `session.run` with the number of attachments and whether search was on. Text the sensitive-data guard blocks is refused with 422 `{error, guard: {action: \"block\", found: [{label, action, count}]}}`; text set to warn gets 422 with `action: \"warn\"` until it is sent again with `allow_sensitive: true`. The 202 response lists what was masked: `guard.masked`. 402 `{error, budget}` when a monthly budget that applies to the session's owner is used up."
        ],
        [
         "POST /v1/sessions/{id}/cancel",
@@ -3217,7 +3298,7 @@
        ],
        [
         "POST /v1/sessions/{id}/queue/next",
-        "Start the oldest queued message (after a failed or stopped turn paused the queue)."
+        "Start the oldest queued message (after a failed or stopped turn paused the queue). 402 `{error, budget}` when a monthly budget is used up (the message stays queued)."
        ],
        [
         "DELETE /v1/sessions/{id}/queue/{qid}",
@@ -3249,7 +3330,7 @@
        ],
        [
         "GET /v1/sessions/{id}/events",
-        "Events as JSON, or a Server-Sent Events stream with Accept: text/event-stream (?after=seq)."
+        "Events as JSON, or a Server-Sent Events stream with Accept: text/event-stream (?after=seq). A `model_fallback` event (`{from, to, reason}`) says another model answered because the session's model was down."
        ],
        [
         "GET /v1/sessions/{id}/approvals",
@@ -3341,7 +3422,7 @@
        ],
        [
         "POST /v1/chats/{id}/messages",
-        "Send a message and stream the answer as server-sent events: `{text, parent_id, attachments?, model?, effort?, web_search?, allow_sensitive?}`; `web_search: true` turns web search on for this answer (when chat.web_search is set up). `parent_id` is the answer replied to (\"\" for the first message); editing a message sends a new one with the edited message's `parent_id`, which starts a new branch. Events: `user`, `guard` (`{masked: [{label, action, count}]}`, when something was replaced by placeholders), `chat`, `start`, `delta` (`text`, `thinking` or `reset`), `tool`, `done` and `error`. The answer continues if the client disconnects. 409 while another answer is being written. Text the sensitive-data guard blocks is refused with 422 `{error, guard: {action: \"block\", found: [{label, action, count}]}}`; text set to warn gets 422 with `action: \"warn\"` until it is sent again with `allow_sensitive: true`."
+        "Send a message and stream the answer as server-sent events: `{text, parent_id, attachments?, model?, effort?, web_search?, allow_sensitive?}`; `web_search: true` turns web search on for this answer (when chat.web_search is set up). `parent_id` is the answer replied to (\"\" for the first message); editing a message sends a new one with the edited message's `parent_id`, which starts a new branch. Events: `user`, `guard` (`{masked: [{label, action, count}]}`, when something was replaced by placeholders), `chat`, `start`, `delta` (`text`, `thinking` or `reset`), `tool`, `fallback` (`{from, to, reason}`, when the chosen model is down and another answers), `done` and `error` (also when a monthly budget is used up). The answer continues if the client disconnects. 409 while another answer is being written. Text the sensitive-data guard blocks is refused with 422 `{error, guard: {action: \"block\", found: [{label, action, count}]}}`; text set to warn gets 422 with `action: \"warn\"` until it is sent again with `allow_sensitive: true`."
        ],
        [
         "POST /v1/chats/{id}/regenerate",
@@ -3646,6 +3727,18 @@
        [
         "PUT /v1/admin/teams/{id}/guard",
         "Set a team's override: `{secrets?, patterns?: {name: action}}`; categories left out follow the server. 400 for an unknown pattern or action; `{}` removes the override. Audited as `team.guard`. Needs users:manage."
+       ],
+       [
+        "GET /v1/admin/teams/{id}/budget",
+        "A team's monthly budget: `{team_id, monthly_limit, spent, currency, resets_at}`; `monthly_limit` 0 means none. Needs users:manage."
+       ],
+       [
+        "PUT /v1/admin/teams/{id}/budget",
+        "Set a team's monthly spending limit: `{monthly_limit}` in `usage.currency`, 0 to 1,000,000,000; 0 removes it. Audited as `team.budget`. Needs users:manage."
+       ],
+       [
+        "GET /v1/admin/budgets",
+        "Every team budget with this month's spending: `{currency, resets_at, warn_at, default_monthly, teams: [{team_id, name, monthly_limit, spent, members}]}`. Needs users:manage."
        ],
        [
         "GET /v1/admin/audit",

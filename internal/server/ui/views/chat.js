@@ -8,7 +8,7 @@
 
 import { el, fill, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, menu, sendChecked, maskedNotice, DECLINED, relTime, fmtSize, markdown, extLink,
   copyText, streamPost, emptyState, effortName, debounce } from "../lib.js";
-import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref } from "../shell.js";
+import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref, budgetNotice } from "../shell.js";
 import { shareDialog } from "./session.js";
 import { artifactPane, artifactCard, splitFences, KIND_NAMES } from "./artifacts.js";
 
@@ -136,6 +136,7 @@ function composer(opts) {
   };
   fileInput.addEventListener("change", () => { addFiles([...fileInput.files]); fileInput.value = ""; });
 
+  const budget = budgetNotice();
   const f = el("form", { class: "composer chat-composer", onsubmit: async (ev) => {
     ev.preventDefault();
     if (busy) return;
@@ -144,6 +145,7 @@ function composer(opts) {
     if (atts.some((x) => x.status === "uploading")) { toast("Wait for the files to upload"); return; }
     if (atts.some((x) => x.status === "error")) { toast("Remove the files that failed to upload", "error"); return; }
     const ok = await opts.onSend({ text, attachments: atts.map((x) => x.info.id), model: model && model.alias, effort, web_search: search });
+    budget.refresh();
     if (ok !== false) {
       input.value = "";
       grow();
@@ -151,6 +153,7 @@ function composer(opts) {
       attRow.replaceChildren();
     }
   } },
+  budget.node,
   el("div", { class: "composer-box" }, attRow, input,
     el("div", { class: "composer-bar" },
       el("div", { class: "composer-tools" }, attachBtn, fileInput, searchBtn, modelSel, effortSel),
@@ -619,6 +622,11 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
         if (!alive) return;
         if (ev === "guard") {
           maskedNotice(data.masked);
+        } else if (ev === "fallback") {
+          // The chosen model's provider is down: another model answers.
+          toast(`${data.from} is unavailable right now, so ${data.to} is answering.`);
+          const m = messages.find((x) => x.id === liveId);
+          if (m) { m.model = data.to; drawLive(); }
         } else if (ev === "user") {
           messages.push(data);
           chat.current_leaf = data.id;

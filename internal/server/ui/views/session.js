@@ -5,7 +5,7 @@
 
 import { el, fill, icon, api, seg, sendChecked, maskedNotice, DECLINED, effortName, relTime, fmtSize, fmtNum, pretty, richText, toast, errorText, modal, confirmDialog,
   menu, badge, form, field, debounce, csrfToken, APIError, extLink } from "../lib.js";
-import { state, route, setMain, go, leftToggle, togglePanel, setPref, refreshRecents, helpLink } from "../shell.js";
+import { state, route, setMain, go, leftToggle, togglePanel, setPref, refreshRecents, helpLink, budgetNotice } from "../shell.js";
 import { pickPrompt } from "./new.js";
 
 // summary of a tool call for display ("go test ./...", "src/main.go").
@@ -444,6 +444,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   }).catch(() => {});
   let localEcho = null; // text this tab sent and already shows
   let forceQueue = false;
+  const budget = budgetNotice();
   const composer = form({ class: "composer" }, async () => {
     const text = input.value;
     const paths = attached.map((x) => x.path);
@@ -478,7 +479,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
     autosize();
     attached.splice(0);
     attRow.replaceChildren();
-  }, queueBox, el("div", { class: "composer-box" }, attRow, input,
+  }, budget.node, queueBox, el("div", { class: "composer-box" }, attRow, input,
     el("div", { class: "composer-bar" },
       el("div", { class: "composer-tools" },
         el("button", { type: "button", class: "icon-btn", title: "Attach files: they are saved in the workspace, and the agent also gets a document's text or the picture", "aria-label": "Attach files", disabled: !canRun, onclick: () => attach.click() }, icon("clip")),
@@ -727,6 +728,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   on("queue_changed", () => loadQueue());
   on("approval_requested", (d) => { setStatus("waiting_approval"); addApproval({ id: d.approval_id, tool: d.tool, input: d.input, agent: d.agent_id }); });
   on("approval_resolved", (d) => { removeApproval(d.approval_id); stick(() => note(`Approval ${d.status}`)); setStatus("running"); });
+  on("model_fallback", (d) => stick(() => note(`${d.from} is unavailable right now, so ${d.to} answered instead`, "warn")));
   on("context_compacted", (d) => { stick(() => note(`Earlier messages were summarized to free context (${d.messages_compacted} messages)`)); ctxCard.refresh(); });
   on("verification", (d) => {
     setActivity(`Verifying: ${d.command}`);
@@ -738,6 +740,7 @@ route(/^#\/s\/([^/]+)$/, async ([id]) => {
   });
   on("error", (d) => { dropLive(); stick(() => note(`Error: ${d.error}`, "error")); });
   on("run_finished", (d) => {
+    budget.refresh();
     setStatus(d.status);
     stick(() => note(`Run finished · ${d.status}${runStart ? ` · ${elapsed(Date.now() - runStart)}` : ""}`));
     outCard.runFinished(d);

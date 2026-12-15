@@ -2,7 +2,7 @@
 // router. Views live in views/*.js and render into the main area.
 "use strict";
 
-import { el, icon, api, seg, relTime, menu, toast, errorText, modal, form, field, confirmDialog } from "./lib.js";
+import { el, fill, icon, api, seg, relTime, menu, toast, errorText, modal, form, field, confirmDialog } from "./lib.js";
 
 export const state = {
   me: null,          // {user, auth, tokens_used_today, tokens_per_day, chat}
@@ -378,6 +378,37 @@ export function leftToggle() {
 
 export function helpLink(section, admin) {
   return el("a", { href: `#/help${admin ? "/admin" : ""}?s=${seg(section)}`, class: "help-link", title: "Help", "aria-label": "Help" }, icon("help"));
+}
+
+// ---------- monthly budgets ----------
+
+export const money = (v, currency) => `${Number(v || 0).toFixed(2)} ${currency || ""}`.trim();
+
+// budgetNotice is a note shown above a composer while a monthly budget
+// that applies to the user is nearly or wholly spent. refresh() reads it
+// again (after each message).
+export function budgetNotice() {
+  const node = el("div", { class: "budget-note", role: "status", hidden: true });
+  const refresh = async () => {
+    let b;
+    try { b = await api("GET", "/v1/me/budget"); } catch (_) { return; }
+    const near = (b.budgets || []).filter((l) => l.spent >= l.limit * b.warn_at)
+      .sort((x, y) => y.spent / y.limit - x.spent / x.limit);
+    if (!near.length) { node.hidden = true; node.replaceChildren(); return; }
+    const l = near[0];
+    const name = l.kind === "team" ? `team “${l.name}”'s monthly budget` : "your monthly budget";
+    const resets = new Date(b.resets_at).toLocaleDateString(undefined, { day: "numeric", month: "long", timeZone: "UTC" });
+    const used = `${money(l.spent, b.currency)} of ${money(l.limit, b.currency)}`;
+    const over = l.spent >= l.limit;
+    node.className = `budget-note ${over ? "over" : "warn"}`;
+    fill(node, icon("gauge"), el("span", { text: over
+      ? `${name[0].toUpperCase()}${name.slice(1)} is used up (${used}). Models can't be used until it resets on ${resets}.`
+      : `${Math.min(99, Math.floor((100 * l.spent) / l.limit))}% of ${name} is used (${used}). It resets on ${resets}.` }),
+    helpLink("budgets"));
+    node.hidden = false;
+  };
+  refresh();
+  return { node, refresh };
 }
 
 // ---------- router ----------

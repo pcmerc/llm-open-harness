@@ -14,12 +14,12 @@ Strands, and runs as a scalable server with RBAC and SSO.
 
 | Area | What you get |
 |---|---|
-| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server, Ollama, **local-server presets** (vLLM, SGLang, LM Studio, llama.cpp, LocalAI, TGI) with model discovery and a reasoning display, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** can be turned on per model for Claude on Anthropic, Vertex and Bedrock (off by default). |
+| **Model backends** | Anthropic, OpenAI and any OpenAI-compatible server, Ollama, **local-server presets** (vLLM, SGLang, LM Studio, llama.cpp, LocalAI, TGI) with model discovery and a reasoning display, AWS Bedrock (Converse API, SigV4 or API key), Google Vertex AI (Gemini and Claude), plus a **LangChain bridge** for everything else. Retries use backoff and jitter, and a model can name **fallback models** that answer while its provider is down. Output **streams token by token** (Anthropic, OpenAI-compatible, Vertex, Ollama), and **prompt caching** can be turned on per model for Claude on Anthropic, Vertex and Bedrock (off by default). |
 | **Tools** | `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `bash`, `update_plan` (the agent's step checklist, shown live), `read_tool_output` (reads back shortened earlier output), the skill tools (`use_skill`, `read_skill_file`, `run_skill_script`) and `http_fetch` (host allowlist + SSRF-safe). Inputs are decoded strictly against JSON Schema. |
 | **MCP** | Admin-configured Model Context Protocol servers over streamable HTTP or stdio (run in a hardened container). Tools are role-scoped, need approval by default, and their output is treated as untrusted. |
 | **Sandbox** | Each command runs in a fresh, isolated environment: a **Docker** container, a **Kubernetes** pod, or a **Firecracker** microVM. No network, read-only rootfs, all capabilities dropped, non-root, resource-limited. gVisor is optional. |
 | **Context** | Durable sessions in a DB, automatic **compaction** that summarizes history before the context window fills, history repair after crashes, per-tool output caps, and older tool output sent as a short preview the model can read back in full (`read_tool_output`) to save input tokens. |
-| **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, and model access by role. |
+| **Guardrails** | Policy rules (allow/ask/deny by tool, argument and role), **human approval gates**, per-IP and per-user rate limits shared across replicas (Redis or database; requests are rejected with 503 while that backend is down unless `rate_limit.fail_closed: false`), a concurrent-run cap, daily token budgets, **monthly spending budgets** per team (or per person), and model access by role. |
 | **Sensitive-data guard** | On by default for every model, cloud or local: secrets (cloud and API keys, tokens, private keys, JWTs, passwords) and your own patterns (regex or keywords) are found in everything sent to a model and masked with placeholders, refused, or sent after the user confirms, per category, with per-team overrides. In coding sessions, files the agent writes can get the real values back inside the sandbox. |
 | **Workspace files** | List, download and upload files in a session's workspace (single files or the whole tree as `.tar.gz`) from the API, CLI and web UI. Path-confined, size-capped, audited, and refused while a run is active. |
 | **Attachments and web search in Code** | Files attached with the paper clip are saved in the workspace and given to the agent with the message: a document's text (PDF, Office, OpenDocument, RTF, EPUB, email, text), pictures for models that see them, or a vision model's description for those that don't. With `agent.web_search: true` the agent gets a `web_search` tool for messages sent with **Search** on (off by default, since queries leave the server even when the sandbox has no network). |
@@ -391,6 +391,37 @@ models:
     price: {input: 3, output: 15, cache_read: 0.3, cache_write: 3.75}
 usage:
   currency: USD
+```
+
+### Monthly budgets
+
+Give a team a monthly spending limit in **Admin → Teams → Manage**; its
+members share it. People in no budgeted team can get a limit each with
+`budgets.default_monthly`. Spending is the estimated cost at the models'
+prices (unpriced models don't count). From `warn_at` people see a warning
+above the message box; once a budget is used up, models can't be used until
+the first of the next month (UTC). Someone in several teams is stopped when
+any of them runs out.
+
+```yaml
+budgets:
+  default_monthly: 50   # per person not in a budgeted team; 0 = no limit
+  warn_at: 0.8
+```
+
+### Fallback models
+
+When a model's provider is down (overloaded, rate-limited, timing out or
+unreachable, after its retries) and nothing of the answer was shown yet, the
+next model in its `fallbacks` that can handle the request answers instead,
+and the user sees which one did. A fallback must allow every role the model
+allows, and a local model falls back to a cloud model only with
+`fallback_to_cloud: true`.
+
+```yaml
+models:
+  - {alias: claude, provider: anthropic, model: claude-sonnet-5-5, fallbacks: [gpt, qwen-local]}
+  - {alias: qwen-local, provider: local-ollama, model: "qwen3:32b", fallbacks: [claude], fallback_to_cloud: true}
 ```
 
 Prometheus metrics are off by default. When on, `/metrics` is served on its
