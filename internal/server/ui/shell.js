@@ -382,7 +382,11 @@ export function helpLink(section, admin) {
 
 // ---------- monthly budgets ----------
 
-export const money = (v, currency) => `${Number(v || 0).toFixed(2)} ${currency || ""}`.trim();
+export const money = (v, currency) => {
+  const n = Number(v || 0);
+  // Small amounts (cheap local models) keep their significant digits.
+  return `${n > 0 && n < 1 ? Number(n.toPrecision(2)) : n.toFixed(2)} ${currency || ""}`.trim();
+};
 
 // budgetNotice is a note shown above a composer while a monthly budget
 // that applies to the user is nearly or wholly spent. refresh() reads it
@@ -396,7 +400,7 @@ export function budgetNotice() {
       .sort((x, y) => y.spent / y.limit - x.spent / x.limit);
     if (!near.length) { node.hidden = true; node.replaceChildren(); return; }
     const l = near[0];
-    const name = l.kind === "team" ? `team “${l.name}”'s monthly budget` : "your monthly budget";
+    const name = l.kind === "team" ? `the monthly budget of team “${l.name}”` : "your monthly budget";
     const resets = new Date(b.resets_at).toLocaleDateString(undefined, { day: "numeric", month: "long", timeZone: "UTC" });
     const used = `${money(l.spent, b.currency)} of ${money(l.limit, b.currency)}`;
     const over = l.spent >= l.limit;
