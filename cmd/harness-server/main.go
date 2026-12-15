@@ -101,8 +101,8 @@ func run(cfgPath string, args []string) error {
 	pepper := []byte(os.Getenv(cfg.Auth.TokenPepperEnv))
 	if !migrateOnly && len(pepper) < auth.MinPepperBytes {
 		// Checked before opening the store so a misconfigured start changes nothing.
-		return fmt.Errorf("%s must hold a secret of at least %d bytes (generate one with: openssl rand -hex 32)",
-			cfg.Auth.TokenPepperEnv, auth.MinPepperBytes)
+		return fmt.Errorf("the variable named by auth.token_pepper_env must hold a secret of at least %d bytes (generate one with: openssl rand -hex 32)",
+			auth.MinPepperBytes)
 	}
 	// Like the pepper, keys are checked before the store opens. A key_env
 	// that is set but empty or malformed stops the start: running without

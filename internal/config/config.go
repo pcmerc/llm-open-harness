@@ -1284,7 +1284,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: scim.enabled needs scim.token_env")
 		}
 		if len(Secret(sc.TokenEnv)) < 32 {
-			return fmt.Errorf("config: scim.token_env names %s, which must hold a token of at least 32 characters", sc.TokenEnv)
+			return errors.New("config: the variable named by scim.token_env must hold a token of at least 32 characters")
 		}
 	}
 	if !validRoles[c.SCIM.DefaultRole] {
@@ -1404,7 +1404,7 @@ func (c *Config) validateMetrics() error {
 			return fmt.Errorf("config: metrics.addr %q is reachable from other hosts; set metrics.token_env or listen on 127.0.0.1", m.Addr)
 		}
 		if m.TokenEnv != "" && len(Secret(m.TokenEnv)) < 16 {
-			return fmt.Errorf("config: metrics.token_env names %s, which must hold a token of at least 16 characters", m.TokenEnv)
+			return errors.New("config: the variable named by metrics.token_env must hold a token of at least 16 characters")
 		}
 	}
 	r := c.Retention

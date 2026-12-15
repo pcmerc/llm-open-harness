@@ -54,16 +54,16 @@ func NewS3(c config.BackupS3) (*S3, error) {
 	}
 	s.endpoint = &url.URL{Scheme: u.Scheme, Host: u.Host}
 	for _, x := range []struct {
-		env string
-		p   *string
-		req bool
-	}{{c.AccessKeyEnv, &s.access, true}, {c.SecretKeyEnv, &s.secret, true}, {c.SessionTokenEnv, &s.token, false}} {
+		env, field string
+		p          *string
+		req        bool
+	}{{c.AccessKeyEnv, "access_key_env", &s.access, true}, {c.SecretKeyEnv, "secret_key_env", &s.secret, true}, {c.SessionTokenEnv, "session_token_env", &s.token, false}} {
 		if x.env == "" {
 			continue
 		}
 		*x.p = os.Getenv(x.env)
 		if *x.p == "" && x.req {
-			return nil, fmt.Errorf("%s is not set (backup.s3)", x.env)
+			return nil, fmt.Errorf("backup: the variable named by backup.s3.%s is empty", x.field)
 		}
 	}
 	return s, nil

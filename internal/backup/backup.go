@@ -83,11 +83,13 @@ func PepperCheck(pepper []byte) string {
 func NewKeyring(c config.Backup) (*seal.Keyring, error) {
 	v := os.Getenv(c.KeyEnv)
 	if v == "" {
-		return nil, fmt.Errorf("%s is not set (backup.key_env)", c.KeyEnv)
+		// Name the setting, never its value: a key pasted there by mistake
+		// must not reach the logs.
+		return nil, errors.New("backup: the variable named by backup.key_env is empty")
 	}
 	raw, err := seal.ParseKey(v)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", c.KeyEnv, err)
+		return nil, fmt.Errorf("backup: the variable named by backup.key_env: %w", err)
 	}
 	return seal.New(raw)
 }

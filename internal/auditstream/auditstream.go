@@ -315,7 +315,7 @@ func secret(name, field string) (string, error) {
 	}
 	v := os.Getenv(name)
 	if v == "" {
-		return "", fmt.Errorf("%s: env var %s is not set", field, name)
+		return "", fmt.Errorf("the variable named by %s is empty", field)
 	}
 	return v, nil
 }

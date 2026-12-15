@@ -168,7 +168,7 @@ func (c *Config) validateGit() error {
 				return fmt.Errorf("config: git.hosts[%s].oauth.client_secret_env must name an environment variable, not hold the secret itself", h.Name)
 			}
 			if Secret(h.OAuth.ClientSecretEnv) == "" {
-				return fmt.Errorf("config: git.hosts[%s].oauth.client_secret_env: %s is not set", h.Name, h.OAuth.ClientSecretEnv)
+				return fmt.Errorf("config: git.hosts[%s].oauth.client_secret_env: the variable it names is empty", h.Name)
 			}
 			if c.Server.PublicURL == "" {
 				return fmt.Errorf("config: git.hosts[%s].oauth needs server.public_url for the sign-in callback", h.Name)
