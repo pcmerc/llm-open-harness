@@ -306,6 +306,54 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
 * The CLI stores its token at `~/.config/llm-open-harness/credentials.json`
   with mode `0600`, and refuses non-HTTPS servers except on localhost.
 
+### Audit log integrity and streaming
+* Each audit entry carries a sequence number and an HMAC-SHA256 link over its
+  fields (action, actor, target, plaintext details, IP, time) and the previous
+  entry's link. The key is derived from the token pepper, which never touches
+  the database, so someone with only database access can't edit, insert or
+  remove an entry without breaking the chain. Writes lock the chain's head row
+  in the same transaction, so replicas can't fork it. `POST
+  /v1/admin/audit/verify` and `harness-server audit verify` recompute it.
+* Retention deletes old entries only together with a checkpoint (the last
+  deleted entry's number and link), so the remaining chain still verifies.
+  Entries an audit stream hasn't delivered yet are never deleted.
+* Limit: someone who rewrites the head row can hide the removal of the newest
+  entries. Audit streams cover this: the external copy carries each entry's
+  number and link, so a gap or reused number is visible there.
+* Streams deliver from a per-stream cursor with a lease (one replica per
+  stream), in order and at least once. Webhooks require https (http only to
+  loopback), never follow redirects, and can carry a bearer token and an
+  HMAC-SHA256 signature over the timestamp and body. Syslog uses TLS 1.2+ with
+  optional client certificates; plain TCP is allowed only to loopback. Files
+  are opened without following symlinks, mode 0600. Delivery errors shown to
+  admins name only the status or failure kind, never the URL, token or
+  response body.
+* Streamed events contain personal data (actor email, IP) and opened details,
+  which is why only encrypted transports are allowed to remote destinations.
+
+### Backups
+* Backups are tar.gz streams encrypted with a separate backup key
+  (`backup.key_env`, refused if it equals the data key) using the same
+  chunked AES-256-GCM stream as stored files: every chunk is authenticated and
+  the last one is marked, so a changed, reordered or truncated backup is
+  refused. Values already sealed with the data key stay sealed inside, so
+  neither key alone reveals that data.
+* The header records the data key's id and a check value derived from the
+  token pepper (not the pepper); a restore with the wrong data key or pepper
+  stops before touching anything.
+* Restore only goes into a new, empty database and empty directories. Table
+  and column names from the archive are checked against the schema before any
+  SQL is built. Files are written through `os.Root`, so archive paths and
+  symlinks can't leave the restore directory; workspace set-id and sticky bits
+  are dropped; the library and baselines never hold links.
+* Files are read through `os.Root` and checked to be the file that was
+  listed, so a sandboxed command swapping a workspace file for a symlink while
+  a backup runs can't pull in a file from outside the workspace root.
+* SQLite is snapshotted with `VACUUM INTO` a private temporary directory
+  (removed afterwards); the directory target writes mode 0600 files via a
+  temporary name and rename. S3 uploads are SigV4-signed with payload hashes,
+  aborted on failure, and S3 error messages are not echoed.
+
 ### Sensitive-data guard
 * Every model provider and the embedding model are wrapped by the guard
   (`internal/guard`), outermost, so nothing reaches a model, cloud or local,

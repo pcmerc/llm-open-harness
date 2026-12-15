@@ -1296,7 +1296,7 @@
        ],
        [
         "Audit log",
-        "Security-relevant actions with actor, target, IP and details. Filter by action."
+        "Security-relevant actions with actor, target, IP and details, numbered in a tamper-evident chain. **Check integrity** recomputes the chain; **Audit streams** shows where entries are sent, how far each stream has delivered and its last problem. Filter by action."
        ],
        [
         "Usage",
@@ -1313,6 +1313,10 @@
        [
         "Email",
         "The email settings in use, how many notifications are waiting, sent, failed or skipped, and **Send me a test email**."
+       ],
+       [
+        "Backups",
+        "Where encrypted backups go, the schedule and how many are kept, **Back up now**, and recent runs with their size and any problem. Restoring is done with `harness-server restore`."
        ]
       ]
      }
@@ -1330,7 +1334,7 @@
    "title": "Running the server",
    "blocks": [
     {
-     "code": "export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)\nharness-server -config harness.yaml            # serve\nharness-server -config harness.yaml migrate    # run migrations and exit\nharness-server -config harness.yaml bootstrap -email you@example.com [-key-name NAME]\nharness-server -config harness.yaml reencrypt  # re-seal stored data with the current key\nharness-server -version                        # print the version and exit\nharness-server healthcheck [-url URL]          # exit 0 if the server answers (for container health checks)"
+     "code": "export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)\nharness-server -config harness.yaml            # serve\nharness-server -config harness.yaml migrate    # run migrations and exit\nharness-server -config harness.yaml bootstrap -email you@example.com [-key-name NAME]\nharness-server -config harness.yaml reencrypt  # re-seal stored data with the current key\nharness-server -config harness.yaml audit verify  # check the audit log's hash chain\nharness-server -config harness.yaml backup    # take a backup now (backup.key_env)\nharness-server -config harness.yaml backups   # list stored backups\nharness-server -config harness.yaml restore -name NAME [-yes]  # restore into a new, empty database\nharness-server -version                        # print the version and exit\nharness-server healthcheck [-url URL]          # exit 0 if the server answers (for container health checks)"
     },
     {
      "ul": [
@@ -2590,6 +2594,150 @@
        [
         "retention.interval",
         "How often the clean-up runs. Default `1h`; `1m` to `24h`."
+       ],
+       [
+        "audit.streams",
+        "Send every audit entry, as it is written, to one or more destinations such as a SIEM. Each stream keeps its own position, so entries are delivered in order and at least once, and nothing is lost while a destination is down (it is retried with backoff). One replica delivers each stream at a time. Entries a stream hasn't delivered yet are kept by `retention.audit_days`. See Audit events."
+       ],
+       [
+        "audit.streams[].name",
+        "Unique name: 1-32 lowercase letters, digits, `_` or `-`. It names the stream's position: renaming a stream starts a new one."
+       ],
+       [
+        "audit.streams[].type",
+        "`webhook` (default), `syslog` (RFC 5424 over TLS), `file` (JSON lines) or `stdout` (JSON lines on standard output, for container log collectors)."
+       ],
+       [
+        "audit.streams[].url",
+        "Webhook: the endpoint that receives each batch by `POST`. https, or http only to a loopback address; no user name or password in the URL. Redirects are not followed."
+       ],
+       [
+        "audit.streams[].format",
+        "Webhook body: `json` (default, `{\"events\": [...]}`), `ndjson` (one event per line) or `splunk` (HTTP Event Collector events, with `sourcetype` `llm-open-harness:audit`)."
+       ],
+       [
+        "audit.streams[].token_env",
+        "Env var holding a token sent with each webhook request."
+       ],
+       [
+        "audit.streams[].token_header",
+        "Header that carries the token (default `Authorization`)."
+       ],
+       [
+        "audit.streams[].token_prefix",
+        "Word before the token: `Bearer` by default with `Authorization`, none with another header; `Splunk` for Splunk HEC."
+       ],
+       [
+        "audit.streams[].secret_env",
+        "Env var holding a key that signs each webhook request: `X-Harness-Signature: sha256=` HMAC-SHA256 of `X-Harness-Timestamp`, a dot and the body. Check it, and the timestamp's age, on the receiving side."
+       ],
+       [
+        "audit.streams[].address",
+        "Syslog: `host:port` of the receiver (TLS; messages are octet-counted, as RFC 5425 requires)."
+       ],
+       [
+        "audit.streams[].insecure_tcp",
+        "Syslog over plain TCP, allowed only to a loopback address (a local relay)."
+       ],
+       [
+        "audit.streams[].facility",
+        "Syslog facility name (default `local0`); the severity is notice."
+       ],
+       [
+        "audit.streams[].app_name",
+        "Syslog APP-NAME (default `harness`)."
+       ],
+       [
+        "audit.streams[].ca_file",
+        "PEM certificates trusted in addition to the system's, for webhook and syslog TLS."
+       ],
+       [
+        "audit.streams[].cert_file",
+        "Client certificate (PEM) for mutual TLS, with `key_file`."
+       ],
+       [
+        "audit.streams[].key_file",
+        "Client certificate's private key (PEM)."
+       ],
+       [
+        "audit.streams[].path",
+        "File: absolute path of the JSON-lines file. Created with mode 0600 (directories 0750); a symlink or other non-regular file there is refused."
+       ],
+       [
+        "audit.streams[].max_size_mb",
+        "File: rotate after this many MB (default 100)."
+       ],
+       [
+        "audit.streams[].max_files",
+        "File: rotated files kept, `.1` the newest (default 5, at most 100)."
+       ],
+       [
+        "audit.streams[].batch_size",
+        "Most events per delivery, 1 to 1,000 (default 100)."
+       ],
+       [
+        "audit.streams[].timeout",
+        "Time allowed for each delivery, 1s to 5m (default 10s)."
+       ],
+       [
+        "audit.streams[].backfill",
+        "A new stream starts with the entries already in the log instead of only new ones."
+       ],
+       [
+        "backup.key_env",
+        "Env var holding the 32-byte backup key (64 hex characters or base64; make one with `openssl rand -hex 32`). Backups are off without it. It must be its own key, not `encryption.key_env`. Keep a copy somewhere safe and separate: a backup can't be read without it."
+       ],
+       [
+        "backup.dir",
+        "Store backups as files in this absolute directory (mode 0600, written to a temporary name and renamed, so a cut-short upload is never mistaken for a backup). Put it on another disk or a mounted remote volume. Use `dir` or `s3`, not both."
+       ],
+       [
+        "backup.s3.bucket",
+        "Store backups in this S3 or S3-compatible bucket. Uploads are multipart and aborted if they fail."
+       ],
+       [
+        "backup.s3.prefix",
+        "Key prefix inside the bucket, such as `prod`."
+       ],
+       [
+        "backup.s3.region",
+        "Region used to sign requests (default `us-east-1`)."
+       ],
+       [
+        "backup.s3.endpoint",
+        "For other S3-compatible services (MinIO, Ceph, Cloudflare R2, Wasabi and others): the scheme and host. https, or http only to a loopback address. Default: AWS for the region."
+       ],
+       [
+        "backup.s3.path_style",
+        "Put the bucket in the path (`endpoint/bucket/key`), as most self-hosted services need."
+       ],
+       [
+        "backup.s3.access_key_env",
+        "Env var holding the access key id."
+       ],
+       [
+        "backup.s3.secret_key_env",
+        "Env var holding the secret access key."
+       ],
+       [
+        "backup.s3.session_token_env",
+        "Env var holding a session token, for temporary credentials."
+       ],
+       [
+        "backup.schedule",
+        "Cron expression (five fields, UTC) for automatic backups, at least an hour apart. Empty: only on demand. Every replica runs the schedule; one takes each backup."
+       ],
+       [
+        "backup.include_workspaces",
+        "Also back up coding-session workspaces (off by default: they can be large and are often rebuilt from Git). The database (chats, artifacts, sessions, settings, audit log), the library and the change baselines are always included."
+       ],
+       [
+        "backup.keep_last",
+        "Keep at least the newest N backups (0: no limit)."
+       ],
+       [
+        "backup.keep_days",
+        "Keep backups younger than N days (0: no limit). With both set a backup is kept if either keeps it, and the newest backup is never removed. Old backups are removed after each successful backup."
        ]
       ]
      }
@@ -2978,6 +3126,22 @@
        [
         "`harness_llm_fallbacks_total`",
         "Answers handed to a fallback model because the chosen one was down, by `model` and `fallback`."
+       ],
+       [
+        "`harness_audit_stream_events_total`",
+        "Audit events sent to each stream, by stream and outcome (delivered, failed)."
+       ],
+       [
+        "`harness_audit_stream_backlog`",
+        "Audit events a stream hasn't delivered yet, by stream (on the replica delivering it)."
+       ],
+       [
+        "`harness_backups_total`",
+        "Backup runs by outcome (ok, failed)."
+       ],
+       [
+        "`harness_backup_last_success_timestamp_seconds`",
+        "When this replica last finished a backup (Unix time)."
        ]
       ]
      }
@@ -3062,6 +3226,44 @@
    ]
   },
   {
+   "id": "backups",
+   "title": "Backups and restore",
+   "blocks": [
+    {
+     "p": "A backup holds the whole database (users, chats, artifacts, sessions, projects, skills, settings, the audit log and the rest) as portable rows, the library files, the change baselines and, with `backup.include_workspaces`, the coding-session workspaces. It is one tar.gz file encrypted with the backup key (AES-256-GCM in authenticated chunks), so a changed or cut-short backup is refused rather than half restored. Data that is already sealed with `encryption.key_env` stays sealed inside it."
+    },
+    {
+     "code": "backup:\n  key_env: HARNESS_BACKUP_KEY     # openssl rand -hex 32; not the data key\n  dir: /mnt/backups/harness        # or s3: below\n  # s3:\n  #   bucket: my-harness-backups\n  #   prefix: prod\n  #   region: eu-west-1\n  #   access_key_env: BACKUP_S3_ACCESS_KEY\n  #   secret_key_env: BACKUP_S3_SECRET_KEY\n  schedule: \"17 2 * * *\"           # every day at 02:17 UTC\n  include_workspaces: false\n  keep_last: 14\n  keep_days: 30"
+    },
+    {
+     "h": "Taking backups"
+    },
+    {
+     "p": "With `backup.schedule` the server backs up on its own; one replica takes each run. **Admin → Backups → Back up now** starts one at once, and `harness-server backup` takes one from the command line and waits. `harness-server backups` lists the stored backups. Each run is recorded (`backup.created` or `backup.failed`) and counted in `harness_backups_total`; alert on `harness_backup_last_success_timestamp_seconds` getting old. SQLite is copied to a private temporary file first (`VACUUM INTO`), so the server keeps working during a backup; PostgreSQL and MySQL are read in one consistent transaction."
+    },
+    {
+     "h": "Restoring"
+    },
+    {
+     "p": "A restore goes into a new, empty database and empty library and workspace directories, never over a running deployment:"
+    },
+    {
+     "ul": [
+      "Create an empty database (any supported driver: a SQLite backup can be restored into PostgreSQL or MySQL, and back) and point `database.dsn` at it. Leave `library.root` and `sandbox.workspace_root` empty or missing.",
+      "Set the same token pepper, the same encryption key (`encryption.key_env`, or the old one in `previous_key_envs`) and the backup key. The restore checks all three first and stops with a clear message if one is wrong.",
+      "Run `harness-server -config harness.yaml restore -name NAME` (or `-file PATH` for a copied file). Without `-yes` it only decrypts the backup's header and shows what it holds; with `-yes` it restores.",
+      "Start the server. The restored audit log's chain still verifies, and its first new entry is `backup.restored`."
+     ]
+    },
+    {
+     "p": "A backup restores with the release that wrote it or a newer one: the database is restored at the backup's schema version and then upgraded. If a restore stops part way, drop and recreate the database and empty the directories before trying again. Workspace files are restored owned by the user running the command; set-id bits are dropped, and symbolic links (kept only in workspaces) can't lead outside the directory they are restored into."
+    },
+    {
+     "note": "Keep the backup key, the encryption key and the token pepper somewhere other than the backups, and test a restore now and then. The backup key alone can't read sealed data, and the data key alone can't open a backup."
+    }
+   ]
+  },
+  {
    "id": "security",
    "title": "Security model",
    "blocks": [
@@ -3093,15 +3295,41 @@
       "Subagents (`run_subagent`) run in the session's own sandbox and workspace with a subset of the session's tools; read-only ones get only read-only tools and no Git tools. Every tool call they make goes through the same policy, approvals and audit as the main agent's, they can't start subagents, they only use models the user's role may use, and their token use counts against the user's budget. Limits: `agent.subagents.max_per_run`, `max_iterations`, `timeout`.",
       "Search by meaning (off by default) sends text only to the configured embedding model, only for roles in `embeddings.allowed_roles`, and never sends chats or sessions on a local model to a cloud embedding model unless `embeddings.cloud_for_local` is set. Vectors are sealed at rest with the other data, results list only the caller's own items, and project-file passages are given to the model as untrusted data.",
       "Chat artifacts never run. Markdown is built node by node like answers, code is shown as text, and SVG is shown only as an image (browsers run no scripts and load nothing in images). Mermaid diagrams are drawn by a vendored, checksum-pinned Mermaid inside a frame sandboxed with `sandbox allow-scripts` (an opaque origin with no cookies, storage or access to the page) whose CSP blocks all network access; its SVG is again shown only as an image. Downloaded SVG is cleaned of scripts, event handlers and external references. Artifact titles and content are encrypted at rest like messages. Word, Excel, PowerPoint and PDF downloads are made in-process by a pure-Go writer (no LibreOffice or other program, no network): they contain no macros, scripts, external images or embedded objects; links are written only for http, https and mailto addresses; spreadsheet text is stored as text (never as a formula), and formulas are checked against an allowlist of calculation functions, so WEBSERVICE, HYPERLINK, INDIRECT, RTD, CALL, DDE (`|`), external workbook references (`[…]`) and the like are refused when the artifact is saved; CSV output prefixes text starting with = + - @, tab or carriage return with an apostrophe. Conversions are bounded by the artifact size limit, a page limit and `chat.artifacts.converters`.",
-      "The sensitive-data guard checks every request to every model, cloud or local: messages, files, tool output, tool calls the model wrote, memories, instructions and text sent to the embedding model. Masked values become placeholders keyed with an HMAC of the value (key derived from the token pepper), so the same value always gets the same placeholder and the placeholder reveals nothing. Stored chats and sessions keep what people wrote; the guard decides only what models see. See **Sensitive-data guard**."
+      "The sensitive-data guard checks every request to every model, cloud or local: messages, files, tool output, tool calls the model wrote, memories, instructions and text sent to the embedding model. Masked values become placeholders keyed with an HMAC of the value (key derived from the token pepper), so the same value always gets the same placeholder and the placeholder reveals nothing. Stored chats and sessions keep what people wrote; the guard decides only what models see. See **Sensitive-data guard**.",
+      "The audit log is a keyed hash chain that **Check integrity** verifies, and `audit.streams` copies every entry off the server as it is written, so changing or removing entries shows up. Webhook requests can be signed with `secret_env`; syslog uses TLS except to a local relay.",
+      "Backups are encrypted with their own key and checked end to end on restore. A restore refuses a database or directory that isn't empty, a wrong data key or token pepper, and archive paths that would leave the restore directories."
      ]
     }
    ]
   },
   {
    "id": "audit",
-   "title": "Audit events",
+   "title": "Audit log, integrity and streams",
    "blocks": [
+    {
+     "h": "Tamper evidence"
+    },
+    {
+     "p": "Every audit entry gets a number (`seq`) and a link: an HMAC-SHA256 over its fields and the previous entry's link, keyed from the token pepper. Someone who can change the database but doesn't hold the pepper can't edit, insert or remove an entry without breaking the chain. **Admin → Audit log → Check integrity**, `POST /v1/admin/audit/verify` or `harness-server audit verify` recomputes it and names the first broken entry. Retention removes old entries without breaking it: it leaves a checkpoint where the removed entries ended."
+    },
+    {
+     "note": "The chain can't show that the newest entries were removed by someone who also rewrote the chain's head row. Audit streams close that gap: the copy at your SIEM carries every entry's number and link, so a gap or a second entry with the same number shows there. Entries written before this release are chained, oldest first, when the server first starts."
+    },
+    {
+     "h": "Audit streams"
+    },
+    {
+     "p": "With `audit.streams` the server sends every entry, as it is written, to an HTTPS webhook (JSON, NDJSON or Splunk HEC), a syslog receiver over TLS, a JSON-lines file or standard output. Delivery is at least once and in order: each stream keeps its position in the log, retries with backoff while the destination is down and resumes where it stopped after a restart. A receiver can drop repeats by `id` or `seq`. **Admin → Audit log** shows each stream's backlog and last problem. Entries a stream hasn't delivered are kept even past `retention.audit_days`."
+    },
+    {
+     "code": "audit:\n  streams:\n    - name: siem                 # webhook is the default type\n      url: https://siem.example.com/ingest/harness\n      token_env: SIEM_TOKEN       # sent as Authorization: Bearer ...\n      secret_env: SIEM_SIGNING_KEY  # X-Harness-Signature on each request\n    - name: splunk\n      url: https://splunk.example.com:8088/services/collector/event\n      format: splunk\n      token_env: SPLUNK_HEC_TOKEN\n      token_prefix: Splunk\n    - name: syslog\n      type: syslog\n      address: logs.example.com:6514\n      facility: authpriv\n    - name: local\n      type: file\n      path: /var/log/harness/audit.jsonl"
+    },
+    {
+     "p": "Each event has `seq`, `id`, `time`, `action`, `actor_id`, `actor_email`, `target`, `ip`, `detail` (opened, even when encryption at rest is on), `chain` (the entry's link), `source` (`llm-open-harness`) and `host` (from `server.public_url`). Events carry personal data (emails and IP addresses), so webhooks use https and syslog uses TLS except to a local relay. With several replicas, `file` and `stdout` streams are written by whichever replica holds the stream at the time."
+    },
+    {
+     "h": "Events"
+    },
     {
      "p": "Actions recorded in the audit log:"
     },
@@ -3137,7 +3365,9 @@
       "`chat_project.create`, `chat_project.update`, `chat_project.delete`",
       "`scim.user_create`, `scim.user_update` (email, name, `active` or a role from `scim.role_mapping`; `tokens_revoked` when the user was signed out), `scim.group_create`, `scim.group_update`, `scim.group_delete`: changes by the identity provider, with the actor `scim`",
       "`git.connect` (host, login, `kind` oauth or token), `git.disconnect`, `git.clone` (repository, branch, commit), `git.push` (branch, commit, `new_branch`), `git.pull_request` (branch, base, URL): never tokens",
-      "`budget.warning` and `budget.exceeded` (a budget passed `budgets.warn_at` or ran out; once per budget a month on each replica, by the person who reached it), `team.budget` (a team's monthly limit was set or removed)"
+      "`budget.warning` and `budget.exceeded` (a budget passed `budgets.warn_at` or ran out; once per budget a month on each replica, by the person who reached it), `team.budget` (a team's monthly limit was set or removed)",
+      "`audit.verified` (the audit chain was checked: ok, entries checked and, when broken, where and how; `source: cli` from the command)",
+      "`backup.created` (name, target, size, row and file counts, files skipped, whether workspaces were included and whether it was `scheduled`), `backup.failed` (the error), `backup.pruned` (old backups removed by `backup.keep_last` / `keep_days`), `backup.restored` (the first entry after a restore, in the restored database: the backup's name, date, release, schema and source database)"
      ]
     }
    ]
@@ -3742,7 +3972,23 @@
        ],
        [
         "GET /v1/admin/audit",
-        "Audit log, newest first (?limit=)."
+        "Audit log, newest first (?limit=). Each entry has its chain number `seq`."
+       ],
+       [
+        "POST /v1/admin/audit/verify",
+        "Recompute the audit chain from the retention checkpoint to the newest entry: `ok`, the entries checked (`checked`, `first_seq`, `last_seq`) and, when it fails, the first broken entry (`broken_at`) and the `problem`. One check at a time per replica (409). Audited as `audit.verified`. Needs audit:read."
+       ],
+       [
+        "GET /v1/admin/audit/streams",
+        "The configured audit streams: name, type, format, destination (without credentials or query string), entries delivered and waiting, failed tries and the last problem, and the newest entry's number (`head`). Needs audit:read."
+       ],
+       [
+        "GET /v1/admin/backups",
+        "Backup settings (target, schedule and next run, whether workspaces are included, keep_last, keep_days) and the latest 50 runs with their status, size and error. Needs users:manage."
+       ],
+       [
+        "POST /v1/admin/backups",
+        "Start a backup now. It runs in the background: 202 with the run, then follow it with GET. 409 while a backup runs on any replica. Needs users:manage."
        ],
        [
         "GET /v1/admin/usage",

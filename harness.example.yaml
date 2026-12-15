@@ -413,3 +413,54 @@ retention:
   audit_days: 0               # 0 keeps the audit log; otherwise at least 30
   usage_days: 0               # delete usage records older than N days
   interval: 1h                # how often the clean-up runs
+
+# Audit streams send every audit entry, as it is written, to a SIEM or log
+# pipeline: in order, at least once, resuming after outages. Off by default.
+audit:
+  streams: []
+  # - name: siem                      # webhook is the default type
+  #   url: https://siem.example.com/ingest/harness   # https (http only to loopback)
+  #   format: json                    # json | ndjson | splunk (HEC)
+  #   token_env: SIEM_TOKEN           # sent as token_header: token_prefix <token>
+  #   token_header: Authorization
+  #   token_prefix: Bearer            # Splunk for HEC
+  #   secret_env: SIEM_SIGNING_KEY    # X-Harness-Signature: sha256=HMAC(key, timestamp "." body)
+  #   ca_file: ""                     # extra trusted CAs (PEM)
+  #   cert_file: ""                   # client certificate for mutual TLS
+  #   key_file: ""
+  #   batch_size: 100
+  #   timeout: 10s
+  #   backfill: false                 # true: start with the entries already logged
+  # - name: syslog
+  #   type: syslog                    # RFC 5424 over TLS (RFC 5425)
+  #   address: logs.example.com:6514
+  #   insecure_tcp: false             # plain TCP, only to a loopback relay
+  #   facility: local0
+  #   app_name: harness
+  # - name: local
+  #   type: file                      # JSON lines, mode 0600, rotated
+  #   path: /var/log/harness/audit.jsonl
+  #   max_size_mb: 100
+  #   max_files: 5
+  # - name: console
+  #   type: stdout                    # JSON lines on standard output
+
+# Encrypted backups of the database, library, change baselines and
+# (optionally) workspaces. Off unless key_env is set. Restore with
+# `harness-server restore` into a new, empty database.
+backup:
+  key_env: ""                   # e.g. HARNESS_BACKUP_KEY (openssl rand -hex 32); not the encryption key
+  dir: ""                       # absolute directory, or use s3 below
+  s3:
+    bucket: ""
+    prefix: ""
+    region: us-east-1
+    endpoint: ""                # other S3-compatible services (https; http only to loopback)
+    path_style: false
+    access_key_env: ""
+    secret_key_env: ""
+    session_token_env: ""
+  schedule: ""                  # cron in UTC, at least an hour apart; empty = on demand only
+  include_workspaces: false
+  keep_last: 0                  # keep the newest N (0 = no limit)
+  keep_days: 0                  # keep those younger than N days (0 = no limit)
