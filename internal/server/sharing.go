@@ -282,6 +282,7 @@ func (s *Server) runNextQueued(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 202, map[string]string{"status": "accepted"})
 	case errors.Is(err, errQueueEmpty):
 		writeErr(w, 404, "nothing is queued")
+	case s.writeBudgetRefusal(w, r, sess.UserID, err):
 	case errors.Is(err, agent.ErrBusy):
 		writeErr(w, 409, "session is already running")
 	case errors.Is(err, errTooManyRuns):

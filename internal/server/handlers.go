@@ -467,6 +467,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.launchRun(sess, owner, in.Text, opts); err != nil {
 		switch {
+		case s.writeBudgetRefusal(w, r, owner.ID, err):
 		case errors.Is(err, errTooManyRuns):
 			writeErr(w, 429, "too many concurrent runs")
 		case errors.Is(err, errLimiterDown):
@@ -496,6 +497,10 @@ var (
 // runs come through here.
 func (s *Server) launchRun(sess *store.Session, owner *store.User, text string, opts agent.RunOptions) error {
 	ctx := context.Background()
+	// A used-up monthly budget refuses the run before it takes a slot.
+	if err := s.checkSpend(ctx, owner.ID); err != nil {
+		return err
+	}
 	// Slot TTL bounds how long a crashed replica can hold it.
 	release, ok, err := s.Limiter.Acquire(ctx, "runs:"+owner.ID, s.Cfg.Agent.RunTimeout+5*time.Minute)
 	if err != nil {

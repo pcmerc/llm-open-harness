@@ -180,7 +180,7 @@ func renderTranscript(prevSummary string, msgs []llm.Message) string {
 }
 
 // summarize asks the model for a summary of msgs.
-func summarize(ctx context.Context, p llm.Provider, model, prevSummary string, msgs []llm.Message) (string, llm.Usage, error) {
+func summarize(ctx context.Context, p llm.Provider, model, prevSummary string, msgs []llm.Message) (text string, usage llm.Usage, served string, err error) {
 	resp, err := p.Complete(ctx, llm.Request{
 		Model:     model,
 		System:    summarizerPrompt,
@@ -188,13 +188,13 @@ func summarize(ctx context.Context, p llm.Provider, model, prevSummary string, m
 		Messages:  []llm.Message{llm.TextMessage(llm.RoleUser, renderTranscript(prevSummary, msgs))},
 	})
 	if err != nil {
-		return "", llm.Usage{}, err
+		return "", llm.Usage{}, "", err
 	}
 	s := strings.TrimSpace(resp.Message.Text())
 	if s == "" {
-		return "", resp.Usage, fmt.Errorf("empty summary")
+		return "", resp.Usage, resp.Fallback, fmt.Errorf("empty summary")
 	}
-	return s, resp.Usage, nil
+	return s, resp.Usage, resp.Fallback, nil
 }
 
 // reasoningContext fingerprints what a reasoning block is bound to besides

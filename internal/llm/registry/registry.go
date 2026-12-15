@@ -34,6 +34,9 @@ type Model struct {
 	Media []string
 	// Local: the provider runs on your own hardware or network.
 	Local bool
+	// base is the provider without fallbacks: Provider wraps it when the
+	// model has fallbacks.
+	base llm.Provider
 }
 
 // AllowedFor reports whether role may use this model.
@@ -123,6 +126,7 @@ func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
 		r.models[mc.Alias] = Model{ModelConfig: mc, Provider: r.providers[mc.Provider], Cache: cache, Media: media, Local: local[mc.Provider]}
 		r.order = append(r.order, mc.Alias)
 	}
+	r.applyFallbacks()
 	if cfg.Embeddings.On() {
 		e, err := buildEmbedding(ctx, cfg)
 		if err != nil {
@@ -178,9 +182,10 @@ func (r *Registry) Guard() *guard.Guard { return r.guard }
 func (r *Registry) SetGuard(g *guard.Guard) {
 	r.guard = g
 	for alias, m := range r.models {
-		m.Provider = g.Provider(m.Provider)
+		m.base = g.Provider(m.base)
 		r.models[alias] = m
 	}
+	r.applyFallbacks()
 	if r.embedding != nil {
 		r.embedding.Embedder = g.Embedder(r.embedding.Embedder)
 	}
@@ -199,6 +204,7 @@ func New(models []Model) *Registry {
 		r.models[m.Alias] = m
 		r.order = append(r.order, m.Alias)
 	}
+	r.applyFallbacks()
 	return r
 }
 

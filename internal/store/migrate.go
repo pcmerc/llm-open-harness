@@ -535,6 +535,14 @@ var migrations = []string{
 		updated_by {{ID}} NOT NULL DEFAULT '',
 		updated_at {{BIG}} NOT NULL
 	)`,
+	// 23: team budgets. A team's members share a monthly spending limit,
+	// in millionths of usage.currency, worked out from models' prices.
+	`CREATE TABLE team_budget (
+		team_id {{ID}} PRIMARY KEY REFERENCES teams(id) ON DELETE CASCADE,
+		monthly_micros {{BIG}} NOT NULL,
+		updated_by {{ID}} NOT NULL DEFAULT '',
+		updated_at {{BIG}} NOT NULL
+	)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

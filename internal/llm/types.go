@@ -242,6 +242,18 @@ type Response struct {
 	Message    Message
 	StopReason StopReason
 	Usage      Usage
+	// Fallback is the alias of the model that answered when the one asked
+	// for had an outage (see models[].fallbacks); empty otherwise.
+	Fallback string
+}
+
+// ModelOr is the alias of the model that answered: the fallback's, or
+// alias when the model asked for answered itself.
+func (r *Response) ModelOr(alias string) string {
+	if r != nil && r.Fallback != "" {
+		return r.Fallback
+	}
+	return alias
 }
 
 // Provider is implemented by every model backend.

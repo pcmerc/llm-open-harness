@@ -365,7 +365,7 @@ func (s *subagents) run(ctx context.Context, agentID string, in subagentInput) (
 			status = "failed"
 			return "", fmt.Errorf("subagent model call failed: %w", err)
 		}
-		r.recordUsage(ctx, s.sess.ID, s.user.ID, model.Alias, resp.Usage)
+		r.recordUsage(ctx, s.sess.ID, s.user.ID, resp.ModelOr(model.Alias), resp.Usage)
 		usage.InputTokens += resp.Usage.InputTokens
 		usage.OutputTokens += resp.Usage.OutputTokens
 		if t := strings.TrimSpace(llm.Message{Content: llm.WithoutReasoning(resp.Message.Content)}.Text()); t != "" {

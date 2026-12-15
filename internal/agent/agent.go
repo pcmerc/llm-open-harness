@@ -56,6 +56,9 @@ const (
 	EvQueued           = "queue_changed"
 	EvRunFinished      = "run_finished"
 	EvError            = "error"
+	// EvModelFallback: the session's model had an outage and another model
+	// (models[].fallbacks) answers: {from, to, reason}.
+	EvModelFallback = "model_fallback"
 )
 
 const DefaultSystemPrompt = `You are an autonomous software agent operating inside a sandboxed workspace through tools.
@@ -75,7 +78,10 @@ type Runner struct {
 	// Scope, when set, attaches the run's sensitive-data scope (the
 	// user's policy) to its context, so every model request in the run,
 	// subagents' included, is checked under it.
-	Scope    func(ctx context.Context, user *store.User, where string) context.Context
+	Scope func(ctx context.Context, user *store.User, where string) context.Context
+	// Spend, when set, refuses model calls once a monthly budget that
+	// applies to userID is used up (a *budget.Exceeded error).
+	Spend    func(ctx context.Context, userID string) error
 	Store    *store.Store
 	Models   *registry.Registry
 	Tools    *tools.Registry
@@ -285,6 +291,9 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 	if r.Scope != nil {
 		ctx = r.Scope(ctx, user, "session")
 	}
+	ctx = registry.WithFallbackNotice(ctx, func(from, to, reason string) {
+		r.emit(ctx, sessionID, EvModelFallback, map[string]any{"from": from, "to": to, "reason": reason})
+	})
 
 	// Keep the lease alive and watch for cross-replica cancellation.
 	go r.heartbeat(ctx, cancel, lease)
@@ -470,7 +479,7 @@ func (r *Runner) RunWith(ctx context.Context, lease *Lease, user *store.User, us
 		if err != nil {
 			return fmt.Errorf("model call failed: %w", err)
 		}
-		r.recordUsage(ctx, sessionID, user.ID, model.Alias, resp.Usage)
+		r.recordUsage(ctx, sessionID, user.ID, resp.ModelOr(model.Alias), resp.Usage)
 		if !llm.HasAnswer(resp.Message.Content) {
 			// Keep the turn non-empty even when its reasoning is later dropped.
 			resp.Message.Content = append(resp.Message.Content, llm.ContentBlock{Type: llm.BlockText, Text: "(no content)"})
@@ -637,15 +646,17 @@ func (r *Runner) heartbeat(ctx context.Context, cancel context.CancelFunc, lease
 }
 
 func (r *Runner) checkBudget(ctx context.Context, userID string) error {
-	if r.Budget <= 0 {
-		return nil
+	if r.Budget > 0 {
+		used, err := r.Store.UsageToday(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if used >= int64(r.Budget) {
+			return ErrBudget
+		}
 	}
-	used, err := r.Store.UsageToday(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if used >= int64(r.Budget) {
-		return ErrBudget
+	if r.Spend != nil {
+		return r.Spend(ctx, userID)
 	}
 	return nil
 }
@@ -661,8 +672,11 @@ func (r *Runner) compact(ctx context.Context, sessionID, userID string, model re
 	if cut <= 0 || len(conv.seqs) != len(conv.msgs) {
 		return errors.New("no safe compaction boundary")
 	}
-	summary, usage, err := summarize(ctx, model.Provider, model.Model, prevSummary, conv.msgs[:cut])
-	r.recordUsage(ctx, sessionID, userID, model.Alias, usage)
+	summary, usage, served, err := summarize(ctx, model.Provider, model.Model, prevSummary, conv.msgs[:cut])
+	if served == "" {
+		served = model.Alias
+	}
+	r.recordUsage(ctx, sessionID, userID, served, usage)
 	if err != nil {
 		return err
 	}

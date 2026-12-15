@@ -41,6 +41,20 @@ type usageReport struct {
 	Total    usageRow   `json:"total"`
 }
 
+// prices maps each priced model alias (and embeddings) to its price.
+func (s *Server) prices() map[string]*config.Price {
+	prices := map[string]*config.Price{}
+	for _, m := range s.Cfg.Models {
+		if m.Price != nil {
+			prices[m.Alias] = m.Price
+		}
+	}
+	if p := s.Cfg.Embeddings.Price; p != nil {
+		prices[store.UsageEmbeddings] = p
+	}
+	return prices
+}
+
 // cost is the estimated cost of tokens at price p, per million tokens.
 // Input covers all input tokens; cached ones are charged at their own rate.
 func cost(p *config.Price, r store.UsageRow) float64 {
@@ -104,15 +118,7 @@ func (s *Server) adminUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prices := map[string]*config.Price{}
-	for _, m := range s.Cfg.Models {
-		if m.Price != nil {
-			prices[m.Alias] = m.Price
-		}
-	}
-	if p := s.Cfg.Embeddings.Price; p != nil {
-		prices[store.UsageEmbeddings] = p
-	}
+	prices := s.prices()
 	labels := map[string]string{}
 	if by == "user" {
 		us, err := s.Store.ListUsers(r.Context())
