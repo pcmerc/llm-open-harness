@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	_ "time/tzdata" // schedules use IANA time zones even on minimal images
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
+	"github.com/pcmerc/llm-open-harness/internal/auditstream"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
 	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/config"
@@ -94,7 +96,7 @@ func run(cfgPath string, args []string) error {
 	migrateOnly := len(args) > 0 && args[0] == "migrate"
 	reencrypt := len(args) > 0 && args[0] == "reencrypt"
 	pepper := []byte(os.Getenv(cfg.Auth.TokenPepperEnv))
-	if !migrateOnly && !reencrypt && len(pepper) < auth.MinPepperBytes {
+	if !migrateOnly && len(pepper) < auth.MinPepperBytes {
 		// Checked before opening the store so a misconfigured start changes nothing.
 		return fmt.Errorf("%s must hold a secret of at least %d bytes (generate one with: openssl rand -hex 32)",
 			cfg.Auth.TokenPepperEnv, auth.MinPepperBytes)
@@ -119,6 +121,15 @@ func run(cfgPath string, args []string) error {
 		slog.Info("migrations applied")
 		return nil
 	}
+	// The audit log's hash chain is keyed from the pepper, so every
+	// replica and the CLI compute the same links. Entries written before
+	// the chain existed are chained once, oldest first.
+	st.AuditKey = store.AuditChainKey(pepper)
+	if n, err := st.ChainLegacyAudit(ctx); err != nil {
+		return fmt.Errorf("chain existing audit entries: %w", err)
+	} else if n > 0 {
+		slog.Info("audit log: existing entries added to the hash chain", "entries", n)
+	}
 	// Baselines live beside the session workspaces, never inside one, so
 	// sandboxed commands can't see or alter them.
 	tracker := &changes.Tracker{Dir: filepath.Join(cfg.Sandbox.WorkspaceRoot, ".baselines"), Keys: keys}
@@ -134,8 +145,10 @@ func run(cfgPath string, args []string) error {
 		switch args[0] {
 		case "bootstrap":
 			return bootstrap(ctx, st, tokens, args[1:])
+		case "audit":
+			return auditCmd(ctx, st, args[1:])
 		default:
-			return fmt.Errorf("unknown subcommand %q (bootstrap|migrate|reencrypt|egress-relay)", args[0])
+			return fmt.Errorf("unknown subcommand %q (bootstrap|migrate|reencrypt|audit|egress-relay)", args[0])
 		}
 	}
 
@@ -221,6 +234,17 @@ func run(cfgPath string, args []string) error {
 		if srv.Mailer, err = startMail(ctx, cfg, st); err != nil {
 			return err
 		}
+	}
+	if len(cfg.Audit.Streams) > 0 {
+		streamer, err := auditstream.New(st, cfg.Audit.Streams, deploymentHost(cfg, host))
+		if err != nil {
+			return err
+		}
+		defer streamer.Close()
+		streamer.Owner = runner.Owner
+		st.AuditHook = streamer.Wake
+		go streamer.Run(ctx)
+		slog.Info("audit streaming enabled", "streams", len(cfg.Audit.Streams))
 	}
 	srv.StartScheduler(ctx)
 	srv.StartJanitor(ctx)
@@ -529,4 +553,39 @@ func startMail(ctx context.Context, cfg *config.Config, st *store.Store) (mail.S
 	go d.Run(ctx)
 	slog.Info("email notifications enabled", "smtp_host", cfg.Mail.SMTPHost, "smtp_port", cfg.Mail.SMTPPort, "tls", cfg.Mail.TLS, "events", cfg.Mail.Events)
 	return sender, nil
+}
+
+// deploymentHost names this deployment in streamed audit events: the
+// public URL's host, else the machine's name.
+func deploymentHost(cfg *config.Config, host string) string {
+	if u, err := url.Parse(cfg.Server.PublicURL); err == nil && u.Hostname() != "" {
+		return u.Hostname()
+	}
+	return host
+}
+
+// auditCmd runs "audit verify": it checks the audit log's hash chain,
+// prints the result as JSON and exits non-zero if the chain is broken.
+func auditCmd(ctx context.Context, st *store.Store, args []string) error {
+	if len(args) != 1 || args[0] != "verify" {
+		return fmt.Errorf("usage: harness-server audit verify")
+	}
+	v, err := st.VerifyAudit(ctx)
+	if err != nil {
+		return err
+	}
+	detail := map[string]any{"ok": v.OK, "checked": v.Checked, "first_seq": v.FirstSeq, "last_seq": v.LastSeq, "source": "cli"}
+	if !v.OK {
+		detail["broken_at"], detail["problem"] = v.BrokenAt, v.Problem
+	}
+	if err := st.Audit(ctx, "", "audit.verified", "", "", detail); err != nil {
+		return err
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+	if !v.OK {
+		return fmt.Errorf("audit log: %s", v.Problem)
+	}
+	return nil
 }

@@ -73,6 +73,10 @@ type Config struct {
 	// Guard keeps secrets and administrator-defined sensitive text from
 	// every model: masked by default.
 	Guard Guard `yaml:"guard"`
+	// Audit streams audit events to a SIEM, syslog, a file or stdout.
+	Audit Audit `yaml:"audit"`
+	// Backup writes encrypted backups to a directory or S3.
+	Backup Backup `yaml:"backup"`
 }
 
 // Guard is the sensitive-data policy. Teams can override its actions.
@@ -914,6 +918,7 @@ func (c *Config) applyDefaults() {
 	if c.Budgets.WarnAt == 0 {
 		c.Budgets.WarnAt = 0.8
 	}
+	c.defaultStreams()
 	if c.Usage.Currency == "" {
 		c.Usage.Currency = "USD"
 	}
@@ -1149,6 +1154,12 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: budgets.default_monthly must be 0 to 1e9 and budgets.warn_at above 0 and at most 1")
 	}
 	if err := c.validateGuard(); err != nil {
+		return err
+	}
+	if err := c.validateStreams(); err != nil {
+		return err
+	}
+	if err := c.validateBackup(); err != nil {
 		return err
 	}
 	if err := c.validateEmbeddings(); err != nil {

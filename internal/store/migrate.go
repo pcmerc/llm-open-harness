@@ -543,6 +543,50 @@ var migrations = []string{
 		updated_by {{ID}} NOT NULL DEFAULT '',
 		updated_at {{BIG}} NOT NULL
 	)`,
+	// 24: tamper-evident audit log, audit streaming and backups. Each audit
+	// entry gets a sequence number and an HMAC chained to the previous
+	// entry; audit_head holds the newest link and the checkpoint retention
+	// leaves when it deletes old entries. audit_cursors records how far
+	// each configured stream has delivered; job_leases lets one replica at
+	// a time run a job; backups records backup runs.
+	`ALTER TABLE audit_log ADD COLUMN seq {{BIG}} NOT NULL DEFAULT 0;
+	ALTER TABLE audit_log ADD COLUMN chain {{ID}} NOT NULL DEFAULT '';
+	CREATE INDEX audit_seq ON audit_log(seq);
+	CREATE TABLE audit_head (
+		id {{BIG}} PRIMARY KEY,
+		seq {{BIG}} NOT NULL,
+		chain {{ID}} NOT NULL,
+		base_seq {{BIG}} NOT NULL,
+		base_chain {{ID}} NOT NULL
+	);
+	INSERT INTO audit_head (id, seq, chain, base_seq, base_chain) VALUES (1, 0, '', 0, '');
+	CREATE TABLE audit_cursors (
+		sink {{STR}} PRIMARY KEY,
+		delivered {{BIG}} NOT NULL,
+		owner {{ID}} NOT NULL DEFAULT '',
+		lease_until {{BIG}} NOT NULL DEFAULT 0,
+		failures {{BIG}} NOT NULL DEFAULT 0,
+		last_error {{STR}} NOT NULL DEFAULT '',
+		last_ok_at {{BIG}} NOT NULL DEFAULT 0,
+		updated_at {{BIG}} NOT NULL
+	);
+	CREATE TABLE job_leases (
+		name {{STR}} PRIMARY KEY,
+		owner {{ID}} NOT NULL,
+		until_at {{BIG}} NOT NULL
+	);
+	CREATE TABLE backups (
+		id {{ID}} PRIMARY KEY,
+		name {{STR}} NOT NULL,
+		target {{STR}} NOT NULL,
+		status {{STR}} NOT NULL,
+		started_by {{ID}} NOT NULL DEFAULT '',
+		bytes {{BIG}} NOT NULL DEFAULT 0,
+		error {{STR}} NOT NULL DEFAULT '',
+		started_at {{BIG}} NOT NULL,
+		finished_at {{BIG}} NOT NULL DEFAULT 0
+	);
+	CREATE INDEX backups_started ON backups(started_at)`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes
