@@ -399,6 +399,18 @@ func (s *Store) AddGeneratedChatAttachment(ctx context.Context, m *ChatMessage, 
 	return nil
 }
 
+// ReplaceGeneratedChatAttachment replaces the bytes and media type of a
+// file answer a.MessageID made (a file a later code run in the same
+// answer rewrote).
+func (s *Store) ReplaceGeneratedChatAttachment(ctx context.Context, a *ChatAttachment) error {
+	a.Size = int64(len(a.Data))
+	if err := affected(s.exec(ctx, `UPDATE chat_attachments SET media_type=?, size=?, data=? WHERE id=? AND message_id=? AND message_id<>''`,
+		a.MediaType, a.Size, s.sealCol("chat_attachments", "data", a.ID, base64.StdEncoding.EncodeToString(a.Data)), a.ID, a.MessageID)); err != nil {
+		return err
+	}
+	return s.DeleteEmbedding(ctx, EmbedChatAttachment, a.ID)
+}
+
 // SetChatAttachmentText stores text read from an attachment after upload
 // (a vision model's reading).
 func (s *Store) SetChatAttachmentText(ctx context.Context, id, text, source string, pages int) error {

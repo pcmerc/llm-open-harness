@@ -37,6 +37,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Search by meaning** | Optional embeddings from any provider (OpenAI-compatible and local servers, Ollama, Bedrock Titan/Cohere, Vertex): long Chat documents and project files are cut to the passages that match by words and meaning, models with tool calling can search project files, and Search adds **Related by meaning**. Vectors are kept in the database, sealed with the encryption key; content of chats on local models stays with local embedding models; access by role. |
 | **Voice** | Dictate messages in Chat and Code, have answers read aloud, and talk hands-free in Chat. Speech-to-text and text-to-speech through any OpenAI-compatible audio API (OpenAI, LocalAI, vLLM, Speaches, Kokoro); otherwise opt-in browser recognition and on-device voices. Recordings are never stored; local models' conversations stay off cloud audio models unless allowed. |
 | **Image generation** | Chat makes pictures with a `generate_image` tool for tool-calling models and an **Image** button for every model. Backends: the OpenAI Images API (OpenAI and compatible local servers), Stable Diffusion WebUI, ComfyUI (your own workflow), Amazon Bedrock (Titan Image, Nova Canvas, Stability) and Vertex AI Imagen. Pictures are checked, stored sealed with the chat and counted in budgets. |
+| **Code execution in Chat** | Optional: models run Python on the chat's files in the sandbox, with no network, to calculate, analyse spreadsheets and make charts and files. Tool-calling models get a `run_code` tool; the **Analyze** button lets every model (local ones without tools too) run the Python blocks it writes. Files runs save are kept sealed with the chat; runs can need the user's approval. |
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
@@ -156,6 +157,7 @@ Images on GitHub Container Registry, for linux/amd64 and linux/arm64:
 | `ghcr.io/pcmerc/llm-open-harness/server` | Server, CLI and the docker CLI, for `sandbox.mode: docker` |
 | `ghcr.io/pcmerc/llm-open-harness/server-minimal` | Server and CLI on distroless (no shell), for Kubernetes, Firecracker or no sandbox |
 | `ghcr.io/pcmerc/llm-open-harness/sandbox` | Default tool-execution image (`sandbox.image`) |
+| `ghcr.io/pcmerc/llm-open-harness/sandbox-analysis` | Python data-analysis image for code execution in Chat (`chat.code.image`) |
 | `ghcr.io/pcmerc/llm-open-harness/langchain-bridge` | The LangChain bridge; needs `BRIDGE_SECRET` (32+ characters) |
 
 Builds are static and reproducible (`scripts/build-release.sh`). Every release
@@ -707,6 +709,41 @@ images:
   Usage under the model `images`, source Chat; `allowed_roles` limits who may
   use it. Errors shown to users never include the provider's response.
 
+## Code execution in Chat
+
+With `chat.code.enabled`, Chat runs Python for users in the sandbox:
+models that call tools get a `run_code` tool, and the **Analyze** button
+lets every model, local ones without tools too, write a Python code block
+that the server runs, giving the model the output to continue from (up to
+`max_rounds` runs per answer).
+
+```yaml
+sandbox: {mode: docker}            # or kubernetes / firecracker; local is refused
+chat:
+  code:
+    enabled: true
+    image: ghcr.io/pcmerc/llm-open-harness/sandbox-analysis:0.5.0
+    memory: 1g
+    timeout: 60s
+    approval: never                # always: the user approves each run
+```
+
+- **Isolated**: runs use the configured sandbox with no network whatever
+  `sandbox.network` says, a read-only root, no capabilities and a non-root
+  user. The code goes in a file; the command line is fixed. If the code
+  sandbox can't be set up, the server doesn't start.
+- **Files persist**: each run gets a fresh workspace with a copy of the
+  chat's files (attachments on the answer's branch and files earlier runs
+  saved); regular files it adds or changes outside hidden folders are kept
+  as sealed attachments of the answer, within `max_files` and
+  `max_file_bytes`, and shown under it (checked PNG, JPEG and WebP as
+  pictures, everything else as downloads). Links are never followed, and the
+  workspace is deleted after the run.
+- **The image**: `sandbox-analysis` has pandas, numpy, scipy, matplotlib,
+  openpyxl, xlrd, pyarrow and tabulate, installed from a lock file with
+  hashes (`sandbox/analysis/`). Runs are audited as `chat.code.run`, never
+  with their code or output.
+
 ## Reasoning effort
 
 List the levels a model accepts under `efforts` and users get an **Effort**
@@ -849,6 +886,7 @@ GET  /v1/models · /v1/me · /v1/apikeys · /v1/admin/{users,audit}
 POST /v1/admin/audit/verify · GET /v1/admin/audit/streams · GET|POST /v1/admin/backups
 POST /v1/voice/transcriptions?model=  (raw audio) → {text} · POST /v1/voice/speech {text, model} → audio
 POST /v1/chats/{id}/messages {text, image: true, image_size?, image_count?}   pictures from the image model
+POST /v1/chats/{id}/messages {text, analyze: true}   Analyze: the model runs Python on the chat's files
 ```
 
 Every route is described in the in-app admin help (**Admin help → HTTP API**).

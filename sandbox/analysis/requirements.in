@@ -1,0 +1,11 @@
+# Python packages in the code-execution image for Chat (chat.code.image).
+# Locked with hashes in requirements.txt:
+#   uv pip compile requirements.in --universal --python-version 3.13 --generate-hashes -o requirements.txt
+pandas
+numpy
+scipy
+matplotlib
+openpyxl
+xlrd
+pyarrow
+tabulate

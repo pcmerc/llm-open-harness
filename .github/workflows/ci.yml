@@ -127,6 +127,7 @@ jobs:
           - {name: server, context: ., file: Dockerfile, target: server}
           - {name: server-minimal, context: ., file: Dockerfile, target: server-minimal}
           - {name: sandbox, context: sandbox, file: sandbox/Dockerfile, target: ""}
+          - {name: sandbox-analysis, context: sandbox/analysis, file: sandbox/analysis/Dockerfile, target: ""}
           - {name: langchain-bridge, context: bridges/langchain, file: bridges/langchain/Dockerfile, target: ""}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -79,6 +79,9 @@ type Runner struct {
 	// Images makes pictures (generate_image and the Image button); nil
 	// when images aren't configured.
 	Images *ImageGen
+	// Code runs Python in the sandbox (run_code and the Analyze button);
+	// nil when chat.code is off.
+	Code *Code
 	// SaveInterval is how often a streaming answer is saved (default 1s).
 	SaveInterval time.Duration
 	// CompactionRatio is the fraction of a model's context window at which
@@ -101,6 +104,10 @@ type Request struct {
 	Image      bool
 	ImageSize  string
 	ImageCount int
+	// Analyze: the user turned on Analyze, so models without tool calling
+	// may run the Python blocks they write, and models with it are told to
+	// use run_code.
+	Analyze bool
 }
 
 const (
@@ -143,8 +150,8 @@ type turnState struct {
 	// is the chat's artifacts as the answer sees them (nil when off).
 	artifacts   []ArtifactRef
 	artifactSet *artifactSet
-	// images are the pictures this answer made; image is set when the
-	// Image button made the answer.
+	// images are the files this answer made (pictures, and files code
+	// runs saved); image is set when the Image button made the answer.
 	images []AttachmentInfo
 	image  *ImageTurn
 	dirty  bool
@@ -367,6 +374,8 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	}
 	tools, memOn, searchOn, room, rt, pidx, arts, cat, skillList, system, specs :=
 		pp.tools, pp.memOn, pp.searchOn, pp.room, pp.rt, pp.pidx, pp.arts, pp.cat, pp.skillList, pp.system, pp.specs
+	// Analyze with a model without tools: Python blocks it writes are run.
+	analyzeText := !tools && pp.codeOn && req.Analyze
 	// The messages a summary stands in for are sent as that summary.
 	summary, hist, err := r.summaryFor(ctx, req.Chat.ID, path)
 	if err != nil {
@@ -433,7 +442,8 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	history := fitContext(system, exchanges, req.Model.ContextWindow-req.Model.MaxTokens)
 
 	// Once web content is in the answer, memories can't change in it.
-	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs), msgID: st.msg.ID, project: pidx, artifacts: arts, st: st}
+	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs), msgID: st.msg.ID, project: pidx, artifacts: arts, st: st, path: path}
+	tc.analyzeText = analyzeText
 	if len(skillList) > 0 {
 		tc.skills = cat
 	}
@@ -445,8 +455,12 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 			return err
 		}
 		st.mu.Lock()
-		msgs := append(slices.Clone(history), st.turn...)
+		turn := slices.Clone(st.turn)
 		st.mu.Unlock()
+		if analyzeText {
+			turn = textTurn(turn)
+		}
+		msgs := append(slices.Clone(history), turn...)
 		resp, err := r.call(ctx, req, st, send, llm.Request{
 			Model: req.Model.Model, System: system, Messages: msgs, Tools: specs, MaxTokens: req.Model.MaxTokens,
 			PromptCache: req.Model.Cache, Effort: req.Model.Effort(req.Effort),
@@ -467,6 +481,11 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 		st.mu.Unlock()
 
 		uses := resp.Message.ToolUses()
+		if len(uses) == 0 && analyzeText {
+			if u, ok := tc.analyzeCall(); ok {
+				uses = []llm.ContentBlock{u}
+			}
+		}
 		if len(uses) == 0 {
 			return nil
 		}
@@ -510,6 +529,8 @@ type prepared struct {
 	skillList                       []skills.Summary
 	system                          string
 	specs                           []llm.ToolSpec
+	// codeOn: the user may run code in this answer (run_code, Analyze).
+	codeOn bool
 }
 
 // prepare builds the system prompt and tools for an answer on path.
@@ -582,6 +603,10 @@ func (r *Runner) prepare(ctx context.Context, req Request, path []*store.ChatMes
 		}
 	}
 	system := SystemPrompt(pin)
+	codeOn := r.Code != nil && r.Code.Refusal(req.User.Role) == ""
+	if codeOn && (tools || req.Analyze) {
+		system += codePrompt(r.listFiles(ctx, req, path), req.Analyze, tools, r.Code.Cfg)
+	}
 	var specs []llm.ToolSpec
 	if tools && searchOn {
 		specs = append(specs, webSearchSpec)
@@ -598,6 +623,9 @@ func (r *Runner) prepare(ctx context.Context, req Request, path []*store.ChatMes
 	if tools && r.Images != nil && r.Images.Refusal(req.User.Role, req.Model.Local) == "" {
 		specs = append(specs, imageSpec(r.Images.Cfg))
 	}
+	if tools && codeOn {
+		specs = append(specs, codeSpec(r.Code.Cfg))
+	}
 	if tools && memOn {
 		specs = append(specs, memorySaveSpec(r.Cfg.Memory.MaxChars), memoryDeleteSpec)
 	}
@@ -608,7 +636,7 @@ func (r *Runner) prepare(ctx context.Context, req Request, path []*store.ChatMes
 		specs = append(specs, r.mcpSpecs(req.User.Role)...)
 	}
 	return &prepared{tools: tools, memOn: memOn, fetchOn: fetchOn, searchOn: searchOn, memories: memories, files: files,
-		room: room, rt: rt, pidx: pidx, pin: pin, arts: arts, cat: cat, skillList: skillList, system: system, specs: specs}, nil
+		room: room, rt: rt, pidx: pidx, pin: pin, arts: arts, cat: cat, skillList: skillList, system: system, specs: specs, codeOn: codeOn}, nil
 }
 
 // call makes one model call, streaming text to the client.
@@ -787,12 +815,11 @@ func previousTurn(turn []llm.Message, tools, old bool) []llm.Message {
 		}
 	}
 	if !tools {
+		// Code an Analyze answer ran stays in the text, with its output.
 		var text []string
-		for _, m := range out {
-			if m.Role == llm.RoleAssistant {
-				if t := strings.TrimSpace(m.Text()); t != "" {
-					text = append(text, t)
-				}
+		for _, m := range textTurn(out) {
+			if t := strings.TrimSpace(m.Text()); t != "" {
+				text = append(text, t)
 			}
 		}
 		out = nil
@@ -923,6 +950,11 @@ type toolCtx struct {
 	// st is the answer's state (generated images are added to it).
 	st         *turnState
 	imageCalls int
+	// path is the conversation the answer is on (code runs see its files).
+	path     []*store.ChatMessage
+	codeRuns int
+	// analyzeText: code comes from Python blocks (Analyze, no tools).
+	analyzeText bool
 	// readWeb is set once web content entered the answer. Memories can't
 	// be changed after that, so a page can't plant instructions that
 	// persist into later chats.
@@ -938,7 +970,7 @@ func (t *toolCtx) run(ctx context.Context, u llm.ContentBlock) llm.ContentBlock 
 	known := false
 	switch u.ToolName {
 	case skills.ToolUse, skills.ToolRead, skills.ToolScript, ToolWebSearch, ToolWebFetch, ToolMemorySave, ToolMemoryDelete, ToolProjectSearch,
-		ToolCreateArtifact, ToolUpdateArtifact, ToolGenerateImage:
+		ToolCreateArtifact, ToolUpdateArtifact, ToolGenerateImage, ToolRunCode:
 		known = true
 	default:
 		if IsMCP(u.ToolName) {
@@ -957,6 +989,8 @@ func (t *toolCtx) runTool(ctx context.Context, u llm.ContentBlock) llm.ContentBl
 		return t.artifactTool(ctx, u)
 	case ToolGenerateImage:
 		return t.imageTool(ctx, u)
+	case ToolRunCode:
+		return t.codeTool(ctx, u)
 	}
 	if IsMCP(u.ToolName) {
 		return t.mcp(ctx, u)

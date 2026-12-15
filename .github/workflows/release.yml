@@ -125,6 +125,7 @@ jobs:
           - {name: server, context: ., file: Dockerfile, target: server}
           - {name: server-minimal, context: ., file: Dockerfile, target: server-minimal}
           - {name: sandbox, context: sandbox, file: sandbox/Dockerfile, target: ""}
+          - {name: sandbox-analysis, context: sandbox/analysis, file: sandbox/analysis/Dockerfile, target: ""}
           - {name: langchain-bridge, context: bridges/langchain, file: bridges/langchain/Dockerfile, target: ""}
     env:
       IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.name }}
@@ -212,7 +213,7 @@ jobs:
           {
             echo "## Images"
             echo
-            for n in server server-minimal sandbox langchain-bridge; do
+            for n in server server-minimal sandbox sandbox-analysis langchain-bridge; do
               echo "- \`ghcr.io/$repo/$n:${TAG#v}\`"
             done
             echo

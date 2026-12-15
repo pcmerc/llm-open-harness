@@ -858,3 +858,10 @@ pre.snippet { margin-top: 12px; }
 .gen-image figcaption { margin-top: 4px; }
 .gen-image figcaption a { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .gen-image figcaption a:hover { text-decoration: underline; }
+.code-run { margin: 6px 0; }
+.code-run > summary { cursor: pointer; list-style: none; }
+.code-run > summary::-webkit-details-marker { display: none; }
+.code-run-src, .code-run-out { margin: 6px 0; padding: 10px 12px; max-height: 360px; overflow: auto; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--panel-2); font-size: 12.5px; white-space: pre; }
+.code-run-out { white-space: pre-wrap; }
+.gen-files { margin-top: 8px; }
