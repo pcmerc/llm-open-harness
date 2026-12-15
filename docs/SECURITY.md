@@ -789,6 +789,37 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   or logged; users see generic messages and the log gets the HTTP status.
   `chat.image.generate` audits each request without the prompt.
 
+### Code execution in Chat
+* Off until `chat.code.enabled`, and refused unless `sandbox.mode` is
+  docker, kubernetes or firecracker (`local`, which has no isolation, only
+  with `chat.code.allow_unsandboxed`, for development). The server doesn't
+  start when the code sandbox can't be set up, so it never runs less isolated
+  than configured; with Kubernetes, the sandbox namespace needs a
+  default-deny egress NetworkPolicy.
+* Runs never get a network, whatever `sandbox.network` says, and get the
+  sandbox's read-only root, dropped capabilities, non-root user and limits.
+  The code is written to a file in the workspace; the command line is a
+  fixed string, so code is never parsed by a shell on the host.
+* Each run gets a fresh workspace under `sandbox.workspace_root/.code-runs`
+  holding only the answering user's chat's files (attachments on the
+  answer's branch and files earlier runs saved), within
+  `max_workspace_bytes`. It is deleted after the run; workspaces left by a
+  server that stopped mid-run are deleted at the next start.
+* Files a run leaves are found with a walk that doesn't follow links, read
+  through an `os.Root` confined to the workspace (a file swapped for a link
+  after the walk is refused), capped in depth, number and size, and stored as
+  sealed attachments of the answer. Only files whose bytes are PNG, JPEG or
+  WebP are served as pictures; everything else downloads as
+  `application/octet-stream` with `nosniff` and a sandbox CSP. Hidden files
+  and folders are never kept.
+* Output given to the model is capped and goes through the sensitive-data
+  guard like any model input. With `approval: always` the chat's owner
+  approves each run's code first. Sandbox errors are logged, not shown.
+  `chat.code.run` audits each run without its code, output or files.
+* The `sandbox-analysis` image installs its Python packages from a lock file
+  with hashes and binary wheels only, runs as a non-root user and is scanned
+  in CI and at release.
+
 ### Git repositories
 * Off by default, and refused at start-up without `encryption.key_env`:
   each user's access and refresh tokens are sealed per row and column, never

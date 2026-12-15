@@ -50,6 +50,7 @@ function append(n, children) {
 const ICONS = {
   plus: "M12 5v14M5 12h14",
   image: "M4 5h16v14H4zM9 9.5a1.5 1.5 0 1 0 0 .01M20 15l-5-5-9 9",
+  chart: "M4 20h16M7 16v-5M12 16V7M17 16v-8",
   search: "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM21 21l-5-5",
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   book: "M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7",

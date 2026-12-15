@@ -411,6 +411,23 @@ chat:
     pdf_font: ""              # optional TrueType font (.ttf/.ttc, at most 30 MB) embedded in PDFs for characters
                               # Helvetica/Courier lack, e.g. /usr/share/fonts/noto/NotoSans-Regular.ttf
     converters: 4             # Word/Excel/PowerPoint/PDF conversions at once (1-64)
+  code:                       # Python in the sandbox: a run_code tool and the Analyze button (off by default)
+    enabled: false            # needs sandbox.mode docker, kubernetes or firecracker; runs never get a network
+    image: ""                 # docker/kubernetes; "" = sandbox.image. Try ghcr.io/pcmerc/llm-open-harness/sandbox-analysis:VERSION
+    rootfs: ""                # firecracker; "" = sandbox.firecracker.rootfs (needs python3)
+    memory: ""                # e.g. 1g; "" = sandbox.memory
+    timeout: 60s              # per run (at most 10m and chat.run_timeout)
+    max_runs: 8               # run_code calls per answer
+    max_rounds: 3             # Analyze runs per answer for models without tool calling
+    max_output_bytes: 32768   # printed output given to the model and shown
+    max_code_bytes: 65536
+    max_file_bytes: 20971520  # largest file a run saves that is kept
+    max_files: 20             # new or changed files kept per run
+    max_workspace_bytes: 104857600   # chat files copied into a run, newest first
+    max_concurrent: 4         # runs at once on this server
+    approval: never           # never | always (the chat's owner approves each run)
+    allowed_roles: []         # empty = every role that can write messages
+    allow_unsandboxed: false  # allow sandbox.mode local (no isolation): development only
   projects:
     max_projects: 100
     max_files: 20

@@ -381,6 +381,7 @@ type chatMessageInput struct {
 	Effort      string   `json:"effort"`
 	WebSearch   bool     `json:"web_search"`
 	imageInput
+	codeInput
 	// AllowSensitive sends text the sensitive-data policy warns about,
 	// after the user was asked.
 	AllowSensitive bool `json:"allow_sensitive"`
@@ -421,6 +422,10 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if code, msg := s.checkImage(in.imageInput, user.Role, model, in.Text, len(in.Attachments)); code != 0 {
+		writeErr(w, code, msg)
+		return
+	}
+	if code, msg := s.checkCode(in.codeInput, in.imageInput, user.Role); code != 0 {
 		writeErr(w, code, msg)
 		return
 	}
@@ -488,7 +493,7 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, in.imageInput, true, masked)
+	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, in.imageInput, in.Analyze, true, masked)
 }
 
 // searchName is the web search service's name, "" when search is off.
@@ -534,6 +539,7 @@ type regenerateInput struct {
 	Effort    string `json:"effort"`
 	WebSearch bool   `json:"web_search"`
 	imageInput
+	codeInput
 }
 
 // regenerateChat writes another answer to a user message, as a sibling of
@@ -565,6 +571,10 @@ func (s *Server) regenerateChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, msg)
 		return
 	}
+	if code, msg := s.checkCode(in.codeInput, in.imageInput, principal(r).User.Role); code != 0 {
+		writeErr(w, code, msg)
+		return
+	}
 	if model.Alias != c.Model {
 		c.Model = model.Alias
 		if err := s.Store.UpdateChat(r.Context(), c); err != nil {
@@ -572,13 +582,13 @@ func (s *Server) regenerateChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, in.imageInput, false, nil)
+	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, in.imageInput, in.Analyze, false, nil)
 }
 
 // streamAnswer writes the answer as server-sent events. Generation goes on
 // if the client goes away; the answer is saved as it streams, and another
 // page can load it with GET /v1/chats/{id}.
-func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.Chat, parent *store.ChatMessage, model registry.Model, effort string, search bool, img imageInput, sendUser bool, masked []guard.Summary) {
+func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.Chat, parent *store.ChatMessage, model registry.Model, effort string, search bool, img imageInput, analyze bool, sendUser bool, masked []guard.Summary) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, 500, "streaming unsupported")
@@ -635,7 +645,7 @@ func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.C
 		s.runs.Done()
 	}()
 	_, err := s.Chat.Answer(ctx, chat.Request{Chat: c, User: principal(r).User, Parent: parent, Model: model, Effort: effort,
-		Search: search && s.Chat.Search != nil, Image: img.Image, ImageSize: img.ImageSize, ImageCount: img.ImageCount}, emit)
+		Search: search && s.Chat.Search != nil, Image: img.Image, ImageSize: img.ImageSize, ImageCount: img.ImageCount, Analyze: analyze}, emit)
 	switch {
 	case errors.Is(err, store.ErrChatBusy):
 		emit("error", map[string]string{"error": "an answer is still being written"})
@@ -1089,6 +1099,7 @@ func (s *Server) getChatSettings(w http.ResponseWriter, r *http.Request) {
 		"document_types":    docs.Extensions(),
 		"web_search":        searchName(s.Chat),
 		"images":            s.imageSettings(principal(r).User.Role),
+		"code":              s.codeSettings(principal(r).User.Role),
 		"project_limits":    map[string]any{"max_files": c.Projects.MaxFiles, "max_total_bytes": c.Projects.MaxTotalBytes},
 	})
 }

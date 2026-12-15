@@ -43,7 +43,7 @@ function greeting() {
 // ---------- composer ----------
 
 // composer builds the message box with attachments and the model picker.
-// opts: {models, settings, model, effort, search, image, onSend({text, attachments, model, effort, web_search, image, image_size, image_count}), onSearch, onStop, placeholder, extra}
+// opts: {models, settings, model, effort, search, image, analyze, onSend({text, attachments, model, effort, web_search, image, image_size, image_count, analyze}), onSearch, onStop, placeholder, extra}
 function composer(opts) {
   const { models, settings } = opts;
   let model = models.find((m) => m.alias === opts.model) || models[0];
@@ -94,9 +94,20 @@ function composer(opts) {
   if (countSel && opts.imageCount) countSel.value = String(opts.imageCount);
   const imageBtn = img ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: () => {
     imageMode = !imageMode;
+    if (imageMode) analyzeMode = false;
     refreshTools();
     input.focus();
   } }, icon("image"), el("span", { text: "Image" })) : null;
+
+  // Analyze: the model runs Python on the chat's files in the sandbox.
+  const code = settings.code && settings.code.enabled ? settings.code : null;
+  let analyzeMode = !!(code && opts.analyze);
+  const analyzeBtn = code ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: () => {
+    analyzeMode = !analyzeMode;
+    if (analyzeMode) imageMode = false;
+    refreshTools();
+    input.focus();
+  } }, icon("chart"), el("span", { text: "Analyze" })) : null;
 
   const refreshTools = () => {
     const a = accept();
@@ -112,6 +123,11 @@ function composer(opts) {
       input.placeholder = imageMode ? "Describe the image to make" : opts.placeholder || "Message";
       input.maxLength = imageMode ? img.max_chars : settings.max_message_chars || 100000;
       if (searchBtn) searchBtn.hidden = imageMode;
+    }
+    if (analyzeBtn) {
+      analyzeBtn.setAttribute("aria-pressed", String(analyzeMode));
+      analyzeBtn.title = "Analyze: the model runs Python on this chat's files (in a sandbox with no network) to calculate and make charts and files"
+        + (code.approval === "always" ? ". You approve each run." : "");
     }
     attachBtn.disabled = !a.length || busy || imageMode;
     attachBtn.title = !seesImages() ? "Attach documents (this model can't see images)"
@@ -186,6 +202,8 @@ function composer(opts) {
       if (atts.length) { toast("The image model takes text only: remove the files", "error"); return false; }
       if (!text.trim()) return false;
       Object.assign(msg, { web_search: false, image: true, image_size: sizeSel ? sizeSel.value : "", image_count: countSel ? Number(countSel.value) : 0 });
+    } else if (analyzeMode) {
+      msg.analyze = true;
     }
     const ok = await opts.onSend(msg);
     budget.refresh();
@@ -203,7 +221,7 @@ function composer(opts) {
   budget.node,
   el("div", { class: "composer-box" }, attRow, input,
     el("div", { class: "composer-bar" },
-      el("div", { class: "composer-tools" }, attachBtn, fileInput, mic.node, searchBtn, imageBtn, sizeSel, countSel, modelSel, effortSel, opts.extra || null),
+      el("div", { class: "composer-tools" }, attachBtn, fileInput, mic.node, searchBtn, analyzeBtn, imageBtn, sizeSel, countSel, modelSel, effortSel, opts.extra || null),
       el("div", { class: "composer-tools" }, stopBtn, sendBtn))));
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); }
@@ -229,6 +247,7 @@ function composer(opts) {
     local: () => !!(model && model.local),
     search: () => search,
     image: () => imageMode,
+    analyze: () => analyzeMode,
     // The size and number of pictures picked next to the Image button.
     imageOpts: () => ({ image_size: sizeSel ? sizeSel.value : "", image_count: countSel ? Number(countSel.value) : 0 }),
   };
@@ -436,6 +455,8 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     image: !!(pending && pending.chatId === id && pending.body.image),
     imageSize: pending && pending.chatId === id ? pending.body.image_size : "",
     imageCount: pending && pending.chatId === id ? pending.body.image_count : 0,
+    // So does Analyze.
+    analyze: !!(pending && pending.chatId === id && pending.body.analyze),
     search: state.prefs.chat && state.prefs.chat.search,
     onModel: (m) => { setPref("chat", { ...(state.prefs.chat || {}), model: m }); if (ctxBtn) ctxBtn.refresh(); },
     onSearch: (on) => setPref("chat", { ...(state.prefs.chat || {}), search: on }),
@@ -512,16 +533,24 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     return el("a", { href, class: "att-chip", title: `Download ${a.name}` }, icon("file"), el("span", { class: "att-name", text: a.name }), el("span", { class: "muted sm", text: meta }));
   })) : null;
 
-  // Pictures the image model made for an answer, each with a download link.
-  const generatedOf = (m) => m.attachments.length ? el("div", { class: "gen-images" }, m.attachments.map((a) => {
-    const href = `/v1/chat/attachments/${seg(a.id)}`;
-    return el("figure", { class: "gen-image" },
-      el("a", { href, target: "_blank", rel: "noopener", title: "Open full size" }, el("img", { src: href, alt: imageAlt(m), loading: "lazy" })),
-      el("figcaption", {}, el("a", { href, download: a.name, class: "muted sm" }, icon("download"), el("span", { text: `${a.name} · ${fmtSize(a.size)}` }))));
-  })) : null;
-  const imageAlt = (m) => {
+  // Files an answer made: pictures (from the image model or code runs)
+  // shown with a download link, and other files as download chips.
+  const generatedOf = (m) => {
+    if (!m.attachments.length) return null;
+    const pics = m.attachments.filter((a) => IMAGE_TYPES.includes(a.media_type));
+    const files = m.attachments.filter((a) => !IMAGE_TYPES.includes(a.media_type));
+    return el("div", {}, pics.length ? el("div", { class: "gen-images" }, pics.map((a) => {
+      const href = `/v1/chat/attachments/${seg(a.id)}`;
+      return el("figure", { class: "gen-image" },
+        el("a", { href, target: "_blank", rel: "noopener", title: "Open full size" }, el("img", { src: href, alt: imageAlt(m, a), loading: "lazy" })),
+        el("figcaption", {}, el("a", { href, download: a.name, class: "muted sm" }, icon("download"), el("span", { text: `${a.name} · ${fmtSize(a.size)}` }))));
+    })) : null, files.length ? el("div", { class: "msg-atts gen-files" }, files.map((a) =>
+      el("a", { href: `/v1/chat/attachments/${seg(a.id)}`, download: a.name, class: "att-chip", title: `Download ${a.name}` },
+        icon("download"), el("span", { class: "att-name", text: a.name }), el("span", { class: "muted sm", text: fmtSize(a.size) })))) : null);
+  };
+  const imageAlt = (m, a) => {
     const p = m.parts.find((x) => x.type === "tool" && x.name === "generate_image" && x.content);
-    return p ? `Generated image: ${p.content}` : "Generated image";
+    return p ? `Generated image: ${p.content}` : a.name;
   };
 
   const toolNode = (p, m, isLast) => {
@@ -535,7 +564,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     if (p.name === "web_fetch") {
       if (p.status === "blocked") {
         const allow = isLast && !streaming && !chat.running && canWrite() ? el("button", { type: "button", class: "btn sm primary", onclick: () => {
-          send(`${base}/messages`, { text: `You may read this page: ${p.url}`, parent_id: m.id, model: box.model(), web_search: box.search() });
+          send(`${base}/messages`, { text: `You may read this page: ${p.url}`, parent_id: m.id, model: box.model(), web_search: box.search(), analyze: box.analyze() });
         } }, icon("check"), el("span", { text: "Allow and continue" })) : null;
         return el("div", { class: "tool-card blocked" }, icon("globe"),
           el("div", { class: "tool-body" }, el("div", {}, "Wants to read ", extLink(p.url, hostOf(p.url))),
@@ -581,38 +610,58 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
       return el("div", { class: `tool-line ${p.status}` }, icon("wand"), el("span", { text: `${label} ` }), el("code", { text: p.content || "" }),
         p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
     }
+    if (p.name === "run_code") return codeNode(p);
     if (p.name.startsWith("mcp__")) return mcpNode(p);
     return el("div", { class: `tool-line ${p.status}` }, icon("plug"), el("span", { text: p.name }));
   };
 
   // A tool from an MCP server the administrator offers in Chat. A call that
   // needs approval waits here until the chat's owner approves or denies it.
+  // Approve and Deny for a tool call waiting for the chat's owner.
+  const approvalActions = (p) => {
+    const decide = async (approve, btns) => {
+      btns.forEach((b) => { b.disabled = true; });
+      try {
+        await api("POST", `${base}/approvals/${encodeURIComponent(p.approval_id)}`, { approve });
+        p.status = approve ? "running" : "error";
+        if (!approve) p.detail = "The user denied this tool call.";
+        delete p.approval_id;
+        draw();
+      } catch (e) {
+        btns.forEach((b) => { b.disabled = false; });
+        toast(errorText(e), "error");
+      }
+    };
+    if (!canWrite() || !p.approval_id) return el("p", { class: "muted sm", text: "Waiting for the chat's owner to approve it." });
+    const yes = el("button", { type: "button", class: "btn sm primary" }, icon("check"), el("span", { text: "Approve" }));
+    const no = el("button", { type: "button", class: "btn sm" }, icon("x"), el("span", { text: "Deny" }));
+    yes.onclick = () => decide(true, [yes, no]);
+    no.onclick = () => decide(false, [yes, no]);
+    return el("div", { class: "tool-actions" }, yes, no);
+  };
+
+  // A Python run: the code and what it printed, folded away once it ran.
+  const codeNode = (p) => {
+    const codeBlock = el("pre", { class: "code-run-src" }, el("code", { text: p.code || "" }));
+    if (p.status === "approval") {
+      return el("div", { class: "tool-card approval" }, icon("chart"),
+        el("div", { class: "tool-body" }, el("div", {}, "Wants to run Python"), codeBlock,
+          el("div", { class: "muted sm", text: "It runs in a sandbox with no network, on a copy of this chat's files. Files it saves are added to the chat." })),
+        approvalActions(p));
+    }
+    const label = p.status === "running" ? "Running Python…" : p.status === "error" ? "Python run failed" : "Ran Python";
+    return el("details", { class: `code-run ${p.status}` },
+      el("summary", { class: `tool-line ${p.status}` }, icon("chart"), el("span", { text: label }),
+        p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null),
+      codeBlock, p.output ? el("pre", { class: "code-run-out", "aria-label": "Output" }, el("code", { text: p.output })) : null);
+  };
+
   const mcpNode = (p) => {
     const [server, ...rest] = p.name.slice(5).split("__");
     const tool = rest.join("__") || server;
     const args = p.content ? el("code", { class: "tool-args", text: p.content }) : null;
     if (p.status === "approval") {
-      const decide = async (approve, btns) => {
-        btns.forEach((b) => { b.disabled = true; });
-        try {
-          await api("POST", `${base}/approvals/${encodeURIComponent(p.approval_id)}`, { approve });
-          p.status = approve ? "running" : "error";
-          if (!approve) p.detail = "The user denied this tool call.";
-          delete p.approval_id;
-          draw();
-        } catch (e) {
-          btns.forEach((b) => { b.disabled = false; });
-          toast(errorText(e), "error");
-        }
-      };
-      let actions = el("p", { class: "muted sm", text: "Waiting for the chat's owner to approve it." });
-      if (canWrite() && p.approval_id) {
-        const yes = el("button", { type: "button", class: "btn sm primary" }, icon("check"), el("span", { text: "Approve" }));
-        const no = el("button", { type: "button", class: "btn sm" }, icon("x"), el("span", { text: "Deny" }));
-        yes.onclick = () => decide(true, [yes, no]);
-        no.onclick = () => decide(false, [yes, no]);
-        actions = el("div", { class: "tool-actions" }, yes, no);
-      }
+      const actions = approvalActions(p);
       return el("div", { class: "tool-card approval" }, icon("plug"),
         el("div", { class: "tool-body" },
           el("div", {}, "Wants to use ", el("strong", { text: tool }), el("span", { class: "muted", text: ` from ${server}` })), args,
@@ -632,7 +681,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
         const ta = el("textarea", { class: "edit-input", value: text, rows: Math.min(12, text.split("\n").length + 1), "aria-label": "Edit message" });
         const save = form({ class: "edit-form" }, async () => {
           if (!ta.value.trim()) return;
-          await send(`${base}/messages`, { text: ta.value, parent_id: m.parent_id, model: box.model(), web_search: box.search() });
+          await send(`${base}/messages`, { text: ta.value, parent_id: m.parent_id, model: box.model(), web_search: box.search(), analyze: box.analyze() });
         }, ta, m.attachments.length ? el("p", { class: "hint", text: "Attached files aren't sent again with the edited message." }) : null,
         el("div", { class: "actions" },
           el("button", { type: "button", class: "btn ghost sm", text: "Cancel", onclick: () => draw() }),
@@ -678,7 +727,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
         text ? speakButton(() => text, { model: () => m.model || box.model(), local: () => modelLocal(m.model) }) : null,
         canWrite() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Regenerate", "aria-label": "Regenerate answer", onclick: () => {
           // An answer the Image button made is made again by the image model.
-          send(`${base}/regenerate`, imageAnswer ? { message_id: m.parent_id, model: box.model(), image: true, ...box.imageOpts() } : { message_id: m.parent_id, model: box.model(), web_search: box.search() });
+          send(`${base}/regenerate`, imageAnswer ? { message_id: m.parent_id, model: box.model(), image: true, ...box.imageOpts() } : { message_id: m.parent_id, model: box.model(), web_search: box.search(), analyze: box.analyze() });
         } }, icon("refresh")) : null,
         el("span", { class: "msg-meta", text: [m.model, m.output_tokens ? `${m.input_tokens + m.output_tokens} tokens` : ""].filter(Boolean).join(" · ") })));
   };
@@ -695,7 +744,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     const last = path[path.length - 1];
     if (last && last.role === "user" && !streaming && !chat.running && canWrite()) {
       items.push(el("div", { class: "msg assistant" }, el("p", { class: "muted", text: "This message has no answer yet." }),
-        el("button", { type: "button", class: "btn sm", onclick: () => send(`${base}/regenerate`, { message_id: last.id, model: box.model(), web_search: box.search() }) }, icon("refresh"), el("span", { text: "Answer it" }))));
+        el("button", { type: "button", class: "btn sm", onclick: () => send(`${base}/regenerate`, { message_id: last.id, model: box.model(), web_search: box.search(), analyze: box.analyze() }) }, icon("refresh"), el("span", { text: "Answer it" }))));
     }
     if (!path.length) items.push(emptyState("chat", "Start the conversation", "Send a message below."));
     list.replaceChildren(...items);

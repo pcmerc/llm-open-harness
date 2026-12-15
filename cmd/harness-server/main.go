@@ -261,6 +261,14 @@ func run(cfgPath string, args []string) error {
 		Cfg: cfg, Store: st, Tokens: tokens, OIDC: oidc, Runner: runner, Models: models,
 		Limiter: limiter,
 	}
+	if cfg.Chat.Code.Enabled && !cfg.Chat.Disabled {
+		// Code execution that was asked for but can't be isolated stops the
+		// server, so it is never quietly less safe than configured.
+		if srv.CodeExec, err = sandbox.New(ctx, cfg.CodeSandbox()); err != nil {
+			return fmt.Errorf("chat.code: %w", err)
+		}
+		slog.Info("code execution in Chat enabled", "sandbox", srv.CodeExec.Name())
+	}
 	if p := cfg.Chat.Artifacts.PDFFont; p != "" {
 		// A font that can't be used stops the server, so the problem is seen.
 		if srv.PDFFont, err = office.LoadFont(p); err != nil {

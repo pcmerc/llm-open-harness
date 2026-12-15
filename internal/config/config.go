@@ -258,6 +258,7 @@ type Chat struct {
 	Projects           ChatProjects    `yaml:"projects"`
 	Vision             ChatVision      `yaml:"vision"`
 	Artifacts          ChatArtifacts   `yaml:"artifacts"`
+	Code               ChatCode        `yaml:"code"`
 }
 
 // ChatArtifacts are documents, code and diagrams kept beside a chat with
@@ -925,6 +926,7 @@ func (c *Config) applyDefaults() {
 	c.defaultStreams()
 	c.defaultVoice()
 	c.defaultImages()
+	c.defaultCode()
 	if c.Usage.Currency == "" {
 		c.Usage.Currency = "USD"
 	}
@@ -1172,6 +1174,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateImages(); err != nil {
+		return err
+	}
+	if err := c.validateCode(); err != nil {
 		return err
 	}
 	if err := c.validateEmbeddings(); err != nil {

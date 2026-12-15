@@ -29,6 +29,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/office"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
+	"github.com/pcmerc/llm-open-harness/internal/sandbox"
 	"github.com/pcmerc/llm-open-harness/internal/schedule"
 	"github.com/pcmerc/llm-open-harness/internal/semantic"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
@@ -48,6 +49,9 @@ type Server struct {
 	Mailer mail.Sender
 	// Chat writes Chat answers; built from Cfg when nil.
 	Chat *chat.Runner
+	// CodeExec is the sandbox code runs in Chat use (chat.code): the
+	// configured sandbox with the code image and no network. nil: off.
+	CodeExec sandbox.Executor
 	// Semantic ranks by meaning (embeddings); built from Models when nil.
 	Semantic *semantic.Service
 	// PDFFont is embedded in PDF downloads for text the built-in fonts
@@ -127,6 +131,7 @@ func (s *Server) Handler() http.Handler {
 	s.setupBudgets()
 	s.setupVoice()
 	s.setupImages()
+	s.setupCode()
 	if s.Cfg.Git.Enabled && s.Runner.Repo == nil {
 		s.Runner.Repo = s.prepareRepo
 	}

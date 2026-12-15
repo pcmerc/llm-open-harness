@@ -81,6 +81,9 @@ type Part struct {
 	ArtifactID string `json:"artifact_id,omitempty"`
 	Version    int    `json:"version,omitempty"`
 	Kind       string `json:"kind,omitempty"`
+	// Code and Output (run_code): the code run, and what it printed.
+	Code   string `json:"code,omitempty"`
+	Output string `json:"output,omitempty"`
 }
 
 // AttachmentInfo describes an attached file without its bytes.
@@ -200,6 +203,7 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		Script  string `json:"script"`
 		Title   string `json:"title"`
 		Prompt  string `json:"prompt"`
+		Code    string `json:"code"`
 	}
 	_ = json.Unmarshal(b.ToolInput, &in)
 	switch b.ToolName {
@@ -221,6 +225,8 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		p.Content, p.ArtifactID = firstLine(in.Title, maxArtifactTitle), in.ID
 	case ToolGenerateImage:
 		p.Content = firstLine(strings.Join(strings.Fields(in.Prompt), " "), 300)
+	case ToolRunCode:
+		p.Code = capText(in.Code, maxPartCode)
 	default:
 		if IsMCP(b.ToolName) {
 			// The arguments, so the user knows what they approve.
@@ -229,6 +235,17 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 	}
 	r, ok := results[b.ToolUseID]
 	if !ok {
+		return p
+	}
+	if b.ToolName == ToolRunCode {
+		// The first line is the exit code; the rest is what the code printed.
+		head, rest, _ := strings.Cut(r.ToolOutput, "\n")
+		// The note about saved files is for the model; people see "Saved:".
+		rest = strings.Replace(rest, savedPrefix, "Saved: ", 1)
+		p.Status, p.Detail, p.Output = "done", firstLine(head, 200), capText(rest, maxPartOutput)
+		if r.IsError {
+			p.Status = "error"
+		}
 		return p
 	}
 	switch {
@@ -259,6 +276,23 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		}
 	}
 	return p
+}
+
+// Caps on what a run_code part shows.
+const (
+	maxPartCode   = 64 << 10
+	maxPartOutput = 32 << 10
+)
+
+// capText cuts s to at most n bytes, on a character boundary.
+func capText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && (s[n]&0xC0) == 0x80 {
+		n--
+	}
+	return s[:n] + "\n…"
 }
 
 func firstLine(s string, max int) string {
