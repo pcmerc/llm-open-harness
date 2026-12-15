@@ -50,7 +50,32 @@ func (m Model) Effort(picked string) string {
 	return m.DefaultEffort
 }
 
+// Embedding is the configured embedding model (embeddings.provider).
+type Embedding struct {
+	config.Embeddings
+	Embedder llm.Embedder
+	// Local: the provider runs on your own hardware or network.
+	Local bool
+	// Key identifies the vectors this model makes: vectors stored under
+	// another key are stale and indexed again.
+	Key string
+}
+
+// AllowedFor reports whether role's content may be embedded.
+func (e *Embedding) AllowedFor(role string) bool {
+	return e != nil && (len(e.AllowedRoles) == 0 || slices.Contains(e.AllowedRoles, role))
+}
+
+// Reads reports whether text that was only sent to a model with locality
+// contentLocal may go to the embedding model: a cloud embedding model
+// reads local content only with cloud_for_local.
+func (e *Embedding) Reads(contentLocal bool) bool {
+	return e != nil && (!contentLocal || e.Local || e.CloudForLocal)
+}
+
 type Registry struct {
+	// embedding is nil when embeddings are off.
+	embedding *Embedding
 	providers map[string]llm.Provider
 	models    map[string]Model
 	order     []string
@@ -89,8 +114,58 @@ func Build(ctx context.Context, cfg *config.Config) (*Registry, error) {
 		r.models[mc.Alias] = Model{ModelConfig: mc, Provider: r.providers[mc.Provider], Cache: cache, Media: media, Local: local[mc.Provider]}
 		r.order = append(r.order, mc.Alias)
 	}
+	if cfg.Embeddings.On() {
+		e, err := buildEmbedding(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		r.embedding = e
+	}
 	return r, nil
 }
+
+func buildEmbedding(ctx context.Context, cfg *config.Config) (*Embedding, error) {
+	ec := cfg.Embeddings
+	var pc config.ProviderConfig
+	for _, p := range cfg.Providers {
+		if p.Name == ec.Provider {
+			pc = p
+		}
+	}
+	pc.Timeout = ec.Timeout
+	var emb llm.Embedder
+	if pc.Type == "vertex" {
+		e, err := vertex.NewEmbedder(ctx, pc.Name, pc.Project, pc.Location, &http.Client{Timeout: ec.Timeout})
+		if err != nil {
+			return nil, err
+		}
+		emb = e
+	} else {
+		p, err := buildProvider(ctx, pc)
+		if err != nil {
+			return nil, err
+		}
+		e, ok := p.(llm.Embedder)
+		if !ok {
+			return nil, fmt.Errorf("embeddings: provider %s (%s) has no embeddings API", pc.Name, pc.Type)
+		}
+		emb = e
+	}
+	emb = meteredEmbedder{Embedder: llm.EmbedWithRetry(emb, llm.RetryPolicy{MaxAttempts: pc.MaxRetries, BaseDelay: 500 * time.Millisecond, MaxDelay: 20 * time.Second}), provider: pc.Name}
+	key := fmt.Sprintf("%s|%s|%s|%d|%s|%s", pc.Type, pc.URL(), ec.Model, ec.Dimensions, ec.QueryPrefix, ec.DocumentPrefix)
+	if !pc.IsLocal() && ec.CloudForLocal {
+		// Turning cloud_for_local on or off changes what may be indexed:
+		// vectors made under the other setting are stale.
+		key += "|cloud_for_local"
+	}
+	return &Embedding{Embeddings: ec, Embedder: emb, Local: pc.IsLocal(), Key: key}, nil
+}
+
+// Embedding returns the embedding model, or nil when embeddings are off.
+func (r *Registry) Embedding() *Embedding { return r.embedding }
+
+// SetEmbedding replaces the embedding model (tests).
+func (r *Registry) SetEmbedding(e *Embedding) { r.embedding = e }
 
 // New builds a registry from pre-constructed providers (tests, embedding).
 func New(models []Model) *Registry {

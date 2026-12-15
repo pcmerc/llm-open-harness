@@ -37,7 +37,7 @@ const (
 
 func (s *Server) newChatRunner() *chat.Runner {
 	c := s.Cfg.Chat
-	r := &chat.Runner{Store: s.Store, Cfg: c, Budget: s.Cfg.RateLimit.TokensPerDay,
+	r := &chat.Runner{Store: s.Store, Cfg: c, Budget: s.Cfg.RateLimit.TokensPerDay, Semantic: s.Semantic,
 		Audit: func(ctx context.Context, actor, action, target string, detail any) {
 			if err := s.Store.Audit(ctx, actor, action, target, "", detail); err != nil {
 				slog.Error("audit write failed", "action", action, "err", err)
@@ -976,6 +976,9 @@ func (s *Server) uploadChatProjectFile(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.CreateChatProjectFile(r.Context(), f); err != nil {
 		s.internal(w, r, err)
 		return
+	}
+	if u := principal(r).User; u.ID == f.UserID {
+		s.Semantic.IndexSoon(u, store.EmbedChatProjectFile, f.ID)
 	}
 	f.Content = ""
 	writeJSON(w, 201, f)

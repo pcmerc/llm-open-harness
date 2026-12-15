@@ -67,7 +67,7 @@ Keys & admin:
   harness users | harness user-add EMAIL ROLE | harness user-set ID [-role R] [-disabled true|false]
   harness user-delete ID | harness user-restore ID   disable now, delete after the grace period / undo
   harness audit
-  harness usage [-from DAY] [-to DAY] [-by user|model|day|source] [-source chat|code] [-user ID] [-model ALIAS] [-csv]
+  harness usage [-from DAY] [-to DAY] [-by user|model|day|source] [-source chat|code|search] [-user ID] [-model ALIAS] [-csv]
 
 Your data:
   harness export [FILE.zip]                      download everything you own (never overwrites)

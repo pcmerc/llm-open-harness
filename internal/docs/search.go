@@ -2,6 +2,7 @@ package docs
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -101,9 +102,28 @@ func cutAt(s string, n int) int {
 // Search ranks passages against a question (BM25 over words), best first,
 // keeping those that share at least one meaningful word with it.
 func Search(passages []Passage, question string, limit int) []Passage {
+	scores := bm25(passages, question)
+	var out []Passage
+	for i, sc := range scores {
+		if sc > 0 {
+			p := passages[i]
+			p.Score = math.Round(sc*100) / 100
+			out = append(out, p)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+// bm25 scores each passage against the question; 0 = no shared word.
+func bm25(passages []Passage, question string) []float64 {
+	scores := make([]float64, len(passages))
 	q := uniq(Tokenize(question))
 	if len(q) == 0 || len(passages) == 0 {
-		return nil
+		return scores
 	}
 	type doc struct {
 		tf  map[string]int
@@ -132,7 +152,6 @@ func Search(passages []Passage, question string, limit int) []Passage {
 	}
 	const k1, b = 1.2, 0.75
 	n := float64(len(passages))
-	var out []Passage
 	for i, d := range docs {
 		score := 0.0
 		for _, t := range q {
@@ -143,9 +162,54 @@ func Search(passages []Passage, question string, limit int) []Passage {
 			idf := math.Log(1 + (n-float64(df[t])+0.5)/(float64(df[t])+0.5))
 			score += idf * f * (k1 + 1) / (f + k1*(1-b+b*float64(d.len)/avg))
 		}
-		if score > 0 {
+		scores[i] = score
+	}
+	return scores
+}
+
+// RRFK is the reciprocal rank fusion constant: a result's fused score is
+// the sum of 1/(RRFK+rank) over the rankings it appears in.
+const RRFK = 60
+
+// Hybrid ranks passages by words and by meaning together, best first.
+// similarity holds each passage's cosine similarity to the question; a
+// passage past its end, or whose entry is NaN, wasn't embedded and is
+// ranked by words only. Passages that match neither way are left out.
+// Score is the fused score.
+func Hybrid(passages []Passage, question string, similarity []float32, limit int) []Passage {
+	if !slices.ContainsFunc(similarity, func(f float32) bool { return !math.IsNaN(float64(f)) }) {
+		return Search(passages, question, limit)
+	}
+	words := bm25(passages, question)
+	fused := make([]float64, len(passages))
+	addRanks := func(score func(i int) (float64, bool)) {
+		var idx []int
+		for i := range passages {
+			if _, ok := score(i); ok {
+				idx = append(idx, i)
+			}
+		}
+		sort.SliceStable(idx, func(a, b int) bool {
+			x, _ := score(idx[a])
+			y, _ := score(idx[b])
+			return x > y
+		})
+		for rank, i := range idx {
+			fused[i] += 1 / float64(RRFK+rank+1)
+		}
+	}
+	addRanks(func(i int) (float64, bool) { return words[i], words[i] > 0 })
+	addRanks(func(i int) (float64, bool) {
+		if i >= len(similarity) || math.IsNaN(float64(similarity[i])) {
+			return 0, false
+		}
+		return float64(similarity[i]), true
+	})
+	var out []Passage
+	for i, f := range fused {
+		if f > 0 {
 			p := passages[i]
-			p.Score = math.Round(score*100) / 100
+			p.Score = math.Round(f*1e5) / 1e5
 			out = append(out, p)
 		}
 	}

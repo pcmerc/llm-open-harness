@@ -210,7 +210,14 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		hits = append(hits, ch...)
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].UpdatedAt.After(hits[j].UpdatedAt) })
-	writeJSON(w, 200, map[string]any{"query": q, "hits": hits})
+	// meaning=true adds related: the caller's own items that match by
+	// meaning (embeddings), best first. It is asked for separately because
+	// it sends the query to the embedding model.
+	res := map[string]any{"query": q, "hits": hits, "meaning": s.Semantic.Allowed(p.User)}
+	if r.URL.Query().Get("meaning") == "true" {
+		res["related"] = s.related(r.Context(), p.User, q, chatsOnly, hits)
+	}
+	writeJSON(w, 200, res)
 }
 
 const maxPrefsBytes = 16 << 10

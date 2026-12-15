@@ -12,7 +12,12 @@ import (
 const (
 	UsageChat = "chat"
 	UsageCode = "code"
+	// UsageSearch is embedding tokens: indexing and searching by meaning.
+	UsageSearch = "search"
 )
+
+// UsageEmbeddings is the model name embedding tokens are reported under.
+const UsageEmbeddings = "embeddings"
 
 // UsageEvent is the tokens one model request used.
 type UsageEvent struct {
@@ -25,6 +30,9 @@ type UsageEvent struct {
 	Output     int
 	CacheRead  int
 	CacheWrite int
+	// NoBudget leaves the tokens out of the user's daily budget: embedding
+	// tokens cost far less than model tokens.
+	NoBudget bool
 }
 
 // Used builds the UsageEvent for one model response.
@@ -39,8 +47,10 @@ func (s *Store) RecordUsage(ctx context.Context, e UsageEvent) error {
 	if e.Input <= 0 && e.Output <= 0 {
 		return nil
 	}
-	if err := s.AddUsage(ctx, e.UserID, e.Input+e.Output); err != nil {
-		return err
+	if !e.NoBudget {
+		if err := s.AddUsage(ctx, e.UserID, e.Input+e.Output); err != nil {
+			return err
+		}
 	}
 	day := Day(time.Now())
 	model := e.Model

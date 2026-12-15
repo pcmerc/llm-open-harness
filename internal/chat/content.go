@@ -182,7 +182,7 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		p.Content = firstLine(in.Name+"/"+in.Path, 300)
 	case skills.ToolScript:
 		p.Content = firstLine(in.Name+"/"+in.Script, 300)
-	case ToolWebSearch:
+	case ToolWebSearch, ToolProjectSearch:
 		p.Content = firstLine(strings.Join(strings.Fields(in.Query), " "), 300)
 	case ToolWebFetch:
 		p.URL = in.URL

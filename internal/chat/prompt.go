@@ -18,18 +18,21 @@ const DefaultSystemPrompt = `You are a helpful, knowledgeable assistant talking 
 
 // PromptInput is what the system prompt is built from.
 type PromptInput struct {
-	Base      string // chat.system_prompt, or DefaultSystemPrompt
-	Now       time.Time
-	UserName  string
-	Project   *store.ChatProject
-	Files     []*store.ChatProjectFile
-	Memories  []*store.ChatMemory // nil when memory is off
-	MemoryMax int                 // max characters per memory
-	Fetch     bool                // pages the user links are read (and web_fetch offered to tool models)
-	Hosts     []string            // hosts fetchable without the user giving the URL
-	Tools     bool                // the model can call tools
-	Search    string              // web search service, "" when search is off for this message
-	Skills    string              // the "## Skills" section, "" without skills
+	Base     string // chat.system_prompt, or DefaultSystemPrompt
+	Now      time.Time
+	UserName string
+	Project  *store.ChatProject
+	Files    []*store.ChatProjectFile
+	// FilesExcerpted: the files are too long to give whole; passages that
+	// match each message come with it instead.
+	FilesExcerpted bool
+	Memories       []*store.ChatMemory // nil when memory is off
+	MemoryMax      int                 // max characters per memory
+	Fetch          bool                // pages the user links are read (and web_fetch offered to tool models)
+	Hosts          []string            // hosts fetchable without the user giving the URL
+	Tools          bool                // the model can call tools
+	Search         string              // web search service, "" when search is off for this message
+	Skills         string              // the "## Skills" section, "" without skills
 }
 
 // escapeTag keeps text from closing the tag it is wrapped in.
@@ -110,7 +113,16 @@ func SystemPrompt(in PromptInput) string {
 		if strings.TrimSpace(p.Instructions) != "" {
 			b.WriteString(" Follow the project instructions.\n<project_instructions>\n" + escapeTag(p.Instructions, "project_instructions") + "\n</project_instructions>")
 		}
-		if len(in.Files) > 0 {
+		if len(in.Files) > 0 && in.FilesExcerpted {
+			names := make([]string, len(in.Files))
+			for i, f := range in.Files {
+				names[i] = `"` + attr(f.Name) + `"`
+			}
+			fmt.Fprintf(&b, "\nThe project has %d knowledge files (%s), too long to include whole. Passages from them that match the user's latest message are given with it in <project_excerpts>. Use them when relevant and name the file you use.", len(in.Files), strings.Join(names, ", "))
+			if in.Tools {
+				b.WriteString(" To look for something else in the files, use " + ToolProjectSearch + ".")
+			}
+		} else if len(in.Files) > 0 {
 			b.WriteString("\nThe project's knowledge files follow. Use them when relevant and name the file you use.")
 			for _, f := range in.Files {
 				fmt.Fprintf(&b, "\n<knowledge_file name=\"%s\">\n%s\n</knowledge_file>", attr(f.Name), escapeTag(f.Content, "knowledge_file"))

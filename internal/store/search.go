@@ -18,6 +18,10 @@ type SearchHit struct {
 	Title     string    `json:"title"`
 	Snippet   string    `json:"snippet,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Match is "meaning" for a hit found by the embedding model rather
+	// than by its words; Score is then its similarity to the query.
+	Match string  `json:"match,omitempty"`
+	Score float32 `json:"score,omitempty"`
 }
 
 // likePattern builds a case-insensitive substring pattern. '!' is the

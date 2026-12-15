@@ -426,6 +426,11 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
       return el("div", { class: `tool-line ${p.status}` }, icon("search"), el("span", { text: `${label} “${p.content || ""}”` }),
         p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
     }
+    if (p.name === "search_project_files") {
+      const label = p.status === "running" ? "Searching the project's files for" : p.status === "error" ? "Couldn't search the project's files for" : "Searched the project's files for";
+      return el("div", { class: `tool-line ${p.status}` }, icon("folder"), el("span", { text: `${label} “${p.content || ""}”` }),
+        p.status === "error" && p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
+    }
     if (p.name === "read_file") {
       const label = p.status === "running" ? "Reading" : p.status === "error" ? "Couldn't read" : "Read";
       return el("div", { class: `tool-line ${p.status}` }, icon("eye"), el("span", { text: `${label} ${p.content || "a file"} with the vision model` }),

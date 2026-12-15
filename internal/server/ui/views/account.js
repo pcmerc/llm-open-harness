@@ -336,8 +336,8 @@ route(/^#\/admin$/, async (_, q) => {
     const from = el("input", { type: "date", value: day(new Date(now.getTime() - 29 * 864e5)), max: day(now) });
     const to = el("input", { type: "date", value: day(now), max: day(now) });
     const opts = (xs) => xs.map(([v, t]) => el("option", { value: v, text: t }));
-    const by = el("select", {}, opts([["user", "User"], ["model", "Model"], ["day", "Day"], ["source", "Chat or Code"]]));
-    const source = el("select", {}, opts([["", "Chat and Code"], ["chat", "Chat only"], ["code", "Code only"]]));
+    const by = el("select", {}, opts([["user", "User"], ["model", "Model"], ["day", "Day"], ["source", "Where"]]));
+    const source = el("select", {}, opts([["", "Everywhere"], ["chat", "Chat only"], ["code", "Code only"], ["search", "Search only"]]));
     const csv = el("a", { class: "btn", download: "" }, icon("download"), el("span", { text: "Download CSV" }));
     const summary = el("div", { class: "usage-summary" });
     const box = el("div", {});
@@ -349,7 +349,7 @@ route(/^#\/admin$/, async (_, q) => {
     const money = (n, cur) => `${new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 }).format(n)} ${cur}`;
     const stat = (label, value) => el("div", { class: "usage-stat" }, el("div", { class: "muted sm", text: label }), el("div", { class: "usage-num", text: value }));
     const heads = { user: "User", model: "Model", day: "Day", source: "Where" };
-    const labelOf = (b, x) => b === "source" ? ({ chat: "Chat", code: "Code" }[x.key] || x.key) : x.label;
+    const labelOf = (b, x) => b === "source" ? ({ chat: "Chat", code: "Code", search: "Search" }[x.key] || x.key) : x.label;
     async function load() {
       const p = params();
       csv.href = `/v1/admin/usage?${p}&format=csv`;
@@ -377,7 +377,7 @@ route(/^#\/admin$/, async (_, q) => {
     for (const c of [from, to, by, source]) c.addEventListener("change", load);
     load();
     return el("div", {},
-      el("p", { class: "muted" }, el("span", { text: "Tokens used in Chat and Code, counted per day (UTC). Costs are estimates from the prices in the configuration. " }), helpLink("usage", true)),
+      el("p", { class: "muted" }, el("span", { text: "Tokens used in Chat, Code and Search (embeddings), counted per day (UTC). Costs are estimates from the prices in the configuration. " }), helpLink("usage", true)),
       el("div", { class: "toolbar" }, field("From", from), field("To", to), field("Group by", by), field("Where", source), csv),
       summary, box);
   };

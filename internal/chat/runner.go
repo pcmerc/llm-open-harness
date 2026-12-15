@@ -21,6 +21,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/llm/registry"
 	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/policy"
+	"github.com/pcmerc/llm-open-harness/internal/semantic"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 	"github.com/pcmerc/llm-open-harness/internal/tools"
@@ -61,6 +62,9 @@ type Runner struct {
 	// Wake, when set, signals that an approval was decided on this
 	// replica; other replicas' decisions are found by polling.
 	Wake func(key string) (<-chan struct{}, func())
+	// Semantic ranks documents and project files by meaning as well as by
+	// words; nil (or off) ranks by words only.
+	Semantic *semantic.Service
 	// Audit records security-relevant actions (web fetches, memory changes).
 	Audit func(ctx context.Context, actorID, action, target string, detail any)
 	// LeaseTTL is how long a run lease lasts without renewal (default 30s).
@@ -322,7 +326,16 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 			}
 		}
 	}
-	pin := PromptInput{Base: r.Cfg.SystemPrompt, Now: time.Now(), UserName: req.User.Name, Project: project, Files: files,
+	// Project files go into the prompt whole when they fit; otherwise the
+	// passages that best match each message go with it, and models with
+	// tools can search the files.
+	room := docRoom(req.Model.ContextWindow, req.Model.MaxTokens)
+	rt := newRetriever(r, req)
+	var pidx *projectIndex
+	if len(files) > 0 && !projectFits(files, room) {
+		pidx = newProjectIndex(rt, files)
+	}
+	pin := PromptInput{Base: r.Cfg.SystemPrompt, Now: time.Now(), UserName: req.User.Name, Project: project, Files: files, FilesExcerpted: pidx != nil,
 		MemoryMax: r.Cfg.Memory.MaxChars, Fetch: fetchOn, Hosts: r.Cfg.WebFetch.AllowedHosts, Tools: tools}
 	if searchOn {
 		pin.Search = r.Search.Name()
@@ -350,6 +363,9 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	if tools && fetchOn {
 		specs = append(specs, webFetchSpec)
 	}
+	if tools && pidx != nil {
+		specs = append(specs, projectSearchSpec)
+	}
 	if tools && memOn {
 		specs = append(specs, memorySaveSpec(r.Cfg.Memory.MaxChars), memoryDeleteSpec)
 	}
@@ -370,9 +386,18 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	gate.Add(searchedURLs(path))
 	// Have the vision model read files this model can't take.
 	read := r.describe(ctx, req, path, st, send)
-	exchanges, err := r.history(ctx, req, path, tools)
+	attachRoom := room
+	if pidx != nil {
+		attachRoom = room - room/4
+	}
+	exchanges, err := r.history(ctx, req, path, tools, attachRoom, rt)
 	if err != nil {
 		return err
+	}
+	if pidx != nil {
+		last := exchanges[len(exchanges)-1]
+		ex := pidx.excerpts(ctx, Decode(req.Parent.Content).Text, max(minDocChars, room/4))
+		last[0].Content = append([]llm.ContentBlock{{Type: llm.BlockText, Text: ex}}, last[0].Content...)
 	}
 	// A skill the message starts with (/name), or one chosen for models
 	// without tools; then the pages the message links to, for every model.
@@ -402,7 +427,7 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	history := fitContext(system, exchanges, req.Model.ContextWindow-req.Model.MaxTokens)
 
 	// Once web content is in the answer, memories can't change in it.
-	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs), msgID: st.msg.ID}
+	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs), msgID: st.msg.ID, project: pidx}
 	if len(skillList) > 0 {
 		tc.skills = cat
 	}
@@ -530,7 +555,7 @@ func LeafFrom(all []*store.ChatMessage, id string) string {
 type exchange []llm.Message
 
 // history converts the path into model messages, grouped by exchange.
-func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMessage, tools bool) ([]exchange, error) {
+func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMessage, tools bool, room int, rt *retriever) ([]exchange, error) {
 	// Attachments are resent newest first within a byte budget; older ones
 	// past it, and kinds the model can't take, become a note.
 	// Text read from files the model can't take (documents, and PDFs for
@@ -538,7 +563,9 @@ func (r *Runner) history(ctx context.Context, req Request, path []*store.ChatMes
 	media := map[string]bool{}
 	budget := int64(maxMediaBytes)
 	infos := map[string]*store.ChatAttachment{}
-	plan := newDocPlan(docRoom(req.Model.ContextWindow, req.Model.MaxTokens), Decode(req.Parent.Content).Text)
+	question := Decode(req.Parent.Content).Text
+	plan := newDocPlan(room, question)
+	plan.sims = rt.attachmentSims(ctx, question)
 	for i := len(path) - 1; i >= 0; i-- {
 		for _, id := range path[i].Attachments {
 			a, err := r.Store.GetChatAttachment(ctx, id)
@@ -757,6 +784,10 @@ type toolCtx struct {
 	msgID string
 	// skills is the user's catalog when they have skills.
 	skills skills.Catalog
+	// project searches the project's files when they don't all fit in
+	// the prompt; nil otherwise.
+	project         *projectIndex
+	projectSearches int
 	// readWeb is set once web content entered the answer. Memories can't
 	// be changed after that, so a page can't plant instructions that
 	// persist into later chats.
@@ -771,7 +802,7 @@ func (t *toolCtx) run(ctx context.Context, u llm.ContentBlock) llm.ContentBlock 
 	res := t.runTool(ctx, u)
 	known := false
 	switch u.ToolName {
-	case skills.ToolUse, skills.ToolRead, skills.ToolScript, ToolWebSearch, ToolWebFetch, ToolMemorySave, ToolMemoryDelete:
+	case skills.ToolUse, skills.ToolRead, skills.ToolScript, ToolWebSearch, ToolWebFetch, ToolMemorySave, ToolMemoryDelete, ToolProjectSearch:
 		known = true
 	default:
 		if IsMCP(u.ToolName) {
@@ -805,6 +836,8 @@ func (t *toolCtx) runTool(ctx context.Context, u llm.ContentBlock) llm.ContentBl
 			return toolErr(u, "web search is off for this message")
 		}
 		return t.search(ctx, u, in.Query)
+	case ToolProjectSearch:
+		return t.searchProject(ctx, u, in.Query)
 	case ToolWebFetch:
 		if t.r.Fetcher == nil || t.r.Cfg.WebFetch.Disabled {
 			return toolErr(u, "web_fetch is not available")

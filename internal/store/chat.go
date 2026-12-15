@@ -122,6 +122,12 @@ func (s *Store) DeleteChat(ctx context.Context, id string) error {
 	if _, err := s.exec(ctx, `DELETE FROM chat_approvals WHERE chat_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := s.exec(ctx, `DELETE FROM embeddings WHERE kind=? AND item_id IN (SELECT id FROM chat_attachments WHERE chat_id=?)`, EmbedChatAttachment, id); err != nil {
+		return err
+	}
+	if err := s.DeleteEmbedding(ctx, EmbedChat, id); err != nil {
+		return err
+	}
 	if _, err := s.exec(ctx, `DELETE FROM chat_attachments WHERE chat_id=?`, id); err != nil {
 		return err
 	}
@@ -345,8 +351,12 @@ func (s *Store) CreateChatAttachment(ctx context.Context, a *ChatAttachment) err
 // SetChatAttachmentText stores text read from an attachment after upload
 // (a vision model's reading).
 func (s *Store) SetChatAttachmentText(ctx context.Context, id, text, source string, pages int) error {
-	return affected(s.exec(ctx, `UPDATE chat_attachments SET extracted=?, text_source=?, pages=? WHERE id=?`,
-		s.sealCol("chat_attachments", "extracted", id, text), source, pages, id))
+	if err := affected(s.exec(ctx, `UPDATE chat_attachments SET extracted=?, text_source=?, pages=? WHERE id=?`,
+		s.sealCol("chat_attachments", "extracted", id, text), source, pages, id)); err != nil {
+		return err
+	}
+	// Vectors of the old text, if any, no longer fit: index it again.
+	return s.DeleteEmbedding(ctx, EmbedChatAttachment, id)
 }
 
 // GetChatAttachment returns an attachment with its bytes.
@@ -493,6 +503,9 @@ func (s *Store) DeleteChatProject(ctx context.Context, id string) error {
 	if _, err := s.exec(ctx, `UPDATE chats SET project_id='' WHERE project_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := s.exec(ctx, `DELETE FROM embeddings WHERE kind=? AND item_id IN (SELECT id FROM chat_project_files WHERE project_id=?)`, EmbedChatProjectFile, id); err != nil {
+		return err
+	}
 	if _, err := s.exec(ctx, `DELETE FROM chat_project_files WHERE project_id=?`, id); err != nil {
 		return err
 	}
@@ -558,6 +571,22 @@ func (s *Store) ListChatProjectFiles(ctx context.Context, projectID string, with
 	return out, rows.Err()
 }
 
+// GetChatProjectFile returns one project file with its content.
+func (s *Store) GetChatProjectFile(ctx context.Context, id string) (*ChatProjectFile, error) {
+	var f ChatProjectFile
+	var cr int64
+	err := s.queryRow(ctx, `SELECT id, project_id, user_id, name, content, size, created_at FROM chat_project_files WHERE id=?`, id).
+		Scan(&f.ID, &f.ProjectID, &f.UserID, &f.Name, &f.Content, &f.Size, &cr)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	if err := s.openCols("chat_project_files", f.ID, field{"name", &f.Name}, field{"content", &f.Content}); err != nil {
+		return nil, err
+	}
+	f.CreatedAt = fromMS(cr)
+	return &f, nil
+}
+
 // ChatProjectFilesSize sums the size of a project's files.
 func (s *Store) ChatProjectFilesSize(ctx context.Context, projectID string) (count int, size int64, err error) {
 	var sz sql.NullInt64
@@ -566,7 +595,10 @@ func (s *Store) ChatProjectFilesSize(ctx context.Context, projectID string) (cou
 }
 
 func (s *Store) DeleteChatProjectFile(ctx context.Context, projectID, id string) error {
-	return affected(s.exec(ctx, `DELETE FROM chat_project_files WHERE id=? AND project_id=?`, id, projectID))
+	if err := affected(s.exec(ctx, `DELETE FROM chat_project_files WHERE id=? AND project_id=?`, id, projectID)); err != nil {
+		return err
+	}
+	return s.DeleteEmbedding(ctx, EmbedChatProjectFile, id)
 }
 
 // ChatMemory is a short fact the model saved about a user, shown to them

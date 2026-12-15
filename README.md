@@ -33,6 +33,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Skills** | Reusable instructions (a `SKILL.md` with optional references, templates and scripts, the format Claude Code uses) that models load when a task calls for them, in Chat and in coding sessions, with every model: models with tool calling load them themselves, others get the one you start with `/name` or that one short extra call picks. Write or import (zip) your own, private until an administrator shares them; administrators install them from GitHub at a pinned commit. Bundled scripts run only when turned on, in the sandbox without network. |
 | **Projects** | Group sessions with shared instructions, user-edited memory, a default model, verify commands, auto-approved and disabled tools. |
 | **Library and search** | Private saved prompts and files you can reuse in any session; full-text search over sessions, messages, projects, the library and your own chats. |
+| **Search by meaning** | Optional embeddings from any provider (OpenAI-compatible and local servers, Ollama, Bedrock Titan/Cohere, Vertex): long Chat documents and project files are cut to the passages that match by words and meaning, models with tool calling can search project files, and Search adds **Related by meaning**. Vectors are kept in the database, sealed with the encryption key; content of chats on local models stays with local embedding models; access by role. |
 | **Scheduled runs** | Cron schedules (with time zones) that start a session or continue one, unattended: tools that need approval are denied by default. Each due run fires once across replicas. |
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
@@ -442,6 +443,44 @@ models:
 - **Compatibility.** If a server rejects `stream_options`, set
   `stream_usage: false` on the provider (streamed calls then report no token
   usage). Set `context_window` to the context the server was started with.
+
+## Search by meaning
+
+With an `embeddings` block the harness also finds text by what it means,
+not only by its words. It is off by default and works with cloud and local
+embedding models alike:
+
+```yaml
+embeddings:
+  provider: local          # a providers[] entry: openai, a local preset, ollama, bedrock or vertex
+  model: nomic-embed-text  # or text-embedding-3-small, amazon.titan-embed-text-v2:0, text-embedding-005, …
+  query_prefix: "search_query: "        # for models trained with prefixes
+  document_prefix: "search_document: "
+  allowed_roles: [admin, operator]      # empty = everyone
+```
+
+- **Chat documents and project files.** A long attachment is cut to the
+  passages that best match the question, ranked by BM25 and cosine
+  similarity together (reciprocal rank fusion). Project files too big for
+  half the model's document room are given as matching passages with each
+  message instead of whole in the system prompt (this also happens without
+  embeddings, by words), and models with tool calling get
+  `search_project_files`.
+- **Search page.** **Related by meaning** lists the user's own chats,
+  sessions, projects and library items that match the query by meaning. The
+  query is embedded only when the user pauses or presses Enter
+  (`GET /v1/search?meaning=true`).
+- **Storage and indexing.** Vectors are half-precision rows in the
+  database, sealed with `encryption.key_env` when set, compared in the
+  server. A background pass (one replica, every `index_interval`) embeds new
+  and changed items; documents are also embedded when first asked about.
+  Changing the model re-indexes; removing the block deletes the vectors.
+- **Privacy.** Only roles in `allowed_roles` are indexed or embedded.
+  Chats and sessions on a local model (and their attachments) are embedded
+  only by a local embedding model unless `cloud_for_local: true`.
+- **Cost and status.** Embedding tokens appear in Admin → Usage under the
+  model `embeddings` and source Search, outside the daily budget;
+  `GET /v1/admin/embeddings` shows the index.
 
 ## Reasoning effort
 

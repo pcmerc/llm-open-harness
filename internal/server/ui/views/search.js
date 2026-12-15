@@ -19,31 +19,51 @@ route(/^#\/search$/, async (_, q) => {
   const all = isAdmin() ? el("input", { type: "checkbox", checked: q.get("all") === "true" }) : null;
   const results = el("div", { class: "search-results" });
   let seq = 0;
-  const run = async () => {
+  let meaning = false; // the server may rank by meaning for this user
+  const item = (h, k, tag) => el("a", { class: "result", href: KINDS[k].href(h) },
+    el("div", { class: "result-title" }, el("strong", { text: h.title || "Untitled" }),
+      tag ? el("span", { class: "badge", text: KINDS[k].label }) : null,
+      el("span", { class: "muted sm", text: relTime(h.updated_at) })),
+    h.snippet ? el("p", { class: "snippet", text: h.snippet }) : null);
+  // run searches by words; withMeaning also asks the embedding model for
+  // related items, which sends the search text to it.
+  const run = async (withMeaning) => {
     const text = input.value.trim();
     const params = new URLSearchParams({ q: text });
     if (all && all.checked) params.set("all", "true");
     history.replaceState(null, "", `#/search${text ? `?${params}` : ""}`);
-    if (text.length < 2) { results.replaceChildren(emptyState("search", "Search everything", "Type at least two characters. Matches titles, message text, tool calls, your chats, projects, saved prompts and file names.")); return; }
     const mine = ++seq;
+    if (text.length < 2) { results.replaceChildren(emptyState("search", "Search everything", "Type at least two characters. Matches titles, message text, tool calls, your chats, projects, saved prompts and file names.")); return; }
+    if (withMeaning) params.set("meaning", "true");
     let data;
-    try { data = await api("GET", `/v1/search?${params}`); } catch (e) { results.replaceChildren(el("p", { class: "error", text: errorText(e) })); return; }
+    try { data = await api("GET", `/v1/search?${params}`); } catch (e) { if (mine === seq) results.replaceChildren(el("p", { class: "error", text: errorText(e) })); return; }
     if (mine !== seq) return;
-    if (!data.hits.length) { results.replaceChildren(emptyState("search", "No matches", `Nothing matched "${text}".`)); return; }
+    meaning = !!data.meaning;
+    const related = (data.related || []).filter((h) => KINDS[h.kind]);
+    const pending = meaning && !withMeaning;
+    if (!data.hits.length && !related.length && !pending) { results.replaceChildren(emptyState("search", "No matches", `Nothing matched "${text}".`)); return; }
     const groups = Object.keys(KINDS).map((k) => [k, data.hits.filter((h) => h.kind === k)]).filter(([, hs]) => hs.length);
-    results.replaceChildren(...groups.map(([k, hs]) => el("section", { class: "result-group" },
+    const out = groups.map(([k, hs]) => el("section", { class: "result-group" },
       el("h2", { class: "group-title" }, icon(KINDS[k].icon), el("span", { text: `${KINDS[k].label} (${hs.length})` })),
-      el("div", { class: "result-list" }, hs.map((h) => el("a", { class: "result", href: KINDS[k].href(h) },
-        el("div", { class: "result-title" }, el("strong", { text: h.title || "Untitled" }), el("span", { class: "muted sm", text: relTime(h.updated_at) })),
-        h.snippet ? el("p", { class: "snippet", text: h.snippet }) : null))))));
+      el("div", { class: "result-list" }, hs.map((h) => item(h, k, false)))));
+    if (pending) out.push(el("p", { class: "muted sm", text: "Looking for related items by meaning…" }));
+    else if (related.length) out.push(el("section", { class: "result-group" },
+      el("h2", { class: "group-title" }, icon("search"), el("span", { text: `Related by meaning (${related.length})` })),
+      el("div", { class: "result-list" }, related.map((h) => item(h, h.kind, true)))));
+    else if (meaning && !data.hits.length) out.push(emptyState("search", "No matches", `Nothing matched "${text}".`));
+    results.replaceChildren(...out);
+    if (pending) slow();
   };
-  const deb = debounce(run, 250);
+  const deb = debounce(() => run(false), 250);
+  // The embedding model is asked only once typing pauses, or on Enter.
+  const slow = debounce(() => { if (meaning) run(true); }, 700);
   input.addEventListener("input", deb);
-  if (all) all.addEventListener("change", run);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(meaning); } });
+  if (all) all.addEventListener("change", () => run(false));
   setMain(page("Search", [helpLink("search")],
     el("div", { class: "search-bar" }, icon("search"), input),
     all ? el("label", { class: "check" }, all, el("span", { text: "Include every user's sessions (admin; chats stay your own)" })) : null,
     results));
   input.focus();
-  run();
+  run(false);
 });
