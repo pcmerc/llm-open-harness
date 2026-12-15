@@ -128,6 +128,9 @@ func (s *Store) DeleteChat(ctx context.Context, id string) error {
 	if err := s.DeleteEmbedding(ctx, EmbedChat, id); err != nil {
 		return err
 	}
+	if err := s.deleteChatArtifacts(ctx, id); err != nil {
+		return err
+	}
 	if _, err := s.exec(ctx, `DELETE FROM chat_attachments WHERE chat_id=?`, id); err != nil {
 		return err
 	}

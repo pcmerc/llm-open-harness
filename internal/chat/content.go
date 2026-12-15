@@ -19,6 +19,8 @@ type Stored struct {
 	Turn []llm.Message `json:"turn,omitempty"`
 	// Sources (answers only) is what the app gathered before the model ran.
 	Sources []Source `json:"sources,omitempty"`
+	// Artifacts (answers only) are the artifact versions the answer made.
+	Artifacts []ArtifactRef `json:"artifacts,omitempty"`
 }
 
 // Decode reads a stored message; bad content reads as empty.
@@ -72,6 +74,11 @@ type Part struct {
 	Detail string `json:"detail,omitempty"`
 	// ApprovalID names the approval while Status is approval.
 	ApprovalID string `json:"approval_id,omitempty"`
+	// Artifacts (type artifact, or a create/update_artifact tool call):
+	// the version made, its kind and (in Content) its title.
+	ArtifactID string `json:"artifact_id,omitempty"`
+	Version    int    `json:"version,omitempty"`
+	Kind       string `json:"kind,omitempty"`
 }
 
 // AttachmentInfo describes an attached file without its bytes.
@@ -122,13 +129,13 @@ func MakeView(m *store.ChatMessage, atts map[string]AttachmentInfo) View {
 	for _, src := range st.Sources {
 		v.Parts = append(v.Parts, sourcePart(src))
 	}
-	v.Parts = append(v.Parts, TurnParts(st.Turn)...)
+	v.Parts = append(v.Parts, TurnParts(st.Turn, st.Artifacts)...)
 	return v
 }
 
-// TurnParts lists the visible parts of an answer: text, shown reasoning
-// and tool calls with their outcome.
-func TurnParts(turn []llm.Message) []Part {
+// TurnParts lists the visible parts of an answer: text, shown reasoning,
+// tool calls with their outcome and the artifacts it made (refs).
+func TurnParts(turn []llm.Message, refs []ArtifactRef) []Part {
 	parts := []Part{}
 	results := map[string]llm.ContentBlock{}
 	for _, m := range turn {
@@ -156,11 +163,23 @@ func TurnParts(turn []llm.Message) []Part {
 			case llm.BlockThought:
 				parts = append(parts, Part{Type: "thinking", Text: b.Text})
 			case llm.BlockToolUse:
-				parts = append(parts, toolPart(b, results))
+				parts = append(parts, withArtifact(toolPart(b, results), refs))
 			}
 		}
 	}
-	return parts
+	if len(refs) == 0 {
+		return parts
+	}
+	// Fenced blocks became artifacts: show a card where each one was.
+	out := make([]Part, 0, len(parts))
+	for _, p := range parts {
+		if p.Type == "text" {
+			out = append(out, artifactParts(p.Text, refs)...)
+		} else {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
@@ -173,6 +192,7 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		Name    string `json:"name"`
 		Path    string `json:"path"`
 		Script  string `json:"script"`
+		Title   string `json:"title"`
 	}
 	_ = json.Unmarshal(b.ToolInput, &in)
 	switch b.ToolName {
@@ -190,6 +210,8 @@ func toolPart(b llm.ContentBlock, results map[string]llm.ContentBlock) Part {
 		p.Content = in.Content
 	case ToolMemoryDelete:
 		p.MemoryID = in.ID
+	case ToolCreateArtifact, ToolUpdateArtifact:
+		p.Content, p.ArtifactID = firstLine(in.Title, maxArtifactTitle), in.ID
 	default:
 		if IsMCP(b.ToolName) {
 			// The arguments, so the user knows what they approve.

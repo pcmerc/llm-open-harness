@@ -97,7 +97,8 @@ func TestUISourceHasNoHTMLSinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	views, _ := fs.Glob(uiFiles, "ui/views/*.js")
-	files = append(files, views...)
+	frames, _ := fs.Glob(uiFiles, "ui/frame/*.js")
+	files = append(append(files, views...), frames...)
 	if len(files) < 10 {
 		t.Fatalf("expected the UI modules, found %v", files)
 	}
@@ -112,6 +113,10 @@ func TestUISourceHasNoHTMLSinks(t *testing.T) {
 	html, _ := uiFiles.ReadFile("ui/index.html")
 	if regexp.MustCompile(`(?i)<script[^>]*>[^<]+</script>|\son[a-z]+=|style=`).Match(html) {
 		t.Error("index.html has inline script, handlers or styles (blocked by CSP)")
+	}
+	frame, _ := uiFiles.ReadFile("ui/frame/diagram.html")
+	if len(frame) == 0 || regexp.MustCompile(`(?i)<script[^>]*>[^<]+</script>|\son[a-z]+=|style=|https?:`).Match(frame) {
+		t.Error("diagram.html has inline script, handlers, styles or external URLs")
 	}
 }
 

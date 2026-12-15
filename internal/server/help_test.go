@@ -212,8 +212,8 @@ func TestHelpCoversSidebarAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	nav := regexp.MustCompile(`\{ id: "([a-z]+)", label: "[^"]+", icon: "[a-z]+", href: "[^"]+", help: "([a-z-]+)"(?:, badge: "[A-Za-z]+")? \}`).FindAllStringSubmatch(string(shell), -1)
-	if len(nav) != 13 { // 8 Code items, 5 Chat items
-		t.Fatalf("expected 13 sidebar items in shell.js, found %d", len(nav))
+	if len(nav) != 14 { // 8 Code items, 6 Chat items
+		t.Fatalf("expected 14 sidebar items in shell.js, found %d", len(nav))
 	}
 	for _, n := range nav {
 		if !user[n[2]] {

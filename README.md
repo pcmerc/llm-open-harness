@@ -29,7 +29,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Git repositories** | Optional: a Code session starts from a GitHub or GitLab repository (cloud or self-hosted), and the agent pushes a new `harness/…` branch and opens a pull or merge request, with your approval. Users connect through a GitHub App / GitLab app or a token; tokens are encrypted and used only by the server, never in the sandbox. Projects can set a default repository for their sessions and scheduled runs. |
 | **Your data and retention** | Users download everything they own as one zip (**Your data** in the account menu, `harness export`). Deleting a user disables them at once and erases their data after a grace period, with **Restore** until then. Optional retention limits delete idle chats and coding sessions, old audit entries and old usage records. |
 | **Web UI** | Built into the server at `/ui/` (no build step). A customizable left sidebar (New, Search, Projects, Your library, Skills, Plugins, Scheduled, Explore, Recents), an **Activity panel** (Repository, Environment, Context, Changes with diffs, Outputs) or **Side panel** (the agent's plan) on the right, read-only **session sharing**, **queued follow-up messages**, grouped tool calls with a live status line, live token streaming, approvals, light/dark themes and built-in user and admin help. Cookie sessions with CSRF protection and a strict CSP. |
-| **Chat** | A second harness on the same server and models: a conversation UI (switch with the Chat / Code icons at the top of the sidebar) with Markdown answers, web search on request (SearXNG, Brave or Tavily, for every model), attachments (documents such as PDF, Word, Excel and PowerPoint, old and new, OpenDocument, RTF, EPUB, Outlook .msg and text are read for every model and cut to the best-matching passages when long; images for models that see them, or read by a configured vision model such as gemma3 for text-only models, which also reads scanned PDFs), edit and regenerate with kept versions (‹ 2/3 ›), reading the web pages you link with any model, local or cloud (SSRF-safe; models with tool calling can also read pages on request, with your approval for links you didn't give), chat projects with instructions and knowledge files, and memory that every model uses (you save memories, or a model with tool calling proposes them). Chats are private to their owner, who can share one read-only with named users; Search covers your chats' titles and message text. |
+| **Chat** | A second harness on the same server and models: a conversation UI (switch with the Chat / Code icons at the top of the sidebar) with Markdown answers, web search on request (SearXNG, Brave or Tavily, for every model), attachments (documents such as PDF, Word, Excel and PowerPoint, old and new, OpenDocument, RTF, EPUB, Outlook .msg and text are read for every model and cut to the best-matching passages when long; images for models that see them, or read by a configured vision model such as gemma3 for text-only models, which also reads scanned PDFs), edit and regenerate with kept versions (‹ 2/3 ›), artifacts (documents, code, SVG and Mermaid diagrams beside the chat, with versions, edits, download and save; for every model), reading the web pages you link with any model, local or cloud (SSRF-safe; models with tool calling can also read pages on request, with your approval for links you didn't give), chat projects with instructions and knowledge files, and memory that every model uses (you save memories, or a model with tool calling proposes them). Chats are private to their owner, who can share one read-only with named users; Search covers your chats' titles and message text. |
 | **Skills** | Reusable instructions (a `SKILL.md` with optional references, templates and scripts, the format Claude Code uses) that models load when a task calls for them, in Chat and in coding sessions, with every model: models with tool calling load them themselves, others get the one you start with `/name` or that one short extra call picks. Write or import (zip) your own, private until an administrator shares them; administrators install them from GitHub at a pinned commit. Bundled scripts run only when turned on, in the sandbox without network. |
 | **Projects** | Group sessions with shared instructions, user-edited memory, a default model, verify commands, auto-approved and disabled tools. |
 | **Library and search** | Private saved prompts and files you can reuse in any session; full-text search over sessions, messages, projects, the library and your own chats. |
@@ -228,11 +228,24 @@ tools, change settings, see your instructions or download files.
 two icons to switch: the speech bubble opens **Chat**, the **</>** icon opens
 **Code** (Ctrl+Shift+1 / Ctrl+Shift+2). Each keeps your place. In Chat the
 sidebar holds New chat, Chats, Projects (chat projects, separate from coding
-projects) and Memory, with recent chats below. Answers are rendered from
+projects), Artifacts and Memory, with recent chats below. Answers are rendered from
 Markdown by building DOM nodes (no HTML from the model is ever parsed), images
 in answers are shown as links and never loaded, and links open with
 `noopener noreferrer`. The `chat:` config section sets limits or turns chat,
-web reading or memory off.
+web reading, memory or artifacts off.
+
+**Artifacts.** Documents (Markdown), code, SVG images and Mermaid diagrams a
+model writes open in a pane beside the chat, with every version, a line diff,
+your own edits, copy, download and **Save to** your library or a chat project.
+Models with tool calling use `create_artifact` and `update_artifact` (edits
+replace exact passages); other models write a marked block (four backticks,
+`artifact type="markdown" title="…"`) that the server turns into an artifact,
+so it works with local models too. Versions follow the chat's branches.
+Nothing in an artifact runs: SVG is shown only as an image, Mermaid (vendored
+and checksum-pinned) draws in a sandboxed, network-less frame whose SVG is
+again shown as an image, and downloads of SVG are cleaned. Readers of a
+shared chat see its artifacts read-only; **Artifacts** in the sidebar lists
+yours from every chat.
 
 Hide the left sidebar with its button or Ctrl+B; toggle the panels with their
 buttons, the ⋯ menu (**View options**), Ctrl+. (Activity) or Ctrl+Shift+.
@@ -350,7 +363,7 @@ admin help (**Usage and metrics**).
 ## Data export, deleting users and retention
 
 Every user can download what they own (account and settings, chats with their
-files, chat projects, memories, coding-session transcripts, projects,
+files and artifacts, chat projects, memories, coding-session transcripts, projects,
 schedules, library, own skills and token usage) as a zip from **Your data** in
 the account menu, with `harness export`, or from `GET /v1/me/export`.
 Workspace files and content shared with them aren't included.

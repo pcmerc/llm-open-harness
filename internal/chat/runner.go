@@ -120,7 +120,11 @@ type turnState struct {
 	text     strings.Builder // streamed text of the current model call
 	thinking strings.Builder
 	sources  []Source
-	dirty    bool
+	// artifacts are the artifact versions this answer made; artifactSet
+	// is the chat's artifacts as the answer sees them (nil when off).
+	artifacts   []ArtifactRef
+	artifactSet *artifactSet
+	dirty       bool
 }
 
 func (t *turnState) content() string {
@@ -141,7 +145,7 @@ func (t *turnState) contentLocked() string {
 		}
 		turn = append(turn, llm.Message{Role: llm.RoleAssistant, Content: blocks})
 	}
-	return Stored{Turn: turn, Sources: t.sources}.Encode()
+	return Stored{Turn: turn, Sources: t.sources, Artifacts: t.artifacts}.Encode()
 }
 
 // Answer writes an answer to req.Parent as a new assistant message, which
@@ -195,6 +199,17 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 	metrics.RunsActive.Add(-1, "chat")
 	cancel(nil)
 	wg.Wait()
+	// Artifact blocks the model wrote become artifacts (complete ones only,
+	// so a stopped answer keeps the blocks it finished).
+	if set := st.artifactSet; set != nil {
+		st.mu.Lock()
+		turn := slices.Clone(st.turn)
+		st.mu.Unlock()
+		set.applyFenced(context.WithoutCancel(ctx), turn)
+		st.mu.Lock()
+		st.turn = turn
+		st.mu.Unlock()
+	}
 	if aerr := r.Store.ExpireChatApprovals(context.WithoutCancel(ctx), req.Chat.ID); aerr != nil {
 		slog.Warn("chat: expire approvals", "chat", req.Chat.ID, "err", aerr)
 	}
@@ -337,6 +352,16 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	}
 	pin := PromptInput{Base: r.Cfg.SystemPrompt, Now: time.Now(), UserName: req.User.Name, Project: project, Files: files, FilesExcerpted: pidx != nil,
 		MemoryMax: r.Cfg.Memory.MaxChars, Fetch: fetchOn, Hosts: r.Cfg.WebFetch.AllowedHosts, Tools: tools}
+	var arts *artifactSet
+	if !r.Cfg.Artifacts.Disabled {
+		if arts, err = r.loadArtifacts(ctx, req, path, st); err != nil {
+			return err
+		}
+		st.mu.Lock()
+		st.artifactSet = arts
+		st.mu.Unlock()
+		pin.Artifacts = true
+	}
 	if searchOn {
 		pin.Search = r.Search.Name()
 	}
@@ -365,6 +390,9 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	}
 	if tools && pidx != nil {
 		specs = append(specs, projectSearchSpec)
+	}
+	if tools && arts != nil {
+		specs = append(specs, createArtifactSpec(r.Cfg.Artifacts.MaxBytes), updateArtifactSpec)
 	}
 	if tools && memOn {
 		specs = append(specs, memorySaveSpec(r.Cfg.Memory.MaxChars), memoryDeleteSpec)
@@ -399,6 +427,12 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 		ex := pidx.excerpts(ctx, Decode(req.Parent.Content).Text, max(minDocChars, room/4))
 		last[0].Content = append([]llm.ContentBlock{{Type: llm.BlockText, Text: ex}}, last[0].Content...)
 	}
+	if arts != nil {
+		if block := arts.contextBlock(max(minDocChars, room/3)); block != "" {
+			last := exchanges[len(exchanges)-1]
+			last[0].Content = append([]llm.ContentBlock{{Type: llm.BlockText, Text: block}}, last[0].Content...)
+		}
+	}
 	// A skill the message starts with (/name), or one chosen for models
 	// without tools; then the pages the message links to, for every model.
 	srcs := read
@@ -427,7 +461,7 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 	history := fitContext(system, exchanges, req.Model.ContextWindow-req.Model.MaxTokens)
 
 	// Once web content is in the answer, memories can't change in it.
-	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs), msgID: st.msg.ID, project: pidx}
+	tc := &toolCtx{r: r, req: req, gate: gate, send: send, memOn: memOn, readWeb: readSomething(srcs), msgID: st.msg.ID, project: pidx, artifacts: arts}
 	if len(skillList) > 0 {
 		tc.skills = cat
 	}
@@ -478,7 +512,10 @@ func (r *Runner) run(ctx context.Context, req Request, st *turnState, send Emit)
 			send("tool", toolPart(u, nil))
 			res := tc.run(ctx, u)
 			results = append(results, res)
-			send("tool", toolPart(u, map[string]llm.ContentBlock{u.ToolUseID: res}))
+			st.mu.Lock()
+			refs := slices.Clone(st.artifacts)
+			st.mu.Unlock()
+			send("tool", withArtifact(toolPart(u, map[string]llm.ContentBlock{u.ToolUseID: res}), refs))
 		}
 		st.mu.Lock()
 		st.turn = append(st.turn, llm.Message{Role: llm.RoleUser, Content: results})
@@ -786,7 +823,9 @@ type toolCtx struct {
 	skills skills.Catalog
 	// project searches the project's files when they don't all fit in
 	// the prompt; nil otherwise.
-	project         *projectIndex
+	project *projectIndex
+	// artifacts is the chat's artifacts; nil when they are off.
+	artifacts       *artifactSet
 	projectSearches int
 	// readWeb is set once web content entered the answer. Memories can't
 	// be changed after that, so a page can't plant instructions that
@@ -802,7 +841,8 @@ func (t *toolCtx) run(ctx context.Context, u llm.ContentBlock) llm.ContentBlock 
 	res := t.runTool(ctx, u)
 	known := false
 	switch u.ToolName {
-	case skills.ToolUse, skills.ToolRead, skills.ToolScript, ToolWebSearch, ToolWebFetch, ToolMemorySave, ToolMemoryDelete, ToolProjectSearch:
+	case skills.ToolUse, skills.ToolRead, skills.ToolScript, ToolWebSearch, ToolWebFetch, ToolMemorySave, ToolMemoryDelete, ToolProjectSearch,
+		ToolCreateArtifact, ToolUpdateArtifact:
 		known = true
 	default:
 		if IsMCP(u.ToolName) {
@@ -817,6 +857,8 @@ func (t *toolCtx) runTool(ctx context.Context, u llm.ContentBlock) llm.ContentBl
 	switch u.ToolName {
 	case skills.ToolUse, skills.ToolRead, skills.ToolScript:
 		return t.skillTool(ctx, u)
+	case ToolCreateArtifact, ToolUpdateArtifact:
+		return t.artifactTool(ctx, u)
 	}
 	if IsMCP(u.ToolName) {
 		return t.mcp(ctx, u)

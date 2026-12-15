@@ -15,6 +15,7 @@ import "./views/plugins.js";
 import "./views/scheduled.js";
 import "./views/explore.js";
 import "./views/chat.js";
+import "./views/artifacts.js";
 import "./views/chatprojects.js";
 import "./views/chatmemory.js";
 import "./views/help.js";

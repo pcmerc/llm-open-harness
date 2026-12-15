@@ -16,10 +16,12 @@ package server
 // textContent, never as HTML.
 
 import (
+	"compress/gzip"
 	"crypto/rand"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -33,10 +35,46 @@ import (
 //go:embed ui
 var uiFiles embed.FS
 
-const uiCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; " +
-	"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+// uiCSP lets the page draw diagrams (blob: images) with the diagram frame.
+const uiCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; " +
+	"frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+// frameCSP is for ui/frame/: the diagram renderer, a sandboxed frame (an
+// opaque origin: no cookies, storage or access to the page) that may only
+// run the server's own scripts and can't load or send anything. Mermaid
+// puts styles inline in the SVG it makes.
+const frameCSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; font-src data:; " +
+	"frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts"
 
 const oidcStateCookie = "olh_oidc_state"
+
+// serveGzipped serves a script kept gzipped in the UI files (name + ".gz"):
+// as is to browsers that accept gzip, unpacked to others.
+func serveGzipped(w http.ResponseWriter, r *http.Request, files fs.FS, name string) bool {
+	if !strings.HasSuffix(name, ".js") {
+		return false
+	}
+	f, err := files.Open(name + ".gz")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := w.Header()
+	h.Set("Content-Type", "text/javascript; charset=utf-8")
+	h.Set("Vary", "Accept-Encoding")
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		h.Set("Content-Encoding", "gzip")
+		_, _ = io.Copy(w, f)
+		return true
+	}
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		http.Error(w, "unreadable file", http.StatusInternalServerError)
+		return true
+	}
+	_, _ = io.Copy(w, zr)
+	return true
+}
 
 func (s *Server) secureCookies() bool {
 	return s.Cfg.Server.TLSCertFile != "" || strings.HasPrefix(s.Cfg.Server.PublicURL, "https://")
@@ -191,6 +229,20 @@ func (s *Server) uiHandler() http.Handler {
 		if strings.HasSuffix(r.URL.Path, "/") && r.URL.Path != "/ui/" {
 			http.NotFound(w, r) // no directory listings
 			return
+		}
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/ui/frame/"):
+			// The sandboxed frame has an opaque origin, so its own script
+			// is a cross-origin load.
+			h.Set("Content-Security-Policy", frameCSP)
+			h.Set("X-Frame-Options", "SAMEORIGIN")
+			h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+		case strings.HasPrefix(r.URL.Path, "/ui/vendor/"):
+			h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+			h.Set("Cache-Control", "public, max-age=31536000, immutable") // versioned paths
+			if serveGzipped(w, r, sub, strings.TrimPrefix(r.URL.Path, "/ui/")) {
+				return
+			}
 		}
 		files.ServeHTTP(w, r)
 	})

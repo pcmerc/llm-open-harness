@@ -58,6 +58,7 @@ const exportReadme = `This archive holds your data from LLM Open Harness, export
 account.json        your account, teams, preferences and notification settings
 chats/              each chat as JSON (every message and branch) and Markdown
 chats/<id>/files/   files attached to the chat
+chats/<id>/artifacts/  the chat's artifacts, every version kept
 chat-projects/      chat projects with their instructions and files
 memories.json       what Chat remembers about you
 sessions/           each coding session as JSON (the full history) and Markdown
@@ -278,6 +279,8 @@ func (x *exporter) chats() error {
 					b.WriteString(p.Text + "\n\n")
 				case "tool":
 					fmt.Fprintf(&b, "_Used %s_\n\n", oneLine(p.Name, "a tool"))
+				case "artifact":
+					fmt.Fprintf(&b, "_Artifact: %s (version %d)_\n\n", oneLine(p.Content, "untitled"), p.Version)
 				}
 			}
 		}
@@ -298,6 +301,28 @@ func (x *exporter) chats() error {
 				return err
 			}
 			if _, err := f.Write(full.Data); err != nil {
+				return err
+			}
+		}
+		vs, err := x.s.Store.ListArtifactVersions(x.ctx, id, true)
+		if err != nil {
+			return err
+		}
+		for _, v := range vs {
+			name, body := chat.ArtifactFileName(v.Title, v.Kind, v.Language), v.Content
+			if v.Kind == "svg" {
+				// Cleaned as for downloads, so opening it runs nothing.
+				if clean, err := chat.SanitizeSVG(body); err == nil {
+					body = clean
+				} else {
+					name += ".txt"
+				}
+			}
+			f, err := x.file(fmt.Sprintf("chats/%s/artifacts/%s-v%d-%s", id, v.ArtifactID, v.Version, name))
+			if err != nil {
+				return err
+			}
+			if _, err := f.Write([]byte(body)); err != nil {
 				return err
 			}
 		}

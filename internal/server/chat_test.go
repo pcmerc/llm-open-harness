@@ -366,7 +366,11 @@ func TestChatMemoriesAndSettings(t *testing.T) {
 	e.model.steps = []llm.Message{llm.TextMessage(llm.RoleAssistant, "ok")}
 	e.stream(t, "alice", "/v1/chats/"+c.ID+"/messages", map[string]any{"text": "hi"})
 	req := e.model.seen[len(e.model.seen)-1]
-	if strings.Contains(req.System, "green tea") || len(req.Tools) != 1 || req.Tools[0].Name != chat.ToolWebFetch {
+	var names []string
+	for _, tl := range req.Tools {
+		names = append(names, tl.Name)
+	}
+	if strings.Contains(req.System, "green tea") || strings.Join(names, ",") != chat.ToolWebFetch+","+chat.ToolCreateArtifact+","+chat.ToolUpdateArtifact {
 		t.Fatalf("memory used while off: %v", req.Tools)
 	}
 	if code := e.call(t, "alice", "DELETE", "/v1/chat/memories", nil, nil); code != 204 {

@@ -348,6 +348,10 @@ func (s *Server) bodyLimit(next http.Handler) http.Handler {
 		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/chat/projects/") && strings.HasSuffix(r.URL.Path, "/files") {
 			limit = s.Cfg.Chat.Projects.MaxTotalBytes
 		}
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/chats/") && strings.HasSuffix(r.URL.Path, "/versions") {
+			// An artifact edit: JSON escaping can grow text up to six times.
+			limit = max(limit, int64(s.Cfg.Chat.Artifacts.MaxBytes)*6+64<<10)
+		}
 		if strings.HasPrefix(r.URL.Path, "/scim/v2/Groups") && limit < scimGroupBodyBytes {
 			// A large group's member list arrives in one request.
 			limit = scimGroupBodyBytes
