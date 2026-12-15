@@ -19,6 +19,8 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 // Documents (PDF, Office, OpenDocument, EPUB, email, web pages, text) are
 // read on the server and work with every model; pictures need a model that
 // can see them.
+const depthName = (n) => n.charAt(0).toUpperCase() + n.slice(1);
+const depthHint = (d) => `up to ${d.searches} searches and ${d.pages} pages, at most ${Math.round(d.timeout_seconds / 60)} minutes`;
 const extOf = (name) => { const i = name.lastIndexOf("."); return i >= 0 ? name.slice(i).toLowerCase() : ""; };
 
 // pending is a message to send once the new chat's page has opened.
@@ -43,7 +45,7 @@ function greeting() {
 // ---------- composer ----------
 
 // composer builds the message box with attachments and the model picker.
-// opts: {models, settings, model, effort, search, image, analyze, onSend({text, attachments, model, effort, web_search, image, image_size, image_count, analyze}), onSearch, onStop, placeholder, extra}
+// opts: {models, settings, model, effort, search, image, analyze, research, onSend({text, attachments, model, effort, web_search, image, image_size, image_count, analyze, research}), onSearch, onStop, placeholder, extra}
 function composer(opts) {
   const { models, settings } = opts;
   let model = models.find((m) => m.alias === opts.model) || models[0];
@@ -94,7 +96,7 @@ function composer(opts) {
   if (countSel && opts.imageCount) countSel.value = String(opts.imageCount);
   const imageBtn = img ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: () => {
     imageMode = !imageMode;
-    if (imageMode) analyzeMode = false;
+    if (imageMode) { analyzeMode = false; researchMode = false; }
     refreshTools();
     input.focus();
   } }, icon("image"), el("span", { text: "Image" })) : null;
@@ -104,10 +106,24 @@ function composer(opts) {
   let analyzeMode = !!(code && opts.analyze);
   const analyzeBtn = code ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: () => {
     analyzeMode = !analyzeMode;
-    if (analyzeMode) imageMode = false;
+    if (analyzeMode) { imageMode = false; researchMode = false; }
     refreshTools();
     input.focus();
   } }, icon("chart"), el("span", { text: "Analyze" })) : null;
+
+  // Research: the model drafts a research plan to edit and start; then the
+  // app searches, reads and has the model write a report with sources.
+  const rs = settings.research && settings.research.enabled ? settings.research : null;
+  let researchMode = !!(rs && opts.research);
+  const depthSel = rs ? el("select", { class: "chip-select", "aria-label": "Research depth", title: "How far the research goes" },
+    rs.depths.map((d) => el("option", { value: d.name, text: depthName(d.name), title: depthHint(d) }))) : null;
+  if (depthSel) depthSel.value = rs.depths.some((d) => d.name === opts.research) ? opts.research : rs.default;
+  const researchBtn = rs ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: () => {
+    researchMode = !researchMode;
+    if (researchMode) { imageMode = false; analyzeMode = false; }
+    refreshTools();
+    input.focus();
+  } }, icon("compass"), el("span", { text: "Research" })) : null;
 
   const refreshTools = () => {
     const a = accept();
@@ -120,9 +136,16 @@ function composer(opts) {
         : `Make a picture: the message goes to ${img.model || "the image model"} as its description`;
       if (sizeSel) sizeSel.hidden = !imageMode;
       if (countSel) countSel.hidden = !imageMode;
-      input.placeholder = imageMode ? "Describe the image to make" : opts.placeholder || "Message";
       input.maxLength = imageMode ? img.max_chars : settings.max_message_chars || 100000;
-      if (searchBtn) searchBtn.hidden = imageMode;
+    }
+    input.placeholder = imageMode ? "Describe the image to make" : researchMode ? "What should be researched?" : opts.placeholder || "Message";
+    if (searchBtn) searchBtn.hidden = imageMode || researchMode;
+    if (researchBtn) {
+      researchBtn.setAttribute("aria-pressed", String(researchMode));
+      researchBtn.title = "Research: the model plans searches for you to check, then reads many web pages and this chat's files and writes a report with sources";
+      depthSel.hidden = !researchMode;
+      const d = rs.depths.find((x) => x.name === depthSel.value);
+      if (d) depthSel.title = `Depth: ${depthHint(d)}`;
     }
     if (analyzeBtn) {
       analyzeBtn.setAttribute("aria-pressed", String(analyzeMode));
@@ -151,6 +174,7 @@ function composer(opts) {
     for (const fn of modelWatchers) fn();
   });
   effortSel.addEventListener("change", () => { effort = effortSel.value; });
+  if (depthSel) depthSel.addEventListener("change", refreshTools);
 
   const addFiles = async (files) => {
     for (const f of files) {
@@ -204,6 +228,8 @@ function composer(opts) {
       Object.assign(msg, { web_search: false, image: true, image_size: sizeSel ? sizeSel.value : "", image_count: countSel ? Number(countSel.value) : 0 });
     } else if (analyzeMode) {
       msg.analyze = true;
+    } else if (researchMode) {
+      Object.assign(msg, { web_search: false, research: depthSel.value });
     }
     const ok = await opts.onSend(msg);
     budget.refresh();
@@ -221,7 +247,7 @@ function composer(opts) {
   budget.node,
   el("div", { class: "composer-box" }, attRow, input,
     el("div", { class: "composer-bar" },
-      el("div", { class: "composer-tools" }, attachBtn, fileInput, mic.node, searchBtn, analyzeBtn, imageBtn, sizeSel, countSel, modelSel, effortSel, opts.extra || null),
+      el("div", { class: "composer-tools" }, attachBtn, fileInput, mic.node, searchBtn, researchBtn, depthSel, analyzeBtn, imageBtn, sizeSel, countSel, modelSel, effortSel, opts.extra || null),
       el("div", { class: "composer-tools" }, stopBtn, sendBtn))));
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(); }
@@ -248,6 +274,8 @@ function composer(opts) {
     search: () => search,
     image: () => imageMode,
     analyze: () => analyzeMode,
+    // The research depth picked, or "" when Research is off.
+    research: () => (researchMode ? depthSel.value : ""),
     // The size and number of pictures picked next to the Image button.
     imageOpts: () => ({ image_size: sizeSel ? sizeSel.value : "", image_count: countSel ? Number(countSel.value) : 0 }),
   };
@@ -455,8 +483,9 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     image: !!(pending && pending.chatId === id && pending.body.image),
     imageSize: pending && pending.chatId === id ? pending.body.image_size : "",
     imageCount: pending && pending.chatId === id ? pending.body.image_count : 0,
-    // So does Analyze.
+    // So do Analyze and Research.
     analyze: !!(pending && pending.chatId === id && pending.body.analyze),
+    research: pending && pending.chatId === id ? pending.body.research || "" : "",
     search: state.prefs.chat && state.prefs.chat.search,
     onModel: (m) => { setPref("chat", { ...(state.prefs.chat || {}), model: m }); if (ctxBtn) ctxBtn.refresh(); },
     onSearch: (on) => setPref("chat", { ...(state.prefs.chat || {}), search: on }),
@@ -673,6 +702,93 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
       p.status === "error" && p.detail ? el("span", { class: "muted", text: ` — ${p.detail}` }) : null);
   };
 
+  // What a new answer is asked to be: a research plan, or an ordinary
+  // answer with the composer's Search and Analyze.
+  const modes = (research) => ((research || box.research()) ? { research: research || box.research() } : { web_search: box.search(), analyze: box.analyze() });
+  const researchOf = (m) => { const p = m.parts.find((x) => x.type === "research"); return p && p.research ? p.research.depth : ""; };
+
+  // Research: a plan to edit and start, then the run's progress.
+  const planEdits = new Map(); // message id -> {depth, plan} being edited
+  const research = settings.research && settings.research.enabled ? settings.research : null;
+  const STEP_ICONS = { search: "search", read: "globe", file: "file", review: "refresh", write: "edit", wait: "clock" };
+  const researchNode = (r, m, isLast) => {
+    const busy = streaming || chat.running;
+    const stopped = m.status === "error" || m.status === "stopped";
+    const canStart = research && canWrite() && isLast && !busy && (r.stage === "plan" || (r.stage === "running" && stopped));
+    if (r.stage === "plan") return planCard(r, m, canStart);
+    const running = m.status === "streaming";
+    const counts = [`${r.searches || 0} search${r.searches === 1 ? "" : "es"}`, `${r.pages || 0} page${r.pages === 1 ? "" : "s"} tried`,
+      `${(r.sources || []).length} source${(r.sources || []).length === 1 ? "" : "s"}`].join(" · ");
+    const head = running ? (r.words ? `Writing the report — ${r.words} words so far` : "Researching…")
+      : r.stage === "done" ? "Research done" : stopped ? "Research didn't finish" : "Research";
+    const steps = (r.activity || []).map((a) => el("li", { class: `research-step ${a.status}` }, icon(STEP_ICONS[a.kind] || "compass"),
+      a.url ? extLink(a.url, a.text || hostOf(a.url)) : el("span", { text: a.text }),
+      a.detail ? el("span", { class: "muted", text: ` — ${a.detail}` }) : null));
+    const sources = (r.sources || []).map((x) => el("li", { value: String(x.n) },
+      x.kind === "web" ? extLink(x.url, x.title || hostOf(x.url)) : el("span", {}, icon("file"), el("span", { text: ` ${x.title} (a file of this chat)` }))));
+    return el("div", { class: `research-card ${running ? "running" : r.stage}` },
+      el("div", { class: "research-head" }, icon("compass"), el("strong", { text: head }),
+        el("span", { class: "muted sm", text: ` ${depthName(r.depth || "")} · ${counts}` })),
+      el("details", { class: "research-more", open: running }, el("summary", { class: "muted sm", text: "Plan and activity" }),
+        el("ol", { class: "research-plan-list" }, (r.plan || []).map((s) => el("li", { text: s.question }))),
+        steps.length ? el("ul", { class: "research-steps" }, steps) : null),
+      sources.length ? el("details", { class: "research-more" }, el("summary", { class: "muted sm", text: `Sources (${sources.length})` }),
+        el("ol", { class: "research-sources" }, sources)) : null,
+      canStart ? el("div", { class: "tool-actions" }, el("button", { type: "button", class: "btn sm", onclick: () => start(m, r.depth, r.plan) },
+        icon("refresh"), el("span", { text: "Start again" }))) : null);
+  };
+  const start = (m, depth, plan) => send(`${base}/research`, { message_id: m.id, depth, plan, model: box.model() });
+  const planCard = (r, m, canStart) => {
+    if (!canStart) {
+      return el("div", { class: "research-card plan" },
+        el("div", { class: "research-head" }, icon("compass"), el("strong", { text: "Research plan" }), el("span", { class: "muted sm", text: ` ${depthName(r.depth || "")}` })),
+        el("ol", { class: "research-plan-list" }, (r.plan || []).map((s) => el("li", {}, el("span", { text: s.question }),
+          el("span", { class: "muted sm", text: ` — searches: ${s.queries.join("; ")}` })))),
+        r.note ? el("p", { class: "muted sm", text: `Read as: ${r.note}` }) : null);
+    }
+    let ed = planEdits.get(m.id);
+    if (!ed) { ed = { depth: r.depth || research.default, plan: (r.plan || []).map((s) => ({ question: s.question, queries: [...s.queries] })) }; planEdits.set(m.id, ed); }
+    const maxSteps = research.max_steps || 6;
+    const list = el("ol", { class: "research-plan-edit" });
+    const redraw = () => list.replaceChildren(...ed.plan.map((s, i) => {
+      const q = el("input", { type: "text", class: "plan-question", value: s.question, maxlength: 500, "aria-label": `Question ${i + 1}` });
+      q.addEventListener("input", () => { s.question = q.value; });
+      const queries = s.queries.map((x, j) => {
+        const inp = el("input", { type: "text", class: "plan-query", value: x, maxlength: 300, "aria-label": `Search ${j + 1} for question ${i + 1}` });
+        inp.addEventListener("input", () => { s.queries[j] = inp.value; });
+        return el("span", { class: "plan-query-row" }, icon("search"), inp,
+          el("button", { type: "button", class: "icon-btn sm", title: "Remove this search", "aria-label": "Remove this search", onclick: () => { s.queries.splice(j, 1); redraw(); } }, icon("x")));
+      });
+      return el("li", { class: "research-plan-step" },
+        el("div", { class: "plan-step-head" }, q,
+          el("button", { type: "button", class: "icon-btn sm", title: "Remove this question", "aria-label": `Remove question ${i + 1}`, disabled: ed.plan.length < 2,
+            onclick: () => { ed.plan.splice(i, 1); redraw(); } }, icon("trash"))),
+        el("div", { class: "plan-queries" }, queries,
+          s.queries.length < 4 ? el("button", { type: "button", class: "link sm", onclick: () => { s.queries.push(""); redraw(); } }, icon("plus"), el("span", { text: "Add a search" })) : null));
+    }));
+    redraw();
+    const depthSel = el("select", { class: "chip-select", "aria-label": "Research depth" },
+      research.depths.map((d) => el("option", { value: d.name, text: `${depthName(d.name)}: ${depthHint(d)}` })));
+    depthSel.value = ed.depth;
+    depthSel.addEventListener("change", () => { ed.depth = depthSel.value; });
+    const addBtn = el("button", { type: "button", class: "btn sm", onclick: () => {
+      if (ed.plan.length >= maxSteps) { toast(`A plan has at most ${maxSteps} questions`); return; }
+      ed.plan.push({ question: "", queries: [""] });
+      redraw();
+    } }, icon("plus"), el("span", { text: "Add a question" }));
+    const startBtn = el("button", { type: "button", class: "btn sm primary", onclick: () => {
+      const plan = ed.plan.map((s) => ({ question: s.question.trim(), queries: s.queries.map((x) => x.trim()).filter(Boolean) })).filter((s) => s.question);
+      if (!plan.length) { toast("Add a question to research", "error"); return; }
+      start(m, ed.depth, plan).then((ok) => { if (ok) planEdits.delete(m.id); });
+    } }, icon("compass"), el("span", { text: "Start research" }));
+    return el("div", { class: "research-card plan" },
+      el("div", { class: "research-head" }, icon("compass"), el("strong", { text: "Research plan" })),
+      el("p", { class: "muted sm", text: "Check the questions and searches, then start. Searches are sent to the web search service as written; the pages found and this chat's files are read, and the model writes a report with numbered sources." }),
+      r.note ? el("p", { class: "muted sm", text: `Read as: ${r.note}` }) : null,
+      list,
+      el("div", { class: "tool-actions" }, addBtn, depthSel, startBtn));
+  };
+
   const renderMessage = (m, sibs, isLast) => {
     if (m.role === "user") {
       const text = messageText(m);
@@ -681,7 +797,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
         const ta = el("textarea", { class: "edit-input", value: text, rows: Math.min(12, text.split("\n").length + 1), "aria-label": "Edit message" });
         const save = form({ class: "edit-form" }, async () => {
           if (!ta.value.trim()) return;
-          await send(`${base}/messages`, { text: ta.value, parent_id: m.parent_id, model: box.model(), web_search: box.search(), analyze: box.analyze() });
+          await send(`${base}/messages`, { text: ta.value, parent_id: m.parent_id, model: box.model(), ...modes() });
         }, ta, m.attachments.length ? el("p", { class: "hint", text: "Attached files aren't sent again with the edited message." }) : null,
         el("div", { class: "actions" },
           el("button", { type: "button", class: "btn ghost sm", text: "Cancel", onclick: () => draw() }),
@@ -711,12 +827,13 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
         body.append(el("details", { class: "thinking" }, el("summary", { text: m.status === "streaming" && p === m.parts[m.parts.length - 1] ? "Thinking…" : "Thought process" }),
           el("div", { class: "thinking-text", text: p.text })));
       } else if (p.type === "tool") body.append(toolNode(p, m, isLast));
+      else if (p.type === "research" && p.research) body.append(researchNode(p.research, m, isLast));
       else if (p.type === "image" && p.text) body.append(el("p", { class: "muted sm", text: `The image model rewrote the prompt: “${p.text}”` }));
     }
     const pics = generatedOf(m);
     if (pics) body.append(pics);
     const imageAnswer = m.parts.some((p) => p.type === "image");
-    if (m.status === "streaming" && !m.parts.some((p) => p.type === "text") && !pics) body.append(el("div", { class: "typing", "aria-label": "Writing" }, el("span"), el("span"), el("span")));
+    if (m.status === "streaming" && !m.parts.some((p) => p.type === "text" || p.type === "research") && !pics) body.append(el("div", { class: "typing", "aria-label": "Writing" }, el("span"), el("span"), el("span")));
     if (m.status === "stopped") body.append(el("p", { class: "muted sm", text: "Stopped." }));
     if (m.status === "error") body.append(el("p", { class: "error", text: m.error || "The answer failed." }));
     const busy = streaming || chat.running;
@@ -727,7 +844,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
         text ? speakButton(() => text, { model: () => m.model || box.model(), local: () => modelLocal(m.model) }) : null,
         canWrite() && !busy ? el("button", { type: "button", class: "icon-btn sm", title: "Regenerate", "aria-label": "Regenerate answer", onclick: () => {
           // An answer the Image button made is made again by the image model.
-          send(`${base}/regenerate`, imageAnswer ? { message_id: m.parent_id, model: box.model(), image: true, ...box.imageOpts() } : { message_id: m.parent_id, model: box.model(), web_search: box.search(), analyze: box.analyze() });
+          send(`${base}/regenerate`, imageAnswer ? { message_id: m.parent_id, model: box.model(), image: true, ...box.imageOpts() } : { message_id: m.parent_id, model: box.model(), ...modes(researchOf(m)) });
         } }, icon("refresh")) : null,
         el("span", { class: "msg-meta", text: [m.model, m.output_tokens ? `${m.input_tokens + m.output_tokens} tokens` : ""].filter(Boolean).join(" · ") })));
   };
@@ -744,7 +861,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
     const last = path[path.length - 1];
     if (last && last.role === "user" && !streaming && !chat.running && canWrite()) {
       items.push(el("div", { class: "msg assistant" }, el("p", { class: "muted", text: "This message has no answer yet." }),
-        el("button", { type: "button", class: "btn sm", onclick: () => send(`${base}/regenerate`, { message_id: last.id, model: box.model(), web_search: box.search(), analyze: box.analyze() }) }, icon("refresh"), el("span", { text: "Answer it" }))));
+        el("button", { type: "button", class: "btn sm", onclick: () => send(`${base}/regenerate`, { message_id: last.id, model: box.model(), ...modes() }) }, icon("refresh"), el("span", { text: "Answer it" }))));
     }
     if (!path.length) items.push(emptyState("chat", "Start the conversation", "Send a message below."));
     list.replaceChildren(...items);
@@ -800,7 +917,9 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
           setTitle();
           if (titled) refreshRecents();
         } else if (ev === "start") {
-          messages.push(data);
+          // A started research plan is written into its own answer.
+          const i = messages.findIndex((x) => x.id === data.id);
+          if (i >= 0) messages[i] = data; else messages.push(data);
           liveId = data.id;
           chat.current_leaf = data.id;
           draw();
@@ -821,6 +940,13 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
           if (!m) return;
           const i = m.parts.findIndex((p) => p.type === "tool" && p.tool_id === data.tool_id);
           if (i >= 0) m.parts[i] = data; else m.parts.push(data);
+          drawLive();
+        } else if (ev === "research") {
+          // A research answer's plan and progress.
+          const m = messages.find((x) => x.id === liveId);
+          if (!m) return;
+          const i = m.parts.findIndex((p) => p.type === "research");
+          if (i >= 0) m.parts[i] = { type: "research", research: data }; else m.parts.unshift({ type: "research", research: data });
           drawLive();
         } else if (ev === "attachments") {
           // Pictures the image model made, shown while the answer goes on.

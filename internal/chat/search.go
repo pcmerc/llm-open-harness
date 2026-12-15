@@ -143,23 +143,9 @@ var searchReplyRe = regexp.MustCompile(`(?im)^\s*\**SEARCH\**\s*:\s*(.+?)\s*$`)
 // decideSearch asks the model whether the message needs a search, for
 // models without tools. It returns the query, or "" for none.
 func (r *Runner) decideSearch(ctx context.Context, req Request, path []*store.ChatMessage, st *turnState) (string, error) {
-	var b strings.Builder
-	// The previous exchange gives follow-up questions their subject.
-	n := len(path)
-	for i := max(0, n-3); i < n-1; i++ {
-		m := path[i]
-		text := Decode(m.Content).Text
-		if m.Role == store.ChatAssistant {
-			text = Decode(m.Content).AnswerText()
-		}
-		if text = strings.TrimSpace(text); text != "" {
-			fmt.Fprintf(&b, "<%s>\n%s\n</%s>\n", m.Role, cutUTF8(text, 1500), m.Role)
-		}
-	}
-	fmt.Fprintf(&b, "<latest_message>\n%s\n</latest_message>", cutUTF8(Decode(req.Parent.Content).Text, 4000))
 	resp, err := req.Model.Provider.Complete(ctx, llm.Request{
 		Model: req.Model.Model, System: decidePrompt, MaxTokens: 400,
-		Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.BlockText, Text: b.String()}}}},
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: []llm.ContentBlock{{Type: llm.BlockText, Text: conversation(path, Decode(req.Parent.Content).Text)}}}},
 	})
 	if resp != nil {
 		_ = r.Store.RecordUsage(context.WithoutCancel(ctx), store.Used(req.User.ID, resp.ModelOr(req.Model.Alias), store.UsageChat, resp.Usage))

@@ -23,6 +23,8 @@ type Stored struct {
 	Artifacts []ArtifactRef `json:"artifacts,omitempty"`
 	// Image (answers only) is set when the Image button made the answer.
 	Image *ImageTurn `json:"image,omitempty"`
+	// Research (answers only) is a research answer's plan and progress.
+	Research *ResearchState `json:"research,omitempty"`
 }
 
 // Decode reads a stored message; bad content reads as empty.
@@ -84,6 +86,8 @@ type Part struct {
 	// Code and Output (run_code): the code run, and what it printed.
 	Code   string `json:"code,omitempty"`
 	Output string `json:"output,omitempty"`
+	// Research (type research): the plan, progress and sources.
+	Research *ResearchState `json:"research,omitempty"`
 }
 
 // AttachmentInfo describes an attached file without its bytes.
@@ -133,6 +137,12 @@ func MakeView(m *store.ChatMessage, atts map[string]AttachmentInfo) View {
 	}
 	for _, src := range st.Sources {
 		v.Parts = append(v.Parts, sourcePart(src))
+	}
+	if st.Research != nil {
+		v.Parts = append(v.Parts, Part{Type: "research", Research: st.Research})
+		if st.Research.Stage == researchStagePlan {
+			return v // the plan's text is for the model; the UI shows the plan
+		}
 	}
 	v.Parts = append(v.Parts, TurnParts(st.Turn, st.Artifacts)...)
 	if st.Image != nil {

@@ -82,6 +82,9 @@ type Runner struct {
 	// Code runs Python in the sandbox (run_code and the Analyze button);
 	// nil when chat.code is off.
 	Code *Code
+	// Research runs deep research (the Research button); nil when
+	// chat.research is off.
+	Research *Research
 	// SaveInterval is how often a streaming answer is saved (default 1s).
 	SaveInterval time.Duration
 	// CompactionRatio is the fraction of a model's context window at which
@@ -108,6 +111,11 @@ type Request struct {
 	// may run the Python blocks they write, and models with it are told to
 	// use run_code.
 	Analyze bool
+	// Research (quick, standard or deep): the user turned on Research, so
+	// the answer is a research plan for them to edit and start.
+	Research string
+	// ResearchRun runs a research plan the user started, in its answer.
+	ResearchRun *ResearchRun
 }
 
 const (
@@ -154,7 +162,9 @@ type turnState struct {
 	// runs saved); image is set when the Image button made the answer.
 	images []AttachmentInfo
 	image  *ImageTurn
-	dirty  bool
+	// research is a research answer's plan and progress.
+	research *ResearchState
+	dirty    bool
 }
 
 func (t *turnState) content() string {
@@ -175,7 +185,7 @@ func (t *turnState) contentLocked() string {
 		}
 		turn = append(turn, llm.Message{Role: llm.RoleAssistant, Content: blocks})
 	}
-	return Stored{Turn: turn, Sources: t.sources, Artifacts: t.artifacts, Image: t.image}.Encode()
+	return Stored{Turn: turn, Sources: t.sources, Artifacts: t.artifacts, Image: t.image, Research: t.research}.Encode()
 }
 
 // Answer writes an answer to req.Parent as a new assistant message, which
@@ -210,7 +220,23 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 
 	msg := &store.ChatMessage{ChatID: req.Chat.ID, ParentID: req.Parent.ID, Role: store.ChatAssistant,
 		Content: Stored{}.Encode(), Model: req.Model.Alias, Status: store.ChatStreaming}
-	if err := r.Store.AddChatMessage(ctx, req.User.ID, msg); err != nil {
+	timeout := r.Cfg.RunTimeout
+	if rr := req.ResearchRun; rr != nil {
+		// A started research plan is written into the plan's answer.
+		msg = rr.Message
+		msg.Status, msg.Error, msg.Model = store.ChatStreaming, "", req.Model.Alias
+		if err := r.Store.UpdateChatMessage(ctx, msg); err != nil {
+			return nil, err
+		}
+		if err := r.Store.SetChatLeaf(ctx, req.Chat.ID, msg.ID); err != nil {
+			return nil, err
+		}
+		if r.Research != nil {
+			if d, ok := r.Research.Cfg.Depth(rr.Depth); ok {
+				timeout = d.Timeout
+			}
+		}
+	} else if err := r.Store.AddChatMessage(ctx, req.User.ID, msg); err != nil {
 		return nil, err
 	}
 	send("start", MakeView(msg, nil))
@@ -226,7 +252,7 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	runCtx, cancelTimeout := context.WithTimeout(runCtx, r.Cfg.RunTimeout)
+	runCtx, cancelTimeout := context.WithTimeout(runCtx, timeout)
 	defer cancelTimeout()
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -237,9 +263,14 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 
 	metrics.RunsActive.Add(1, "chat")
 	var err error
-	if req.Image {
+	switch {
+	case req.Image:
 		err = r.imageRun(runCtx, req, st, send)
-	} else {
+	case req.ResearchRun != nil:
+		err = r.researchRun(runCtx, req, st, send)
+	case req.Research != "":
+		err = r.researchPlan(runCtx, req, st, send)
+	default:
 		err = r.run(runCtx, req, st, send)
 	}
 	metrics.RunsActive.Add(-1, "chat")
@@ -271,7 +302,7 @@ func (r *Runner) Answer(ctx context.Context, req Request, emit Emit) (*store.Cha
 		// Stop pressed, or the server shut down.
 		msg.Status, err = store.ChatStopped, nil
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
-		msg.Status, msg.Error = store.ChatError, fmt.Sprintf("The answer took longer than %s and was stopped.", r.Cfg.RunTimeout)
+		msg.Status, msg.Error = store.ChatError, fmt.Sprintf("The answer took longer than %s and was stopped.", timeout)
 	default:
 		msg.Status, msg.Error = store.ChatError, errorText(err)
 	}

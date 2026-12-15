@@ -411,6 +411,16 @@ chat:
     pdf_font: ""              # optional TrueType font (.ttf/.ttc, at most 30 MB) embedded in PDFs for characters
                               # Helvetica/Courier lack, e.g. /usr/share/fonts/noto/NotoSans-Regular.ttf
     converters: 4             # Word/Excel/PowerPoint/PDF conversions at once (1-64)
+  research:                   # deep research: the Research button (off by default)
+    enabled: false            # needs chat.web_search and page reading (chat.web_fetch)
+    allowed_roles: []         # empty = every role that can write messages
+    max_concurrent: 4         # research runs at once on this server; later ones wait
+    parallel: 3               # pages one run reads and takes notes on at once (1-8)
+    page_chars: 12000         # text of one page or file the model takes notes on
+    max_steps: 6              # questions in a plan (1-12)
+    quick:    {rounds: 1, searches: 4,  pages: 6,  timeout: 5m}
+    standard: {rounds: 2, searches: 10, pages: 15, timeout: 10m}
+    deep:     {rounds: 3, searches: 20, pages: 30, timeout: 20m}
   code:                       # Python in the sandbox: a run_code tool and the Analyze button (off by default)
     enabled: false            # needs sandbox.mode docker, kubernetes or firecracker; runs never get a network
     image: ""                 # docker/kubernetes; "" = sandbox.image. Try ghcr.io/pcmerc/llm-open-harness/sandbox-analysis:VERSION

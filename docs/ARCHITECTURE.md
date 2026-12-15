@@ -59,6 +59,7 @@
 | `internal/ratelimit` | Per-IP and per-user token buckets and a per-user concurrent-run cap; memory, Redis (Lua, shared) or database backends. |
 | `internal/chat` | The Chat harness: a message tree with versions, the answer runner (streaming, stop, run leases, context fitting, attachments resent within a budget), linked pages read for every model ("sources"), document text planned into the context window, web search (the `web_search` tool, or an automatic search decision and result pages for models without tools), the vision describer (pictures and scanned PDF pages read by a vision model for models that can't, pages rendered with pdftoppm), the `web_fetch` and memory tools for models that call tools, skills (listed in the prompt, loaded by tool models, given with `/name` or picked by one short call for models without tools), the SSRF-safe page fetcher and the chat system prompt. |
 | `internal/skills` | Skills: SKILL.md parsing and checks, zip import and GitHub archive discovery (Claude Code plugin layout or any folder of skills) read in memory with size, entry and path limits, the download at a pinned commit, the per-user catalog (own skills, then shared ones), the `use_skill`, `read_skill_file` and `run_skill_script` tool definitions shared by Chat and coding sessions, and script runs in the sandbox without network. |
+| `internal/chat/research.go` | Deep research: the plan answer, then searches, page and file reading, notes per source, follow-up rounds and the report with checked citations, saved as an artifact. |
 | `internal/chat/code.go` | Code execution in Chat: run workspaces, copying the chat's files in, finding and keeping the files a run wrote, the `run_code` tool and Analyze for models without tools. |
 | `internal/imagegen` | Text-to-image clients: the OpenAI Images API (OpenAI and compatible local servers), Stable Diffusion WebUI, ComfyUI (an admin workflow with placeholders, queued and polled), Bedrock (Titan Image, Nova Canvas, Stability) and Vertex Imagen. Base64 answers only, size caps, PNG/JPEG/WebP checks, no redirects, errors without provider bodies. |
 | `internal/voice` | Speech-to-text and text-to-speech clients for OpenAI-compatible `/audio/transcriptions` and `/audio/speech` (OpenAI, LocalAI, vLLM, Speaches, Kokoro): multipart uploads from memory, no redirects, size-capped answers, audio signature checks, errors without provider bodies. |
@@ -118,6 +119,18 @@ approval path.
   an `attachments` event. For models without tools, Analyze turns the first
   Python block of an answer into a `run_code` call (`analyzeCall`) and sends
   calls and results to the model as text (`textTurn`).
+* *Research:* `Request.Research` makes the answer a plan (`researchPlan`:
+  one completion parsed into `PlanStep`s, kept in `Stored.Research`).
+  `POST /v1/chats/{id}/research` starts it with the user's edits
+  (`Request.ResearchRun`): `Answer` reuses the plan's message and the
+  depth's timeout, and `researchRun` takes one of `max_concurrent` slots,
+  takes notes on the chat's and project's files (ranked with the project
+  index), then per round runs searches, picks unread results (at most 3 per
+  host) and reads and notes them `parallel` at a time, asking for follow-up
+  searches between rounds. `write` streams the report from the numbered
+  notes, `cleanReport` checks citations and links, and the report is saved
+  with `artifactSet.create`; progress goes out as `research` events and is
+  saved with the message.
 * *Voice:* the browser records with MediaRecorder (silence detection for
   hands-free) and posts the audio to `/v1/voice/transcriptions`, which checks
   role, model locality and budgets, holds the audio in memory for the one

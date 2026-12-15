@@ -176,6 +176,7 @@ type env struct {
 	model  registry.Model
 	audits []string
 	events []string
+	amu    sync.Mutex
 }
 
 func setup(t *testing.T) *env {
@@ -205,7 +206,9 @@ func setup(t *testing.T) *env {
 	e.r = &Runner{Store: st, Cfg: cfg.Chat, Fetcher: testFetcher(t), SaveInterval: 20 * time.Millisecond, LeaseTTL: 600 * time.Millisecond,
 		Audit: func(_ context.Context, _, action, _ string, detail any) {
 			b, _ := json.Marshal(detail)
+			e.amu.Lock()
 			e.audits = append(e.audits, action+" "+string(b))
+			e.amu.Unlock()
 		}}
 	return e
 }

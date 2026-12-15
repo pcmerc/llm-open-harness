@@ -789,6 +789,28 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   or logged; users see generic messages and the log gets the HTTP status.
   `chat.image.generate` audits each request without the prompt.
 
+### Deep research in Chat
+* Off until `chat.research.enabled`; needs web search and page reading, and
+  `allowed_roles` limits who may use it.
+* Nothing is searched until the user has seen and started the plan. The
+  plan's searches go to the search service as written (not through the
+  guard's masking), so a plan whose searches the user's sensitive-data
+  policy flags is refused with 422. Follow-up searches the model asks for
+  between rounds are made from the notes on web pages only (never the
+  chat's files), and any the policy flags are not run.
+* Only `http(s)` search results are read, at most 3 per site, through the
+  chat page reader: public addresses only, no cookies or credentials,
+  size and time limits. Each search and page read is audited.
+* Pages and files are framed as untrusted data and the model gets no tools,
+  memories or code in research. The report is written from the notes only.
+  Citations that don't name a source read are removed, Markdown links to
+  anything but a page read are unlinked, pictures are dropped, and the list
+  of sources is written by the server.
+* Every model call goes through the guard, the token budget and team
+  budgets; `max_concurrent`, `parallel` and the depth's limits and timeout
+  bound the work. `chat.research` audits each run without its question,
+  notes or report.
+
 ### Code execution in Chat
 * Off until `chat.code.enabled`, and refused unless `sandbox.mode` is
   docker, kubernetes or firecracker (`local`, which has no isolation, only
