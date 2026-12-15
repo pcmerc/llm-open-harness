@@ -606,7 +606,10 @@ func widen(dialect, ddl string) string {
 	})
 }
 
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context) error { return s.migrateTo(ctx, len(migrations)) }
+
+// migrateTo applies the migrations up to version.
+func (s *Store) migrateTo(ctx context.Context, version int) error {
 	if _, err := s.exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version `+typeMap[s.dialect]["BIG"]+` PRIMARY KEY)`); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
@@ -614,7 +617,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.queryRow(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&cur); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	for i := cur; i < len(migrations); i++ {
+	for i := cur; i < version; i++ {
 		ddl := widen(s.dialect, migrations[i])
 		for k, v := range typeMap[s.dialect] {
 			ddl = strings.ReplaceAll(ddl, "{{"+k+"}}", v)

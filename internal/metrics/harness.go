@@ -19,6 +19,7 @@ var (
 	AuditStreamed = Default.Counter("harness_audit_stream_events_total", "Audit events sent to an audit stream, by stream and outcome (delivered, failed).", "stream", "outcome")
 	AuditBacklog  = Default.Gauge("harness_audit_stream_backlog", "Audit events not yet delivered to an audit stream.", "stream")
 	Backups       = Default.Counter("harness_backups_total", "Backup runs by outcome (ok, failed).", "outcome")
+	BackupLastOK  = Default.Gauge("harness_backup_last_success_timestamp_seconds", "When this replica last finished a backup (Unix time).")
 	LLMFallbacks  = Default.Counter("harness_llm_fallbacks_total", "Requests moved to a fallback model after an outage, by model and fallback.", "model", "fallback")
 	LLMTokens     = Default.Counter("harness_llm_tokens_total", "Tokens by provider, model and kind (input, output, cache_read, cache_write). Input includes cached tokens.", "provider", "model", "kind")
 

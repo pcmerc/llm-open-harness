@@ -20,6 +20,7 @@ import (
 
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/backup"
 	"github.com/pcmerc/llm-open-harness/internal/chat"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/docs"
@@ -28,6 +29,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/metrics"
 	"github.com/pcmerc/llm-open-harness/internal/office"
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
+	"github.com/pcmerc/llm-open-harness/internal/schedule"
 	"github.com/pcmerc/llm-open-harness/internal/semantic"
 	"github.com/pcmerc/llm-open-harness/internal/skills"
 	"github.com/pcmerc/llm-open-harness/internal/store"
@@ -76,6 +78,11 @@ type Server struct {
 	closing atomic.Bool // set by Shutdown; stops queued messages starting
 
 	budgets budgetCache
+
+	// Backups takes backups; nil when backup.key_env is unset.
+	Backups    *backup.Service
+	backupCtx  context.Context
+	backupCron *schedule.Cron
 }
 
 type ctxKey int
@@ -244,7 +251,7 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
-	}, append(append(append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), s.guardRoutes(a)...), append(s.budgetRoutes(a), s.auditRoutes(a)...)...), append(s.scimRoutes(), s.gitRoutes(a)...)...)...)
+	}, append(append(append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), s.guardRoutes(a)...), append(append(s.budgetRoutes(a), s.auditRoutes(a)...), s.backupRoutes(a)...)...), append(s.scimRoutes(), s.gitRoutes(a)...)...)...)
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.

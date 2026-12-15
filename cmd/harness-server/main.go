@@ -29,6 +29,7 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/agent"
 	"github.com/pcmerc/llm-open-harness/internal/auditstream"
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/backup"
 	"github.com/pcmerc/llm-open-harness/internal/changes"
 	"github.com/pcmerc/llm-open-harness/internal/config"
 	"github.com/pcmerc/llm-open-harness/internal/egress"
@@ -41,6 +42,8 @@ import (
 	"github.com/pcmerc/llm-open-harness/internal/ratelimit"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox"
 	"github.com/pcmerc/llm-open-harness/internal/sandbox/fcproto"
+	"github.com/pcmerc/llm-open-harness/internal/schedule"
+	"github.com/pcmerc/llm-open-harness/internal/seal"
 	"github.com/pcmerc/llm-open-harness/internal/server"
 	"github.com/pcmerc/llm-open-harness/internal/store"
 	"github.com/pcmerc/llm-open-harness/internal/tools"
@@ -111,6 +114,28 @@ func run(cfgPath string, args []string) error {
 	if keys != nil {
 		slog.Info("encryption at rest enabled", "key_id", keys.KeyID(), "previous_keys", len(cfg.Encryption.PreviousKeyEnvs))
 	}
+	// Backups: the key, target and schedule are checked before the store
+	// opens, like the other secrets.
+	var backupKeys *seal.Keyring
+	var backupCron *schedule.Cron
+	if cfg.Backup.Enabled() && !migrateOnly {
+		if backupKeys, err = backup.NewKeyring(cfg.Backup); err != nil {
+			return err
+		}
+		if cfg.Backup.Schedule != "" {
+			if backupCron, err = schedule.ParseCron(cfg.Backup.Schedule); err != nil {
+				return fmt.Errorf("backup.schedule: %w", err)
+			}
+			if gap := backupCron.MinGap(time.Now(), time.UTC); gap < time.Hour {
+				return fmt.Errorf("backup.schedule: backups must be at least an hour apart")
+			}
+		}
+	}
+	if len(args) > 0 && args[0] == "restore" {
+		// Restores into a new, empty database, so it runs before the
+		// store opens (and migrates) it.
+		return restoreCmd(ctx, cfg, keys, backupKeys, pepper, args[1:])
+	}
 	st, err := store.Open(ctx, cfg.Database.Driver, cfg.Database.DSN)
 	if err != nil {
 		return err
@@ -140,6 +165,16 @@ func run(cfgPath string, args []string) error {
 	if err != nil {
 		return err
 	}
+	var backups *backup.Service
+	if backupKeys != nil {
+		target, err := backup.NewTarget(cfg.Backup)
+		if err != nil {
+			return err
+		}
+		backups = &backup.Service{Store: st, Keys: backupKeys, Target: target, DataKeys: keys, PepperCheck: backup.PepperCheck(pepper),
+			LibraryRoot: cfg.Library.Root, WorkspaceRoot: cfg.Sandbox.WorkspaceRoot, IncludeWorkspaces: cfg.Backup.IncludeWorkspaces,
+			KeepLast: cfg.Backup.KeepLast, KeepDays: cfg.Backup.KeepDays}
+	}
 
 	if len(args) > 0 {
 		switch args[0] {
@@ -147,8 +182,10 @@ func run(cfgPath string, args []string) error {
 			return bootstrap(ctx, st, tokens, args[1:])
 		case "audit":
 			return auditCmd(ctx, st, args[1:])
+		case "backup", "backups":
+			return backupCmd(ctx, backups, args)
 		default:
-			return fmt.Errorf("unknown subcommand %q (bootstrap|migrate|reencrypt|audit|egress-relay)", args[0])
+			return fmt.Errorf("unknown subcommand %q (bootstrap|migrate|reencrypt|audit|backup|backups|restore|egress-relay)", args[0])
 		}
 	}
 
@@ -245,6 +282,11 @@ func run(cfgPath string, args []string) error {
 		st.AuditHook = streamer.Wake
 		go streamer.Run(ctx)
 		slog.Info("audit streaming enabled", "streams", len(cfg.Audit.Streams))
+	}
+	srv.Backups = backups
+	srv.StartBackups(ctx, backupCron)
+	if backups != nil {
+		slog.Info("backups enabled", "target", backups.Target.String(), "schedule", cfg.Backup.Schedule, "workspaces", cfg.Backup.IncludeWorkspaces)
 	}
 	srv.StartScheduler(ctx)
 	srv.StartJanitor(ctx)
@@ -588,4 +630,85 @@ func auditCmd(ctx context.Context, st *store.Store, args []string) error {
 		return fmt.Errorf("audit log: %s", v.Problem)
 	}
 	return nil
+}
+
+// backupCmd runs "backup" (take one now) and "backups" (list stored ones).
+func backupCmd(ctx context.Context, svc *backup.Service, args []string) error {
+	if svc == nil {
+		return errors.New("backups are off: set backup.key_env and backup.dir or backup.s3")
+	}
+	if len(args) != 1 {
+		return fmt.Errorf("usage: harness-server %s", args[0])
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if args[0] == "backups" {
+		objs, err := svc.Target.List(ctx)
+		if err != nil {
+			return err
+		}
+		return enc.Encode(objs)
+	}
+	res, err := svc.Run(ctx, "", "")
+	if err != nil {
+		return err
+	}
+	return enc.Encode(res)
+}
+
+// restoreCmd runs "restore": without -yes it only checks the backup and
+// says what it holds; with -yes it restores it into the configured (new,
+// empty) database and (empty) library and workspace directories.
+func restoreCmd(ctx context.Context, cfg *config.Config, keys, backupKeys *seal.Keyring, pepper []byte, args []string) error {
+	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	name := fs.String("name", "", "backup to restore, as \"harness-server backups\" lists it")
+	file := fs.String("file", "", "restore a backup file from this path instead")
+	yes := fs.Bool("yes", false, "restore (without it, only check the backup)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if backupKeys == nil {
+		return errors.New("set backup.key_env to the key the backup was written with")
+	}
+	if (*name == "") == (*file == "") {
+		return errors.New("usage: harness-server restore -name NAME | -file PATH [-yes]")
+	}
+	var f backup.File
+	var err error
+	if *file != "" {
+		f, err = backup.OpenFile(*file)
+	} else {
+		var target backup.Target
+		if target, err = backup.NewTarget(cfg.Backup); err == nil {
+			f, err = target.Open(ctx, *name)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	hdr, err := backup.ReadHeader(backupKeys, f)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if !*yes {
+		enc.Encode(hdr)
+		fmt.Fprintln(os.Stderr, "The backup can be read. Run again with -yes to restore it into", cfg.Database.Driver, "and", cfg.Library.Root, "and", cfg.Sandbox.WorkspaceRoot)
+		return nil
+	}
+	r, err := backup.Restore(ctx, backupKeys, f, backup.RestoreOptions{Driver: cfg.Database.Driver, DSN: cfg.Database.DSN,
+		LibraryRoot: cfg.Library.Root, WorkspaceRoot: cfg.Sandbox.WorkspaceRoot, DataKeys: keys, PepperCheck: backup.PepperCheck(pepper)})
+	if err != nil {
+		return fmt.Errorf("restore failed: %w", err)
+	}
+	defer r.Store.Close()
+	r.Store.Keys, r.Store.AuditKey = keys, store.AuditChainKey(pepper)
+	if err := r.Store.Audit(ctx, "", "backup.restored", hdr.Name, "", map[string]any{"created_at": hdr.CreatedAt,
+		"app_version": hdr.AppVersion, "schema_version": hdr.SchemaVersion, "from_driver": hdr.Driver, "tables": r.Manifest.Tables, "files": r.Manifest.Files}); err != nil {
+		return err
+	}
+	slog.Info("backup restored", "name", hdr.Name, "created_at", hdr.CreatedAt)
+	return enc.Encode(r.Manifest)
 }

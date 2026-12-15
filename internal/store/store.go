@@ -47,6 +47,9 @@ type Store struct {
 	// AuditHook, when set, is called after each audit entry is written
 	// (it wakes the audit streams).
 	AuditHook func()
+	// restoreVersion is the backup's schema version while a restore
+	// imports rows (OpenForRestore); 0 otherwise.
+	restoreVersion int
 }
 
 // Additional authenticated data binding each sealed value to its row.

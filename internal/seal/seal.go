@@ -220,3 +220,19 @@ func (k *Keyring) CurrentFile(data []byte) bool {
 	rest := data[min(len(data), len(fileMagic)):]
 	return IsSealedFile(data) && len(rest) >= idLen && bytes.Equal(rest[:idLen], k.current.id[:])
 }
+
+// HasKey reports whether the keyring holds the key with id (hex, as KeyID
+// returns it).
+func (k *Keyring) HasKey(id string) bool {
+	if k == nil {
+		return false
+	}
+	b, err := hex.DecodeString(id)
+	if err != nil || len(b) != idLen {
+		return false
+	}
+	var kid [idLen]byte
+	copy(kid[:], b)
+	_, ok := k.byID[kid]
+	return ok
+}
