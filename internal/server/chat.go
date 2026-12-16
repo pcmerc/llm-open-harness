@@ -194,6 +194,9 @@ type chatInput struct {
 	// CompactAt: the chat's own compaction point, lower than the
 	// server's; 0 uses the server's.
 	CompactAt *float64 `json:"compact_at"`
+	// AssistantID starts the chat with an assistant the user can use. Set
+	// only when the chat is created.
+	AssistantID *string `json:"assistant_id"`
 }
 
 func (s *Server) applyChat(r *http.Request, c *store.Chat, in chatInput) string {
@@ -235,10 +238,38 @@ func (s *Server) createChat(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	c := &store.Chat{UserID: principal(r).User.ID}
+	user := principal(r).User
+	c := &store.Chat{UserID: user.ID}
 	if msg := s.applyChat(r, c, in); msg != "" {
 		writeErr(w, 400, msg)
 		return
+	}
+	if in.AssistantID != nil && *in.AssistantID != "" {
+		if s.Cfg.Chat.Assistants.Disabled {
+			writeErr(w, 400, "assistants are turned off")
+			return
+		}
+		a, err := s.Store.GetAssistant(r.Context(), *in.AssistantID)
+		var access store.AssistantAccess
+		if err == nil {
+			access, err = s.Store.AssistantAccessFor(r.Context(), a, user.ID)
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.internal(w, r, err)
+			return
+		}
+		if err != nil || access == store.AssistantNone {
+			writeErr(w, 400, "assistant not found")
+			return
+		}
+		c.AssistantID = a.ID
+		// The assistant's model, unless the request named one or the
+		// user's role can't use it.
+		if in.Model == nil && a.Spec.Model != "" {
+			if _, msg := s.chatModel(user.Role, a.Spec.Model); msg == "" {
+				c.Model = a.Spec.Model
+			}
+		}
 	}
 	if err := s.Store.CreateChat(r.Context(), c); err != nil {
 		s.internal(w, r, err)
@@ -352,6 +383,10 @@ func (s *Server) updateChat(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	if in.AssistantID != nil {
+		writeErr(w, 400, "a chat's assistant is set when it is created; start a new chat")
+		return
+	}
 	if msg := s.applyChat(r, c, in); msg != "" {
 		writeErr(w, 400, msg)
 		return
@@ -424,9 +459,12 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := principal(r).User
-	model, effort, msg := s.chatRunModel(c, user.Role, in.Model, in.Effort)
-	if msg != "" {
-		writeErr(w, 400, msg)
+	asst, model, effort, ok := s.answerSetup(w, r, c, in.Model, in.Effort)
+	if !ok {
+		return
+	}
+	if code, msg := checkAssistantModes(asst, in.WebSearch, in.imageInput, in.codeInput, in.researchInput); code != 0 {
+		writeErr(w, code, msg)
 		return
 	}
 	if code, msg := s.checkImage(in.imageInput, user.Role, model, in.Text, len(in.Attachments)); code != 0 {
@@ -505,7 +543,7 @@ func (s *Server) postChatMessage(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, in.imageInput, answerMode{analyze: in.Analyze, research: in.Research}, true, masked)
+	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, in.imageInput, answerMode{analyze: in.Analyze, research: in.Research, assistant: asst}, true, masked)
 }
 
 // searchName is the web search service's name, "" when search is off.
@@ -575,9 +613,12 @@ func (s *Server) regenerateChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "message_id must be a user message in this chat")
 		return
 	}
-	model, effort, msg := s.chatRunModel(c, principal(r).User.Role, in.Model, in.Effort)
-	if msg != "" {
-		writeErr(w, 400, msg)
+	asst, model, effort, ok := s.answerSetup(w, r, c, in.Model, in.Effort)
+	if !ok {
+		return
+	}
+	if code, msg := checkAssistantModes(asst, in.WebSearch, in.imageInput, in.codeInput, in.researchInput); code != 0 {
+		writeErr(w, code, msg)
 		return
 	}
 	if code, msg := s.checkImage(in.imageInput, principal(r).User.Role, model, chat.Decode(m.Content).Text, len(m.Attachments)); code != 0 {
@@ -599,7 +640,7 @@ func (s *Server) regenerateChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, in.imageInput, answerMode{analyze: in.Analyze, research: in.Research}, false, nil)
+	s.streamAnswer(w, r, c, m, model, effort, in.WebSearch, in.imageInput, answerMode{analyze: in.Analyze, research: in.Research, assistant: asst}, false, nil)
 }
 
 // streamAnswer writes the answer as server-sent events. Generation goes on
@@ -663,7 +704,7 @@ func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, c *store.C
 	}()
 	_, err := s.Chat.Answer(ctx, chat.Request{Chat: c, User: principal(r).User, Parent: parent, Model: model, Effort: effort,
 		Search: search && s.Chat.Search != nil, Image: img.Image, ImageSize: img.ImageSize, ImageCount: img.ImageCount,
-		Analyze: mode.analyze, Research: mode.research, ResearchRun: mode.run}, emit)
+		Analyze: mode.analyze, Research: mode.research, ResearchRun: mode.run, Assistant: mode.assistant}, emit)
 	switch {
 	case errors.Is(err, store.ErrChatBusy):
 		emit("error", map[string]string{"error": "an answer is still being written"})
@@ -1120,6 +1161,9 @@ func (s *Server) getChatSettings(w http.ResponseWriter, r *http.Request) {
 		"code":              s.codeSettings(principal(r).User.Role),
 		"research":          s.researchSettings(principal(r).User.Role),
 		"project_limits":    map[string]any{"max_files": c.Projects.MaxFiles, "max_total_bytes": c.Projects.MaxTotalBytes},
+		"assistants": map[string]any{"enabled": !c.Assistants.Disabled, "can_create": !c.Assistants.Disabled && c.Assistants.CanCreate(principal(r).User.Role),
+			"max_files": c.Assistants.MaxFiles, "max_total_bytes": c.Assistants.MaxTotalBytes, "max_starters": maxAssistantStarters,
+			"max_editors": c.Assistants.MaxEditors},
 	})
 }
 

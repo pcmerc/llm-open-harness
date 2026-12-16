@@ -57,10 +57,11 @@ func (s *Store) ids(ctx context.Context, q string, args ...any) ([]string, error
 }
 
 // DeleteUser removes a user and everything they own: sessions, chats,
-// projects, library entries, memories, skills, schedules, settings,
-// credentials, shares to and from them, queued mail and usage. Skills they
-// shared with everyone are handed to keepSharedFor (an administrator) when
-// that user exists, so shared skills don't vanish for everyone. The audit
+// projects, library entries, memories, skills, assistants, schedules,
+// settings, credentials, shares to and from them, queued mail and usage.
+// Skills they shared with everyone and assistants approved for the whole
+// organization are handed to keepSharedFor (an administrator) when that
+// user exists, so they don't vanish for everyone. The audit
 // log is kept. It returns the deleted session ids so their workspaces can
 // be removed from disk. Each step is idempotent: a purge interrupted half
 // way is finished by the next one.
@@ -88,9 +89,26 @@ func (s *Store) DeleteUser(ctx context.Context, id, keepSharedFor string) ([]str
 			if _, err := s.exec(ctx, `UPDATE skills SET user_id=?, updated_at=? WHERE user_id=? AND shared=1`, keepSharedFor, now(), id); err != nil {
 				return nil, err
 			}
+			// Assistants approved for the whole organization stay too.
+			if _, err := s.exec(ctx, `UPDATE assistant_files SET user_id=? WHERE assistant_id IN (SELECT id FROM assistants WHERE user_id=? AND org=1)`, keepSharedFor, id); err != nil {
+				return nil, err
+			}
+			if _, err := s.exec(ctx, `UPDATE assistants SET user_id=?, updated_at=? WHERE user_id=? AND org=1`, keepSharedFor, now(), id); err != nil {
+				return nil, err
+			}
+		}
+	}
+	assistants, err := s.ids(ctx, `SELECT id FROM assistants WHERE user_id=?`, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, aid := range assistants {
+		if err := s.DeleteAssistant(ctx, aid); err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
 		}
 	}
 	for _, q := range []string{
+		`DELETE FROM assistant_editors WHERE user_id=?`,
 		`DELETE FROM team_shares WHERE kind='` + ShareChatProject + `' AND item_id IN (SELECT id FROM chat_projects WHERE user_id=?)`,
 		`DELETE FROM team_shares WHERE kind='` + ShareSkill + `' AND item_id IN (SELECT id FROM skills WHERE user_id=?)`,
 		`DELETE FROM team_members WHERE user_id=?`,

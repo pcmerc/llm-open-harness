@@ -362,7 +362,7 @@ type localDoc struct {
 }
 
 // localDocs reads the text of the files on the chat's current branch and
-// of its project's knowledge files.
+// of its assistant's and project's knowledge files.
 func (r *Runner) localDocs(ctx context.Context, req Request, path []*store.ChatMessage) []localDoc {
 	var out []localDoc
 	seen := map[string]bool{}
@@ -381,15 +381,10 @@ func (r *Runner) localDocs(ctx context.Context, req Request, path []*store.ChatM
 		}
 		out = append(out, localDoc{id: a.ID, name: a.Name, text: a.Text, item: it, paged: a.Pages > 0})
 	}
-	if req.Chat.ProjectID != "" {
-		if p, err := r.Store.GetChatProject(ctx, req.Chat.ProjectID); err == nil && p.UserID == req.User.ID {
-			files, err := r.Store.ListChatProjectFiles(ctx, p.ID, true)
-			if err == nil {
-				for _, f := range files {
-					if strings.TrimSpace(f.Content) != "" {
-						out = append(out, localDoc{id: f.ID, name: f.Name, text: f.Content, item: semantic.ProjectFileItem(f)})
-					}
-				}
+	if _, know, err := r.loadKnowledge(ctx, req); err == nil {
+		for _, f := range know.files {
+			if strings.TrimSpace(f.Content) != "" {
+				out = append(out, localDoc{id: f.ID, name: f.Name, text: f.Content, item: know.item(f)})
 			}
 		}
 	}

@@ -116,6 +116,9 @@ type Request struct {
 	Research string
 	// ResearchRun runs a research plan the user started, in its answer.
 	ResearchRun *ResearchRun
+	// Assistant is the chat's assistant, which the user may use; nil for a
+	// plain chat.
+	Assistant *store.Assistant
 }
 
 const (
@@ -584,27 +587,26 @@ func (r *Runner) prepare(ctx context.Context, req Request, path []*store.ChatMes
 	}
 	fetchOn := r.Fetcher != nil && !r.Cfg.WebFetch.Disabled
 	searchOn := r.Search != nil && req.Search
-	var project *store.ChatProject
-	var files []*store.ChatProjectFile
-	if req.Chat.ProjectID != "" {
-		if p, err := r.Store.GetChatProject(ctx, req.Chat.ProjectID); err == nil && p.UserID == req.User.ID {
-			project = p
-			if files, err = r.Store.ListChatProjectFiles(ctx, p.ID, true); err != nil {
-				return nil, err
-			}
-		}
+	project, know, err := r.loadKnowledge(ctx, req)
+	if err != nil {
+		return nil, err
 	}
-	// Project files go into the prompt whole when they fit; otherwise the
+	files := know.files
+	// Knowledge files go into the prompt whole when they fit; otherwise the
 	// passages that best match each message go with it, and models with
 	// tools can search the files.
 	room := docRoom(req.Model.ContextWindow, req.Model.MaxTokens)
 	rt := newRetriever(r, req)
 	var pidx *projectIndex
 	if len(files) > 0 && !projectFits(files, room) {
-		pidx = newProjectIndex(rt, files)
+		pidx = newProjectIndex(rt, files, know.item)
 	}
 	pin := PromptInput{Base: r.Cfg.SystemPrompt, Now: time.Now(), UserName: req.User.Name, Project: project, Files: files, FilesExcerpted: pidx != nil,
 		MemoryMax: r.Cfg.Memory.MaxChars, Fetch: fetchOn, Hosts: r.Cfg.WebFetch.AllowedHosts, Tools: tools}
+	if a := req.Assistant; a != nil {
+		pin.Assistant = &a.Spec
+		pin.AssistantFiles = len(know.assistant)
+	}
 	var arts *artifactSet
 	if !r.Cfg.Artifacts.Disabled {
 		if arts, err = r.loadArtifacts(ctx, req, path, st); err != nil {
@@ -619,6 +621,9 @@ func (r *Runner) prepare(ctx context.Context, req Request, path []*store.ChatMes
 		pin.Search = r.Search.Name()
 	}
 	cat := r.catalog(req.User.ID)
+	if cat != nil && req.Assistant != nil && !req.Assistant.Spec.SkillsAll {
+		cat = assistantCatalog{inner: cat, spec: req.Assistant.Spec}
+	}
 	var skillList []skills.Summary
 	if cat != nil {
 		if skillList, err = cat.List(ctx); err != nil {
@@ -664,7 +669,11 @@ func (r *Runner) prepare(ctx context.Context, req Request, path []*store.ChatMes
 		specs = append(specs, skillSpecs(r.SkillScripts != nil)...)
 	}
 	if tools {
-		specs = append(specs, r.mcpSpecs(req.User.Role)...)
+		for _, sp := range r.mcpSpecs(req.User.Role) {
+			if req.toolAllowed(sp.Name) {
+				specs = append(specs, sp)
+			}
+		}
 	}
 	return &prepared{tools: tools, memOn: memOn, fetchOn: fetchOn, searchOn: searchOn, memories: memories, files: files,
 		room: room, rt: rt, pidx: pidx, pin: pin, arts: arts, cat: cat, skillList: skillList, system: system, specs: specs, codeOn: codeOn}, nil

@@ -59,13 +59,13 @@ func est(n int) int { return (n + 3) / 4 }
 
 // branch returns the messages of the branch shown and a request for an
 // answer after it (Parent is its last user message).
-func (r *Runner) branch(ctx context.Context, c *store.Chat, user *store.User, model registry.Model) ([]*store.ChatMessage, Request, error) {
+func (r *Runner) branch(ctx context.Context, c *store.Chat, user *store.User, model registry.Model, a *store.Assistant) ([]*store.ChatMessage, Request, error) {
 	all, err := r.Store.ListChatMessages(ctx, c.ID)
 	if err != nil {
 		return nil, Request{}, err
 	}
 	path := Path(all, c.CurrentLeaf)
-	req := Request{Chat: c, User: user, Model: model, Parent: &store.ChatMessage{ChatID: c.ID, Content: Stored{}.Encode()}}
+	req := Request{Chat: c, User: user, Model: model, Assistant: a, Parent: &store.ChatMessage{ChatID: c.ID, Content: Stored{}.Encode()}}
 	for i := len(path) - 1; i >= 0; i-- {
 		if path[i].Role == store.ChatUser {
 			req.Parent = path[i]
@@ -77,8 +77,8 @@ func (r *Runner) branch(ctx context.Context, c *store.Chat, user *store.User, mo
 
 // Context estimates the context the next answer on the branch shown would
 // start from (before the new message and anything read for it).
-func (r *Runner) Context(ctx context.Context, c *store.Chat, user *store.User, model registry.Model) (*ContextUsage, error) {
-	path, req, err := r.branch(ctx, c, user, model)
+func (r *Runner) Context(ctx context.Context, c *store.Chat, user *store.User, model registry.Model, a *store.Assistant) (*ContextUsage, error) {
+	path, req, err := r.branch(ctx, c, user, model, a)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func (r *Runner) Context(ctx context.Context, c *store.Chat, user *store.User, m
 // request. It takes the chat's run lease, so it never runs alongside an
 // answer (store.ErrChatBusy), can be stopped like one, and goes through
 // the same model, guard and budget as an answer.
-func (r *Runner) CompactNow(ctx context.Context, c *store.Chat, user *store.User, model registry.Model) (*store.ChatSummary, error) {
+func (r *Runner) CompactNow(ctx context.Context, c *store.Chat, user *store.User, model registry.Model, a *store.Assistant) (*store.ChatSummary, error) {
 	if r.Scope != nil {
 		ctx = r.Scope(ctx, user, "chat")
 	}
@@ -226,7 +226,7 @@ func (r *Runner) CompactNow(ctx context.Context, c *store.Chat, user *store.User
 			}
 		}
 	}()
-	path, req, err := r.branch(ctx, c, user, model)
+	path, req, err := r.branch(ctx, c, user, model, a)
 	if err != nil {
 		return nil, err
 	}

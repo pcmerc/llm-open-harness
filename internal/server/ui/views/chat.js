@@ -8,7 +8,7 @@
 
 import { el, fill, icon, api, seg, toast, errorText, modal, form, field, confirmDialog, menu, sendChecked, maskedNotice, DECLINED, relTime, fmtSize, markdown, extLink,
   copyText, streamPost, emptyState, effortName, debounce } from "../lib.js";
-import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref, budgetNotice } from "../shell.js";
+import { state, route, page, setMain, go, leftToggle, helpLink, refreshRecents, canCreate, setPref, budgetNotice, assistantsOn } from "../shell.js";
 import { shareDialog } from "./session.js";
 import { artifactPane, artifactCard, splitFences, KIND_NAMES } from "./artifacts.js";
 import { contextButton } from "../context.js";
@@ -45,10 +45,15 @@ function greeting() {
 // ---------- composer ----------
 
 // composer builds the message box with attachments and the model picker.
-// opts: {models, settings, model, effort, search, image, analyze, research, onSend({text, attachments, model, effort, web_search, image, image_size, image_count, analyze, research}), onSearch, onStop, placeholder, extra}
+// opts: {models, settings, model, effort, search, image, analyze, research, assistant, onSend({text, attachments, model, effort, web_search, image, image_size, image_count, analyze, research}), onSearch, onStop, placeholder, extra}
+// assistant (a chat assistant's settings) hides the modes it doesn't offer
+// and fixes the model it always uses; the server enforces both.
 function composer(opts) {
   const { models, settings } = opts;
-  let model = models.find((m) => m.alias === opts.model) || models[0];
+  const asp = opts.assistant || null;
+  const hidden = (m) => !!(asp && asp.modes && asp.modes[m] === "hidden");
+  const locked = asp && asp.model_locked ? models.find((m) => m.alias === asp.model) : null;
+  let model = locked || models.find((m) => m.alias === opts.model) || models[0];
   let effort = opts.effort || "";
   let busy = false;
   const atts = []; // {file, info, status: uploading|ready|error, node}
@@ -75,8 +80,9 @@ function composer(opts) {
     models.map((m) => el("option", { value: m.alias, text: m.alias })));
   const effortSel = el("select", { class: "chip-select", "aria-label": "Effort" });
   // Web search is off unless the user turns it on; the choice is remembered.
-  let search = !!(settings.web_search && opts.search);
-  const searchBtn = settings.web_search ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": String(search),
+  const searchOK = !!settings.web_search && !hidden("search");
+  let search = !!(searchOK && opts.search);
+  const searchBtn = searchOK ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": String(search),
     title: `Search the web with ${settings.web_search} when a message needs it. Your question (not the chat) is sent to the search service.`,
     onclick: () => {
       search = !search;
@@ -85,7 +91,7 @@ function composer(opts) {
     } }, icon("globe"), el("span", { text: "Search" })) : null;
 
   // Image: the message goes straight to the image model as its prompt.
-  const img = settings.images && settings.images.enabled ? settings.images : null;
+  const img = settings.images && settings.images.enabled && !hidden("image") ? settings.images : null;
   let imageMode = !!(img && opts.image);
   const imageBlocked = () => !!(img && img.not_for_local && model && model.local);
   const sizeSel = img && img.sizes.length > 1 ? el("select", { class: "chip-select", "aria-label": "Image size", title: "Image size" },
@@ -102,7 +108,7 @@ function composer(opts) {
   } }, icon("image"), el("span", { text: "Image" })) : null;
 
   // Analyze: the model runs Python on the chat's files in the sandbox.
-  const code = settings.code && settings.code.enabled ? settings.code : null;
+  const code = settings.code && settings.code.enabled && !hidden("analyze") ? settings.code : null;
   let analyzeMode = !!(code && opts.analyze);
   const analyzeBtn = code ? el("button", { type: "button", class: "chip-toggle", "aria-pressed": "false", onclick: () => {
     analyzeMode = !analyzeMode;
@@ -113,7 +119,7 @@ function composer(opts) {
 
   // Research: the model drafts a research plan to edit and start; then the
   // app searches, reads and has the model write a report with sources.
-  const rs = settings.research && settings.research.enabled ? settings.research : null;
+  const rs = settings.research && settings.research.enabled && !hidden("research") ? settings.research : null;
   let researchMode = !!(rs && opts.research);
   const depthSel = rs ? el("select", { class: "chip-select", "aria-label": "Research depth", title: "How far the research goes" },
     rs.depths.map((d) => el("option", { value: d.name, text: depthName(d.name), title: depthHint(d) }))) : null;
@@ -167,6 +173,10 @@ function composer(opts) {
     }
   };
   if (model) modelSel.value = model.alias;
+  if (locked) {
+    modelSel.disabled = true;
+    modelSel.title = `${asp.name} always uses ${locked.alias}`;
+  }
   modelSel.addEventListener("change", () => {
     model = models.find((m) => m.alias === modelSel.value);
     refreshTools();
@@ -284,8 +294,32 @@ function composer(opts) {
 
 // ---------- new chat ----------
 
+// startModes are the modes a chat with an assistant starts with: those it
+// turns on (one of Research, Analyze and Image), and web search as it
+// says, else as the user left it.
+function startModes(asp, prefSearch) {
+  const m = (asp && asp.modes) || {};
+  const out = { search: m.search === "on" ? true : m.search === "off" || m.search === "hidden" ? false : !!prefSearch };
+  if (m.research === "on") out.research = "default";
+  else if (m.analyze === "on") out.analyze = true;
+  else if (m.image === "on") out.image = true;
+  return out;
+}
+
+// assistantChoices lists the assistants a user can start chats with.
+async function assistantChoices() {
+  if (!assistantsOn()) return [];
+  const lists = await Promise.all(["", "?scope=shared", "?scope=org"].map((q) => api("GET", `/v1/chat/assistants${q}`).catch(() => [])));
+  const seen = new Set();
+  return lists.flat().filter((a) => !seen.has(a.id) && seen.add(a.id));
+}
+
 route(/^#\/chat$/, async (_, q) => {
-  const [models, settings, projects] = await Promise.all([loadModels(), loadSettings(), api("GET", "/v1/chat/projects").catch(() => [])]);
+  const assistantId = q.get("assistant") || "";
+  const [models, settings, projects, choices, detail] = await Promise.all([loadModels(), loadSettings(), api("GET", "/v1/chat/projects").catch(() => []),
+    assistantChoices(), assistantId ? api("GET", `/v1/chat/assistants/${seg(assistantId)}`).catch((e) => { toast(errorText(e), "error"); return null; }) : null]);
+  const asst = detail ? detail.assistant : null;
+  const asp = asst ? asst.spec : null;
   let projectId = q.get("project") || "";
   if (projectId && !projects.some((p) => p.id === projectId)) projectId = "";
   const projectSel = el("select", { class: "chip-select", "aria-label": "Project" },
@@ -294,14 +328,18 @@ route(/^#\/chat$/, async (_, q) => {
   const lastModel = (state.prefs.chat && state.prefs.chat.model) || "";
   const hfSlot = el("span", { class: "hf-slot" });
   let hf = null;
-  const box = composer({ models, settings, model: lastModel, placeholder: "How can I help you today?", extra: hfSlot,
-    search: state.prefs.chat && state.prefs.chat.search,
-    onModel: (m) => setPref("chat", { ...(state.prefs.chat || {}), model: m }),
-    onSearch: (on) => setPref("chat", { ...(state.prefs.chat || {}), search: on }),
+  const start = startModes(asp, state.prefs.chat && state.prefs.chat.search);
+  const box = composer({ models, settings, model: asp && asst.model_usable ? asp.model : lastModel, assistant: asp,
+    placeholder: asp ? `Message ${asp.name}` : "How can I help you today?", extra: hfSlot, ...start,
+    // An assistant's choice of model isn't remembered as the user's own.
+    onModel: (m) => { if (!asp) setPref("chat", { ...(state.prefs.chat || {}), model: m }); },
+    onSearch: (on) => { if (!asp) setPref("chat", { ...(state.prefs.chat || {}), search: on }); },
     onSend: async (msg) => {
       if (!canCreate()) return false;
       try {
-        const c = await api("POST", "/v1/chats", { project_id: projectSel.value, model: msg.model || "" });
+        const body = { project_id: projectSel.value, model: msg.model || "" };
+        if (asst) body.assistant_id = asst.id;
+        const c = await api("POST", "/v1/chats", body);
         pending = { chatId: c.id, body: { ...msg, parent_id: "" } };
         if (hf) hf.carry(); // hands-free goes on in the new chat
         go(`#/chat/c/${seg(c.id)}`);
@@ -314,12 +352,38 @@ route(/^#\/chat$/, async (_, q) => {
     box.onModelChange(() => hf.refresh());
   }
   const proj = projects.find((p) => p.id === projectId);
-  setMain(page("", [helpLink("chat")],
+  // The assistant picker: picking one opens a new chat with it.
+  let assistantSel = null;
+  if (choices.length || asst) {
+    assistantSel = el("select", { class: "chip-select", "aria-label": "Assistant" },
+      el("option", { value: "", text: "No assistant" }), choices.map((a) => el("option", { value: a.id, text: a.spec.name })));
+    if (asst && !choices.some((a) => a.id === asst.id)) assistantSel.append(el("option", { value: asst.id, text: asp.name }));
+    assistantSel.value = asst ? asst.id : "";
+    assistantSel.addEventListener("change", () => {
+      const p = new URLSearchParams();
+      if (assistantSel.value) p.set("assistant", assistantSel.value);
+      if (projectSel.value) p.set("project", projectSel.value);
+      go(`#/chat${p.toString() ? `?${p}` : ""}`);
+    });
+  }
+  const starters = asp && asp.starters && asp.starters.length && canCreate()
+    ? el("div", { class: "starters" }, asp.starters.map((t) => el("button", { type: "button", class: "chip", text: t, onclick: () => box.send(t) }))) : null;
+  const hero = asp
+    ? el("div", { class: "assistant-hero" },
+      el("h1", { class: "chat-greeting" }, el("span", { class: "logo" }, icon("sparkle")), el("span", { text: asp.name })),
+      asp.description ? el("p", { class: "muted", text: asp.description }) : null,
+      el("p", { class: "muted sm" }, el("a", { href: `#/chat/assistants/${seg(asst.id)}`, text: "About this assistant" }),
+        el("span", { text: asst.access === "owner" ? "" : ` · by ${asst.owner}` })),
+      asp.model_locked && !asst.model_usable ? el("p", { class: "error", text: `${asp.name} uses ${asp.model}, which isn't available to you.` }) : null)
+    : el("h1", { class: "chat-greeting" }, el("span", { class: "logo" }, icon("sparkle")), el("span", { text: greeting() }));
+  setMain(page("", [helpLink(asp ? "chat-assistants" : "chat")],
     el("div", { class: "chat-hero" },
-      el("h1", { class: "chat-greeting" }, el("span", { class: "logo" }, icon("sparkle")), el("span", { text: greeting() })),
+      hero,
       proj ? el("p", { class: "muted" }, "In project ", el("a", { href: `#/chat/projects/${seg(proj.id)}`, text: proj.name })) : null,
       canCreate() ? box.node : el("p", { class: "muted", text: "Your role can read chats but not start them." }),
-      el("div", { class: "composer-chips" }, el("span", { class: "chip static" }, icon("folder"), projectSel)),
+      starters,
+      el("div", { class: "composer-chips" }, el("span", { class: "chip static" }, icon("folder"), projectSel),
+        assistantSel ? el("span", { class: "chip static" }, icon("sparkle"), assistantSel) : null),
       models.length ? null : el("p", { class: "error", text: "No model is available to you. Ask an administrator." }))));
   state.cleanup.push(() => { box.stopVoice(); if (hf) hf.stop(); });
   box.focus();
@@ -388,6 +452,11 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   // only change what this page shows, never the owner's chat.
   const shared = detail.access === "shared";
   const canWrite = () => canCreate() && !shared;
+  // The chat's assistant, while the user can still use it.
+  let asst = null;
+  if (chat.assistant_id && !shared && assistantsOn()) {
+    try { asst = (await api("GET", `/v1/chat/assistants/${seg(chat.assistant_id)}`)).assistant; } catch (_) { /* gone or no longer shared */ }
+  }
   // ?m= (from search) shows the branch holding that message.
   const focusId = q.get("m");
   if (focusId && messages.some((m) => m.id === focusId)) chat.current_leaf = leafFrom(messages, focusId);
@@ -411,6 +480,8 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   setTitle();
   const showProject = async () => {
     projectEl.replaceChildren();
+    if (asst) projectEl.append(el("a", { href: `#/chat/assistants/${seg(asst.id)}`, class: "crumb", title: "This chat's assistant" }, icon("sparkle"), el("span", { text: asst.spec.name })), el("span", { class: "crumb", text: "/" }));
+    else if (chat.assistant_id && !shared && assistantsOn()) projectEl.append(el("span", { class: "crumb muted", title: "The assistant this chat started with was deleted or is no longer shared with you" }, icon("sparkle"), el("span", { text: "Assistant unavailable" })), el("span", { class: "crumb", text: "/" }));
     if (!chat.project_id || shared) return;
     try {
       const p = (await api("GET", `/v1/chat/projects/${seg(chat.project_id)}`)).project;
@@ -478,7 +549,7 @@ route(/^#\/chat\/c\/([^/]+)$/, async ([id], q) => {
   // model picked there. Only the owner sees it (it reads the whole chat).
   const ctxSlot = el("span", { class: "ctx-slot" });
   const hfSlot = el("span", { class: "hf-slot" });
-  const box = composer({ models, settings, model: chat.model, placeholder: "Reply…", extra: [ctxSlot, hfSlot],
+  const box = composer({ models, settings, model: chat.model, placeholder: "Reply…", extra: [ctxSlot, hfSlot], assistant: asst ? asst.spec : null,
     // A chat started with Image on stays in Image mode.
     image: !!(pending && pending.chatId === id && pending.body.image),
     imageSize: pending && pending.chatId === id ? pending.body.image_size : "",

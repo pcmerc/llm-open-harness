@@ -23,6 +23,7 @@ const (
 	EmbedSession         = "session"
 	EmbedProject         = "project"
 	EmbedLibrary         = "library"
+	EmbedAssistantFile   = "assistant_file"
 )
 
 // EmbedSearchKinds are the kinds the Search page ranks by meaning.
@@ -37,6 +38,7 @@ var embedTables = map[string]struct{ table, changed string }{
 	EmbedSession:         {"sessions", "updated_at"},
 	EmbedProject:         {"projects", "updated_at"},
 	EmbedLibrary:         {"library_items", "updated_at"},
+	EmbedAssistantFile:   {"assistant_files", "created_at"},
 }
 
 // Embedding is the vectors of one item: Chunks vectors of Dims numbers,

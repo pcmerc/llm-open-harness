@@ -1,6 +1,7 @@
 // Sign-in, all sessions, API keys and administration.
 "use strict";
 
+import { assistantsAdminTab } from "./assistants.js";
 import { el, icon, api, seg, fmtTime, relTime, form, field, toast, errorText, confirmDialog, badge, tabs, emptyState, fmtNum, fmtSize, modal } from "../lib.js";
 import { state, route, setMain, page, go, loadPrefs, refreshRecents, renderSidebar, isAdmin, canCreate, helpLink, money } from "../shell.js";
 
@@ -579,7 +580,7 @@ route(/^#\/admin$/, async (_, q) => {
   };
 
   setMain(page(el("div", { class: "title-row" }, el("h1", { text: "Administration" }), helpLink("overview", true)), null,
-    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "teams", label: "Teams", render: teamsTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "usage", label: "Usage", render: usageTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "models", label: "Models", render: modelsTab }, { id: "email", label: "Email", render: emailTab }, { id: "backups", label: "Backups", render: backupsTab }], q.get("tab") || "users")));
+    tabs([{ id: "users", label: "Users", render: usersTab }, { id: "teams", label: "Teams", render: teamsTab }, { id: "assistants", label: "Assistants", render: assistantsAdminTab }, { id: "audit", label: "Audit log", render: auditTab }, { id: "usage", label: "Usage", render: usageTab }, { id: "schedules", label: "All schedules", render: schedulesTab }, { id: "models", label: "Models", render: modelsTab }, { id: "email", label: "Email", render: emailTab }, { id: "backups", label: "Backups", render: backupsTab }], q.get("tab") || "users")));
 });
 
 export { renderSidebar };

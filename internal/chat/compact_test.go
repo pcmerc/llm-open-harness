@@ -124,7 +124,7 @@ func TestChatContextAndCompactNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.chat.CurrentLeaf = parent
-	u, err := e.r.Context(ctx, e.chat, e.user, e.model)
+	u, err := e.r.Context(ctx, e.chat, e.user, e.model, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,13 +146,13 @@ func TestChatContextAndCompactNow(t *testing.T) {
 	if err := e.st.StartChatRun(ctx, e.chat.ID, time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.r.CompactNow(ctx, e.chat, e.user, e.model); !errors.Is(err, store.ErrChatBusy) {
+	if _, err := e.r.CompactNow(ctx, e.chat, e.user, e.model, nil); !errors.Is(err, store.ErrChatBusy) {
 		t.Fatalf("busy: %v", err)
 	}
 	_ = e.st.EndChatRun(ctx, e.chat.ID)
 
 	e.prov.resps = []*llm.Response{text("SUM of ONE")}
-	sum, err := e.r.CompactNow(ctx, e.chat, e.user, e.model)
+	sum, err := e.r.CompactNow(ctx, e.chat, e.user, e.model, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,14 +162,14 @@ func TestChatContextAndCompactNow(t *testing.T) {
 	if c, _ := e.st.GetChat(ctx, e.chat.ID); c.Running {
 		t.Error("lease not released")
 	}
-	u, err = e.r.Context(ctx, e.chat, e.user, e.model)
+	u, err = e.r.Context(ctx, e.chat, e.user, e.model, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !u.CompactedBefore || u.SummarizedMessages != 2 || u.CanCompact {
 		t.Errorf("after: %+v", u)
 	}
-	if _, err := e.r.CompactNow(ctx, e.chat, e.user, e.model); !errors.Is(err, ErrNothingToCompact) {
+	if _, err := e.r.CompactNow(ctx, e.chat, e.user, e.model, nil); !errors.Is(err, ErrNothingToCompact) {
 		t.Errorf("again: %v", err)
 	}
 	// The summary is sealed like messages: stored, it reads back.

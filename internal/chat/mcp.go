@@ -68,7 +68,7 @@ func (r *Runner) mcpSpecs(role string) []llm.ToolSpec {
 func (t *toolCtx) mcp(ctx context.Context, u llm.ContentBlock) llm.ContentBlock {
 	r, uid := t.r, t.req.User.ID
 	tool, ok := r.mcpTool(u.ToolName, t.req.User.Role)
-	if !ok {
+	if !ok || !t.req.toolAllowed(u.ToolName) {
 		return toolErr(u, "unknown tool "+u.ToolName)
 	}
 	if t.mcpCalls >= maxMCPPerTurn {

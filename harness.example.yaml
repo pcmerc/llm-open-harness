@@ -421,6 +421,13 @@ chat:
     quick:    {rounds: 1, searches: 4,  pages: 6,  timeout: 5m}
     standard: {rounds: 2, searches: 10, pages: 15, timeout: 10m}
     deep:     {rounds: 3, searches: 20, pages: 30, timeout: 20m}
+  assistants:                 # reusable chat setups people share with co-editors, teams or (approved) everyone
+    disabled: false
+    create_roles: []          # roles that make and edit assistants; empty = every role that can start chats
+    max_per_user: 50          # assistants one person owns (1-1000)
+    max_files: 20             # knowledge files per assistant (1-200)
+    max_total_bytes: 4194304  # text of an assistant's knowledge files (1 KiB-64 MiB)
+    max_editors: 10           # co-editors per assistant (1-100)
   code:                       # Python in the sandbox: a run_code tool and the Analyze button (off by default)
     enabled: false            # needs sandbox.mode docker, kubernetes or firecracker; runs never get a network
     image: ""                 # docker/kubernetes; "" = sandbox.image. Try ghcr.io/pcmerc/llm-open-harness/sandbox-analysis:VERSION

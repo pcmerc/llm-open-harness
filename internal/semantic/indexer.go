@@ -58,7 +58,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 
 // indexKinds is the order a pass indexes in: retrieval first, since a
 // question about a new document may be waiting on it.
-var indexKinds = []string{store.EmbedChatAttachment, store.EmbedChatProjectFile, store.EmbedChat, store.EmbedSession, store.EmbedProject, store.EmbedLibrary}
+var indexKinds = []string{store.EmbedChatAttachment, store.EmbedChatProjectFile, store.EmbedAssistantFile, store.EmbedChat, store.EmbedSession, store.EmbedProject, store.EmbedLibrary}
 
 const (
 	indexLease     = "embeddings-indexer"
@@ -173,6 +173,16 @@ func (s *Service) IndexItem(ctx context.Context, u *store.User, kind, id string)
 			return err
 		}
 		it = ProjectFileItem(f)
+	case store.EmbedAssistantFile:
+		f, err := s.Store.GetAssistantFile(ctx, id)
+		if err != nil {
+			return err
+		}
+		a, err := s.Store.GetAssistant(ctx, f.AssistantID)
+		if err != nil {
+			return err
+		}
+		it = AssistantFileItem(f, s.AssistantLocal(a))
 	default:
 		var err error
 		if it, err = s.searchItem(ctx, kind, id); err != nil {

@@ -138,6 +138,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	used, _ := s.Store.UsageToday(r.Context(), p.User.ID)
 	writeJSON(w, 200, map[string]any{"user": p.User, "auth": p.TokenKind, "tokens_used_today": used,
 		"tokens_per_day": s.Cfg.RateLimit.TokensPerDay, "chat": !s.Cfg.Chat.Disabled, "skills": !s.Cfg.Skills.Disabled,
+		"assistants":    !s.Cfg.Chat.Disabled && !s.Cfg.Chat.Assistants.Disabled,
 		"skill_scripts": s.skillScripts != nil, "skills_github": !s.Cfg.Skills.Disabled && !s.Cfg.Skills.GitHub.Disabled,
 		"git": s.Cfg.Git.Enabled, "voice": s.voiceSettings(p.User.Role),
 		// Users see how long their chats and sessions are kept (0 = kept).

@@ -260,7 +260,7 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
-	}, append(append(append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), s.guardRoutes(a)...), append(append(s.budgetRoutes(a), s.auditRoutes(a)...), s.backupRoutes(a)...)...), append(append(s.scimRoutes(), s.gitRoutes(a)...), s.voiceRoutes(a)...)...)...)
+	}, append(append(append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), append(s.guardRoutes(a), s.assistantRoutes(a)...)...), append(append(s.budgetRoutes(a), s.auditRoutes(a)...), s.backupRoutes(a)...)...), append(append(s.scimRoutes(), s.gitRoutes(a)...), s.voiceRoutes(a)...)...)...)
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.

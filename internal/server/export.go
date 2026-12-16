@@ -60,6 +60,7 @@ chats/              each chat as JSON (every message and branch) and Markdown
 chats/<id>/files/   files attached to the chat
 chats/<id>/artifacts/  the chat's artifacts, every version kept
 chat-projects/      chat projects with their instructions and files
+assistants/         assistants you own, with their knowledge files
 memories.json       what Chat remembers about you
 sessions/           each coding session as JSON (the full history) and Markdown
 projects.json       coding-session projects
@@ -164,7 +165,7 @@ func (x *exporter) run(stamp time.Time) error {
 	if err := x.account(); err != nil {
 		return err
 	}
-	for _, step := range []func() error{x.chats, x.chatProjects, x.sessions, x.library, x.skills, x.usage} {
+	for _, step := range []func() error{x.chats, x.chatProjects, x.assistants, x.sessions, x.library, x.skills, x.usage} {
 		if err := x.ctx.Err(); err != nil {
 			return err
 		}
@@ -347,6 +348,26 @@ func (x *exporter) chatProjects() error {
 			return err
 		}
 		if err := x.json("chat-projects/"+p.ID+".json", map[string]any{"project": p, "files": orEmptyList(files)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (x *exporter) assistants() error {
+	as, err := x.s.Store.ListAssistantsEditable(x.ctx, x.user.ID)
+	if err != nil {
+		return err
+	}
+	for _, a := range as {
+		if a.UserID != x.user.ID {
+			continue // co-edited: someone else's
+		}
+		files, err := x.s.Store.ListAssistantFiles(x.ctx, a.ID, true)
+		if err != nil {
+			return err
+		}
+		if err := x.json("assistants/"+a.ID+".json", map[string]any{"assistant": a, "files": orEmptyList(files)}); err != nil {
 			return err
 		}
 	}

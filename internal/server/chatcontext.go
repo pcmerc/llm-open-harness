@@ -19,12 +19,11 @@ func (s *Server) chatContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := principal(r).User
-	model, _, msg := s.chatRunModel(c, user.Role, r.URL.Query().Get("model"), "")
-	if msg != "" {
-		writeErr(w, 400, msg)
+	asst, model, _, ok := s.answerSetup(w, r, c, r.URL.Query().Get("model"), "")
+	if !ok {
 		return
 	}
-	u, err := s.Chat.Context(r.Context(), c, user, model)
+	u, err := s.Chat.Context(r.Context(), c, user, model, asst)
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -41,13 +40,12 @@ func (s *Server) compactChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := principal(r).User
-	model, _, msg := s.chatRunModel(c, user.Role, r.URL.Query().Get("model"), "")
-	if msg != "" {
-		writeErr(w, 400, msg)
+	asst, model, _, ok := s.answerSetup(w, r, c, r.URL.Query().Get("model"), "")
+	if !ok {
 		return
 	}
-	before, _ := s.Chat.Context(r.Context(), c, user, model)
-	sum, err := s.Chat.CompactNow(r.Context(), c, user, model)
+	before, _ := s.Chat.Context(r.Context(), c, user, model, asst)
+	sum, err := s.Chat.CompactNow(r.Context(), c, user, model, asst)
 	switch {
 	case errors.Is(err, store.ErrChatBusy):
 		writeErr(w, 409, "an answer is being written; compact the chat once it has finished")
@@ -74,7 +72,7 @@ func (s *Server) compactChat(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	after, err := s.Chat.Context(r.Context(), c, user, model)
+	after, err := s.Chat.Context(r.Context(), c, user, model, asst)
 	if err != nil {
 		s.internal(w, r, err)
 		return
