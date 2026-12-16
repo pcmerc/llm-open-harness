@@ -319,7 +319,7 @@ export function renderSidebar() {
   const userBtn = el("button", { type: "button", class: "user-btn", "aria-haspopup": "menu", onclick: (ev) => {
     ev.stopPropagation();
     const items = [
-      { label: "Security", icon: "lock", onclick: () => go("#/security") },
+      state.me.mfa && state.me.mfa.mode !== "off" ? { label: "Security", icon: "lock", onclick: () => go("#/security") } : null,
       { label: "API keys", icon: "key", onclick: () => go("#/keys") },
       state.me.git ? { label: "Git accounts", icon: "git", onclick: () => go("#/git") } : null,
       { label: "Notifications", icon: "bell", onclick: () => go("#/notifications") },

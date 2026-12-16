@@ -44,7 +44,7 @@ Strands, and runs as a scalable server with RBAC and SSO.
 | **Change tracking** | A per-session baseline shows which files the agent added, modified or deleted, with line counts and diffs, until you mark them reviewed. |
 | **Self-verification** | Per-session `verify_commands` run when the model says it's done. Failures go back to the model to fix. |
 | **Encryption at rest** | Optional AES-256-GCM encryption of conversations and tool output, session titles and settings, projects, the library (prompts and files), skills, schedules, audit details and change-tracking baselines (`encryption.key_env`), with key rotation and `harness-server reencrypt`. |
-| **Users** | OIDC SSO (Okta, Entra ID, Google, any OIDC IdP) with group→role mapping, API keys, admin/operator/viewer roles, and an audit log. **Two-step sign-in** is required by default: MFA reported by your IdP, or the harness's passkeys and authenticator apps with recovery codes; admin changes and new API keys need a recent check, and API keys can be limited by role and lifetime or turned off. |
+| **Users** | OIDC SSO (Okta, Entra ID, Google, any OIDC IdP) with group→role mapping, API keys, admin/operator/viewer roles, and an audit log. **Two-step sign-in** (`auth.mfa.mode`: off, optional by default, or required): MFA reported by your IdP, or the harness's passkeys and authenticator apps with recovery codes; admin changes and new API keys need a recent check, and API keys can be limited by role and lifetime or turned off. |
 | **Audit log and streaming** | Every audit entry is numbered and chained with a keyed hash, so **Check integrity** (or `harness-server audit verify`) finds an entry that was changed, inserted or removed. Optional **audit streams** send each entry as it is written to an HTTPS webhook (JSON, NDJSON or Splunk HEC, with a signing key), syslog over TLS, a JSON-lines file or standard output: in order, at least once, resuming after outages. |
 | **Backups** | Encrypted backups of the database, library, change baselines and (optionally) workspaces to a directory or any S3-compatible bucket, on a schedule or on demand, with retention. Encrypted with a separate backup key; restore with `harness-server restore` into a new database of any supported driver (SQLite, PostgreSQL, MySQL). |
 | **Email notifications** | Optional SMTP (TLS required) for invitations and for approvals waiting, failed scheduled tasks and shared sessions and chats. Queued in the database, retried with backoff, capped per user, and each user picks which ones they get. Emails carry only a link, never session content. |
@@ -135,9 +135,10 @@ Move files in and out of a session's workspace:
 
 Or open <http://127.0.0.1:8080/> in a browser and sign in with the API key (or
 SSO, if configured). The key is exchanged for a browser session and isn't
-stored in the browser. Two-step sign-in is required by default: the first
-time, set up an authenticator app (passkeys also need `server.public_url`,
-https or `http://localhost:…`) and save the recovery codes.
+stored in the browser. Two-step sign-in is optional by default: turn it on
+for your account under **Security** in the account menu (passkeys need
+`server.public_url`, https or `http://localhost:…`), or set
+`auth.mfa.mode: required` to ask everyone, or `off` to remove it.
 
 ## Releases and container images
 
@@ -859,9 +860,10 @@ Configure `auth.oidc` and `server.public_url`, and register
 harness login -server https://harness.example.com -provider okta
 ```
 
-If the IdP reports MFA in the ID token (`amr` with `mfa`, or a configured
-`acr`), that is the second factor; otherwise the browser asks for a passkey
-or authenticator code before the CLI gets its session. Set
+With two-step sign-in required (or on for the account), if the IdP reports
+MFA in the ID token (`amr` with `mfa`, or a configured `acr`), that is the
+second factor; otherwise the browser asks for a passkey or authenticator
+code before the CLI gets its session. Set
 `auth.oidc[].mfa: token` to require the IdP's MFA, or `harness` to always use
 the harness's factors. See **Admin help → Two-step sign-in (MFA)**.
 

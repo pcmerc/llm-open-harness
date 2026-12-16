@@ -123,6 +123,8 @@ func setup(t *testing.T) *env {
 	// The tests act as administrators with API keys; MFA tests turn this
 	// off to check the default.
 	cfg.Auth.APIKeys.AdminActions = true
+	// The tests sign in with MFA required (the default is optional).
+	cfg.Auth.MFA.Mode = config.MFARequired
 	model := &scripted{}
 	reg := registry.New([]registry.Model{
 		{ModelConfig: config.ModelConfig{Alias: "fake", Provider: "fake", Model: "m", MaxTokens: 100, ContextWindow: 100000}, Provider: model},

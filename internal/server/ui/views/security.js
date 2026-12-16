@@ -317,14 +317,22 @@ route(/^#\/security$/, async () => {
     el("p", { class: "lead", text: "Your second factors: what you use, after your password or SSO, to prove it's you." }),
     extra, status, list, codes));
   async function load() {
-    const m = await api("GET", "/v1/me/mfa");
+    let m;
+    try { m = await api("GET", "/v1/me/mfa"); } catch (e) {
+      if (!(e instanceof APIError && e.data && e.data.code === "mfa_off")) throw e;
+      fill(status, el("h2", { text: "Two-step sign-in" }), el("p", { text: "Two-step sign-in is turned off on this server." }));
+      list.hidden = codes.hidden = true;
+      return;
+    }
     const have = counts(m.factors);
     const session = m.auth === "session";
     const method = m.method ? (m.method.startsWith("sso:") ? `through ${m.method.slice(4)}` : `with ${KIND_NAMES[m.method] || (m.method === "recovery" ? "a recovery code" : m.method)}`) : "";
     fill(status, el("h2", { text: "Two-step sign-in" }),
-      el("p", { text: m.required ? "This server asks for a second factor at every sign-in." : "This server doesn't ask for a second factor, but you can add one." }),
+      el("p", { text: m.required ? "This server asks everyone for a second factor at every sign-in."
+        : m.factors.length ? "It's on for your account: your sign-ins ask for one of your factors. Remove them all to turn it off."
+          : "It's off for your account. Add a passkey or authenticator app to turn it on: your sign-ins then ask for it." }),
       session && method ? el("p", { class: "muted sm", text: `This browser session passed it ${method}${m.at ? `, ${relTime(m.at)}` : ""}.` }) : null,
-      session && m.required && m.fresh_until ? el("p", { class: "muted sm", text: `Actions such as creating API keys or changing these settings need a check from the last ${minutes(m.recent_minutes)}; ${new Date(m.fresh_until) > new Date() ? `yours is good until ${fmtTime(m.fresh_until)}` : "you'll be asked to confirm it's you"}.` }) : null,
+      session && m.fresh_until ? el("p", { class: "muted sm", text: `Actions such as creating API keys or changing these settings need a check from the last ${minutes(m.recent_minutes)}; ${new Date(m.fresh_until) > new Date() ? `yours is good until ${fmtTime(m.fresh_until)}` : "you'll be asked to confirm it's you"}.` }) : null,
       !session ? el("p", { class: "muted sm", text: "You're using an API key: sign in in the browser to change your factors." }) : null,
       m.locked_until ? el("p", { class: "error", text: `Too many wrong answers: checks are paused until ${fmtTime(m.locked_until)}.` }) : null);
 
@@ -335,7 +343,8 @@ route(/^#\/security$/, async () => {
       el("span", { class: "row-main" }, el("span", { class: "row-title", text: f.name || KIND_NAMES[f.kind] }),
         el("span", { class: "row-sub", text: `${KIND_NAMES[f.kind]} · added ${fmtTime(f.created_at)} · last used ${relTime(f.last_used_at)}` })),
       session ? el("button", { type: "button", class: "btn sm danger-ghost", text: "Remove", "aria-label": `Remove ${f.name}`, onclick: async () => {
-        if (!await confirmDialog("Remove factor", `Remove "${f.name}"? You can't use it to sign in after this.`, "Remove", true)) return;
+        const last = m.factors.length === 1;
+        if (!await confirmDialog("Remove factor", `Remove "${f.name}"? You can't use it to sign in after this.${last && !m.required ? " It's your last one, so two-step sign-in turns off for your account and your recovery codes stop working." : ""}`, "Remove", true)) return;
         try { await api("DELETE", `/v1/me/mfa/factors/${seg(f.id)}`); toast("Factor removed"); } catch (e) { toast(errorText(e), "error"); }
         await load();
       } }) : null));

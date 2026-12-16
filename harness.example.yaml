@@ -58,7 +58,7 @@ auth:
       # mfa_acr_values: ""            # sent as acr_values to ask the IdP for MFA
   # Two-step sign-in. Passkeys need server.public_url (https, or http://localhost).
   mfa:
-    required: true                # default
+    mode: optional                # off | optional (default: each person chooses) | required (everyone)
     recent: 15m                   # admin changes, new API keys and factor changes need a check this recent
     passkeys: true
     totp: true                    # authenticator apps
@@ -70,7 +70,7 @@ auth:
     disabled: false
     roles: []                     # e.g. [admin, operator]; empty = every role
     max_days: 90                  # longest (and default) lifetime
-    admin_actions: false          # let keys make admin changes without a recent MFA check
+    admin_actions: false          # with mfa mode required: let keys make admin changes without a recent check
 
 # SCIM 2.0 provisioning at https://<public_url>/scim/v2 (Entra ID, Okta...).
 # The identity provider creates, updates, disables and deletes accounts and

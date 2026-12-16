@@ -55,7 +55,7 @@ func TestMFAConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, k := c.Auth.MFA, c.Auth.APIKeys
-	if !m.IsRequired() || !m.TOTPOn() || !m.PasskeysOn() || m.Recent != 15*time.Minute || m.Issuer == "" || m.MaxFactors != 10 ||
+	if m.Mode != MFAOptional || m.IsRequired() || m.IsOff() || !m.TOTPOn() || !m.PasskeysOn() || m.Recent != 15*time.Minute || m.Issuer == "" || m.MaxFactors != 10 ||
 		k.MaxDays != 90 || k.AdminActions || !k.RoleAllowed("viewer") {
 		t.Fatalf("defaults: %+v %+v", m, k)
 	}
@@ -65,6 +65,8 @@ func TestMFAConfig(t *testing.T) {
 		fmt.Sprintf(sso, ", mfa: harness, mfa_amr: [mfa, hwk], mfa_acr: [phr]", ", api_keys: {roles: [admin], max_days: 30}"),
 		fmt.Sprintf(sso, "", ", api_keys: {disabled: true}"),                          // SSO admins don't need keys
 		"server: {public_url: 'https://h.example.com'}\nauth: {mfa: {totp: false}}\n", // passkeys only
+		"auth: {mfa: {mode: required}}\n",
+		"auth: {mfa: {mode: off, totp: false}}\n", // off needs no factor
 	}
 	for _, y := range good {
 		if _, err := Parse([]byte(y)); err != nil {
@@ -72,6 +74,8 @@ func TestMFAConfig(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
+		"mode":                   "auth: {mfa: {mode: sometimes}}\n",
+		"old required key":       "auth: {mfa: {required: true}}\n",
 		"recent too short":       "auth: {mfa: {recent: 10s}}\n",
 		"recent too long":        "auth: {mfa: {recent: 48h}}\n",
 		"issuer colon":           "auth: {mfa: {issuer: 'a:b'}}\n",

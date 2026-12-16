@@ -61,10 +61,11 @@ const (
 
 func (s *Server) mfaRoutes(a func(m, p string, perm auth.Permission, h http.HandlerFunc) route) []route {
 	ipl := func(m, p string, h http.HandlerFunc) route {
-		return route{method: m, pattern: p, public: true, ipLimited: true, h: h}
+		return route{method: m, pattern: p, public: true, ipLimited: true, h: s.mfaOn(h)}
 	}
+	me := func(m, p string, h http.HandlerFunc) route { return a(m, p, "", s.mfaOn(h)) }
 	sess := func(m, p string, h http.HandlerFunc) route {
-		rt := a(m, p, "", h)
+		rt := me(m, p, h)
 		rt.recent = recentSession
 		return rt
 	}
@@ -76,14 +77,26 @@ func (s *Server) mfaRoutes(a func(m, p string, perm auth.Permission, h http.Hand
 		ipl("POST", "/auth/mfa/setup/finish", s.mfaSetupFinish),
 		ipl("POST", "/auth/mfa/cancel", s.mfaCancel),
 
-		a("GET", "/v1/me/mfa", "", s.myMFA),
-		a("POST", "/v1/me/mfa/passkey", "", s.stepUpPasskeyOptions),
-		a("POST", "/v1/me/mfa/verify", "", s.stepUpVerify),
+		me("GET", "/v1/me/mfa", s.myMFA),
+		me("POST", "/v1/me/mfa/passkey", s.stepUpPasskeyOptions),
+		me("POST", "/v1/me/mfa/verify", s.stepUpVerify),
 		sess("POST", "/v1/me/mfa/factors", s.addFactorBegin),
 		sess("POST", "/v1/me/mfa/factors/finish", s.addFactorFinish),
 		sess("DELETE", "/v1/me/mfa/factors/{id}", s.deleteFactor),
 		sess("POST", "/v1/me/mfa/recovery", s.newRecoveryCodes),
+		// Resets work with MFA off too, to clear factors set up earlier.
 		a("DELETE", "/v1/admin/users/{id}/mfa", auth.PermUsersManage, s.adminResetMFA),
+	}
+}
+
+// mfaOn answers 404 while two-step sign-in is off (auth.mfa.mode: off).
+func (s *Server) mfaOn(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.Cfg.Auth.MFA.IsOff() {
+			writeErrCode(w, 404, "mfa_off", "two-step sign-in is off on this server")
+			return
+		}
+		h(w, r)
 	}
 }
 
@@ -129,6 +142,9 @@ var errNoTokenMFA = errors.New("the identity provider didn't report MFA for this
 // MFA at mfaAt by method, or without MFA when method is ""), or a
 // challenge (setup: the person has no factor yet and sets one up).
 func (s *Server) mfaNext(ctx context.Context, f firstFactor) (done bool, mfaAt time.Time, method string, setup bool, err error) {
+	if s.Cfg.Auth.MFA.IsOff() {
+		return true, time.Time{}, "", false, nil
+	}
 	required := s.Cfg.Auth.MFA.IsRequired()
 	if f.tokenMFA && f.mode != config.MFAHarness {
 		return true, f.authTime, f.source, false, nil
@@ -715,7 +731,7 @@ func (s *Server) myMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := s.Cfg.Auth.MFA
-	out := map[string]any{"required": m.IsRequired(), "recent_minutes": int(m.Recent.Minutes()), "factors": fs,
+	out := map[string]any{"mode": m.Mode, "required": m.IsRequired(), "recent_minutes": int(m.Recent.Minutes()), "factors": fs,
 		"recovery_left": left, "allowed": s.allowedFactors(), "auth": p.TokenKind, "max_factors": m.MaxFactors}
 	if p.TokenKind == "session" {
 		out["method"] = p.MFAMethod
@@ -849,6 +865,15 @@ func (s *Server) addFactorFinish(w http.ResponseWriter, r *http.Request) {
 		}
 		s.audit(r, "mfa.recovery_new", p.User.ID, nil)
 		out["recovery_codes"] = codes
+		// Setting it up proved the factor: this session counts as checked
+		// from now, so (with optional MFA) its sensitive actions are
+		// re-checked from here on.
+		if p.MFAAt.IsZero() {
+			if err := s.Store.SetTokenMFA(r.Context(), p.TokenHash, time.Now().UTC(), f.Kind); err != nil {
+				s.internal(w, r, err)
+				return
+			}
+		}
 	}
 	writeJSON(w, 201, out)
 }
@@ -945,9 +970,27 @@ func (s *Server) adminResetMFA(w http.ResponseWriter, r *http.Request) {
 // ---------- re-checks ----------
 
 // recentOK enforces a route's re-check level. It writes the refusal.
-func (s *Server) recentOK(w http.ResponseWriter, level string, p *auth.Principal) bool {
-	if level == "" || !s.Cfg.Auth.MFA.IsRequired() {
+func (s *Server) recentOK(w http.ResponseWriter, r *http.Request, level string, p *auth.Principal) bool {
+	switch {
+	case level == "" || s.Cfg.Auth.MFA.IsOff():
 		return true
+	case !s.Cfg.Auth.MFA.IsRequired():
+		// Optional MFA re-checks the sessions of people who turned it on:
+		// those that passed a check, and older ones of people who have a
+		// factor now. API keys aren't re-checked.
+		if p.TokenKind != "session" {
+			return true
+		}
+		if p.MFAMethod == "" {
+			n, err := s.Store.CountMFAFactors(r.Context(), p.User.ID)
+			if err != nil {
+				s.internal(w, r, err)
+				return false
+			}
+			if n == 0 {
+				return true
+			}
+		}
 	}
 	if p.TokenKind != "session" {
 		if level == recentAdmin && s.Cfg.Auth.APIKeys.AdminActions {

@@ -9,16 +9,19 @@ import (
 
 // MFA is multi-factor authentication for sign-ins.
 //
-// With required on (the default) every sign-in needs a second factor: an
-// MFA the identity provider reports in the ID token (amr/acr claims), or
-// one of the harness's own factors (passkeys, authenticator apps), as each
-// provider's mfa setting says. Sign-ins with an API key in the browser
-// always use the harness's factors. Sensitive actions (administration,
-// new API keys, changes to factors) also need an MFA check within recent.
+// Mode says who needs a second factor: nobody (off: the feature is gone,
+// and factors people set up earlier are ignored), the people who turned it
+// on for their account (optional, the default), or everyone (required). A
+// second factor is an MFA the identity provider reports in the ID token
+// (amr/acr claims) or one of the harness's own factors (passkeys,
+// authenticator apps), as each provider's mfa setting says. Sign-ins with
+// an API key in the browser always use the harness's factors. Sensitive
+// actions (administration, new API keys, changes to factors) also need an
+// MFA check within recent, from everyone (required) or from the sessions
+// that passed one (optional).
 type MFA struct {
-	// Required: every sign-in needs a second factor (default true). With
-	// it off, people who set up a factor are still asked for it.
-	Required *bool `yaml:"required"`
+	// Mode is off, optional (default) or required.
+	Mode string `yaml:"mode"`
 	// Recent is how long an MFA check covers sensitive actions (default
 	// 15m, 1m to 24h).
 	Recent time.Duration `yaml:"recent"`
@@ -34,8 +37,18 @@ type MFA struct {
 	MaxFactors int `yaml:"max_factors"`
 }
 
+// MFA modes.
+const (
+	MFAOff      = "off"      // no second factors at all
+	MFAOptional = "optional" // each person chooses
+	MFARequired = "required" // everyone
+)
+
 // IsRequired reports whether every sign-in needs a second factor.
-func (m MFA) IsRequired() bool { return m.Required == nil || *m.Required }
+func (m MFA) IsRequired() bool { return m.Mode == MFARequired }
+
+// IsOff reports whether two-step sign-in is turned off.
+func (m MFA) IsOff() bool { return m.Mode == MFAOff }
 
 // PasskeysOn reports whether passkeys may be used.
 func (m MFA) PasskeysOn() bool { return m.Passkeys == nil || *m.Passkeys }
@@ -104,6 +117,9 @@ func (o OIDCProvider) MFAClaims() []string {
 
 func (c *Config) defaultMFA() {
 	m := &c.Auth.MFA
+	if m.Mode == "" {
+		m.Mode = MFAOptional
+	}
 	if m.Recent == 0 {
 		m.Recent = 15 * time.Minute
 	}
@@ -121,6 +137,11 @@ func (c *Config) defaultMFA() {
 func (c *Config) validateMFA() error {
 	m := c.Auth.MFA
 	bad := func(f string, a ...any) error { return fmt.Errorf("config: auth.mfa: "+f, a...) }
+	switch m.Mode {
+	case MFAOff, MFAOptional, MFARequired:
+	default:
+		return bad("mode must be off, optional or required")
+	}
 	if m.Recent < time.Minute || m.Recent > 24*time.Hour {
 		return bad("recent must be between 1m and 24h")
 	}
@@ -149,8 +170,8 @@ func (c *Config) validateMFA() error {
 			return fmt.Errorf("config: oidc %q: mfa_acr_values is too long", o.Name)
 		}
 	}
-	if m.IsRequired() && needOwn && !ownFactors {
-		return bad("sign-ins need the harness's own factors, but totp is off and passkeys are off or lack server.public_url (or set each oidc provider's mfa: token)")
+	if !m.IsOff() && needOwn && !ownFactors {
+		return bad("sign-ins need the harness's own factors, but totp is off and passkeys are off or lack server.public_url (set mode: off, or each oidc provider's mfa: token)")
 	}
 	k := c.Auth.APIKeys
 	if k.MaxDays < 1 || k.MaxDays > 3650 {

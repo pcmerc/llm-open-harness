@@ -186,8 +186,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		"assistants":    !s.Cfg.Chat.Disabled && !s.Cfg.Chat.Assistants.Disabled,
 		"skill_scripts": s.skillScripts != nil, "skills_github": !s.Cfg.Skills.Disabled && !s.Cfg.Skills.GitHub.Disabled,
 		"git": s.Cfg.Git.Enabled, "voice": s.voiceSettings(p.User.Role),
-		// mfa: whether sign-ins need a second factor and how this one met it.
-		"mfa": map[string]any{"required": s.Cfg.Auth.MFA.IsRequired(), "method": p.MFAMethod},
+		// mfa: off, optional or required, and how this sign-in met it.
+		"mfa": map[string]any{"mode": s.Cfg.Auth.MFA.Mode, "required": s.Cfg.Auth.MFA.IsRequired(), "method": p.MFAMethod},
 		// api_keys: whether this person may create keys, and the longest lifetime.
 		"api_keys": map[string]any{"allowed": s.Cfg.Auth.APIKeys.RoleAllowed(p.User.Role), "max_days": s.Cfg.Auth.APIKeys.MaxDays},
 		// Users see how long their chats and sessions are kept (0 = kept).

@@ -447,7 +447,7 @@ func (s *Server) authed(perm auth.Permission, recent string, h http.HandlerFunc)
 			writeErr(w, 403, "forbidden")
 			return
 		}
-		if !s.recentOK(w, recent, p) {
+		if !s.recentOK(w, r, recent, p) {
 			return
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), principalKey, p)))

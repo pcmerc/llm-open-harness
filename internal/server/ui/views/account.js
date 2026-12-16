@@ -165,6 +165,7 @@ route(/^#\/admin$/, async (_, q) => {
 
   const usersTab = () => {
     const rows = el("tbody");
+    const mfaOn = !!(state.me.mfa && state.me.mfa.mode !== "off");
     const patch = async (u, body) => {
       try { await api("PATCH", `/v1/admin/users/${seg(u.id)}`, body); toast("User updated"); } catch (e) { toast(errorText(e), "error"); }
       await load();
@@ -196,7 +197,7 @@ route(/^#\/admin$/, async (_, q) => {
           el("td", {}, roleSelect(u.role, { "aria-label": `Role for ${u.email}`, disabled: pending, onchange: (ev) => patch(u, { role: ev.target.value }) })),
           el("td", {}, el("label", { class: "switch" }, el("input", { type: "checkbox", checked: u.disabled, disabled: pending, "aria-label": `Disable ${u.email}`, onchange: (ev) => patch(u, { disabled: ev.target.checked }) }), el("span", {}))),
           el("td", { text: relTime(u.last_login_at) }),
-          el("td", {}, u.mfa_factors ? el("span", { class: "mfa-count" }, el("span", { text: String(u.mfa_factors) }),
+          !mfaOn ? null : el("td", {}, u.mfa_factors ? el("span", { class: "mfa-count" }, el("span", { text: String(u.mfa_factors) }),
             u.id === me || pending ? null : el("button", { type: "button", class: "btn sm ghost", text: "Reset", "aria-label": `Reset two-step sign-in for ${u.email}`, onclick: () => resetMFA(u) }))
             : el("span", { class: "muted", text: "None" })),
           el("td", { class: "right" }, u.id === me ? null : pending
@@ -215,7 +216,7 @@ route(/^#\/admin$/, async (_, q) => {
         await load();
       }, field("Email", el("input", { name: "email", type: "email", required: true })), field("Name", el("input", { name: "uname" })),
       field("Role", roleSelect("viewer", { name: "role" })), invite, el("button", { type: "submit", class: "btn primary", text: "Add user" }))),
-      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Email", "Name", "Role", "Disabled", "Last sign-in", "MFA factors", ""].map((h) => el("th", { text: h })))), rows)));
+      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Email", "Name", "Role", "Disabled", "Last sign-in", mfaOn ? "MFA factors" : null, ""].filter((h) => h !== null).map((h) => el("th", { text: h })))), rows)));
   };
 
   // Teams: groups of users that chats, sessions, chat projects and skills

@@ -359,23 +359,30 @@ func TestMFAFactorsAndReset(t *testing.T) {
 	}
 }
 
-func TestMFANotRequired(t *testing.T) {
+func TestMFAOptional(t *testing.T) {
 	e := setup(t)
-	off := false
-	e.srvCfg.Auth.MFA.Required = &off
-	b := &browser{t: t, base: e.srv.URL, cookies: map[string]*http.Cookie{}}
-	if r, body := b.do("POST", "/auth/web/login", map[string]string{"api_key": e.toks["alice"]}, nil); r.StatusCode != 200 || b.cookies["olh_session"] == nil {
-		t.Fatalf("login without MFA required: %d %s", r.StatusCode, body)
-	}
-	// Without required MFA, API keys may make keys and do administration.
+	e.srvCfg.Auth.MFA.Mode = config.MFAOptional
 	e.srvCfg.Auth.APIKeys.AdminActions = false
+	b := &browser{t: t, base: e.srv.URL, cookies: map[string]*http.Cookie{}}
+	if r, body := b.do("POST", "/auth/web/login", map[string]string{"api_key": e.toks["admin"]}, nil); r.StatusCode != 200 || b.cookies["olh_session"] == nil {
+		t.Fatalf("login without a factor: %d %s", r.StatusCode, body)
+	}
+	old := &browser{t: t, base: e.srv.URL, cookies: map[string]*http.Cookie{}}
+	old.do("POST", "/auth/web/login", map[string]string{"api_key": e.toks["admin"]}, nil)
+	var me struct {
+		MFA struct{ Mode string } `json:"mfa"`
+	}
+	if _, body := b.do("GET", "/v1/me", nil, nil); json.Unmarshal(body, &me) != nil || me.MFA.Mode != "optional" {
+		t.Fatalf("me: %s", body)
+	}
+	// Nobody has turned it on: no re-checks, keys may administer.
 	if c := e.call(t, "admin", "POST", "/v1/admin/teams", map[string]any{"name": "Ops"}, nil); c != 201 {
-		t.Fatalf("admin with a key, MFA not required: %d", c)
+		t.Fatalf("admin with a key: %d", c)
 	}
-	// Someone who set up a factor is still asked for it.
-	if r, _ := b.do("POST", "/v1/me/mfa/factors", map[string]string{"kind": "totp"}, b.csrf()); r.StatusCode != 200 {
-		t.Fatalf("add a factor: %d", r.StatusCode)
+	if r, body := b.do("POST", "/v1/admin/teams", map[string]any{"name": "Ops2"}, b.csrf()); r.StatusCode != 201 {
+		t.Fatalf("admin without a factor: %d %s", r.StatusCode, body)
 	}
+	// The admin turns it on; that session counts as checked from now.
 	_, body := b.do("POST", "/v1/me/mfa/factors", map[string]string{"kind": "totp"}, b.csrf())
 	var s struct{ Secret string }
 	_ = json.Unmarshal(body, &s)
@@ -383,9 +390,57 @@ func TestMFANotRequired(t *testing.T) {
 		!strings.Contains(string(body), "recovery_codes") {
 		t.Fatalf("finish: %d %s", r.StatusCode, body)
 	}
+	if r, body := b.do("POST", "/v1/admin/teams", map[string]any{"name": "Ops3"}, b.csrf()); r.StatusCode != 201 {
+		t.Fatalf("admin right after turning MFA on: %d %s", r.StatusCode, body)
+	}
+	// Their session from before has no check, so it is re-checked now.
+	if r, body := old.do("POST", "/v1/me/mfa/recovery", nil, old.csrf()); r.StatusCode != 403 || errCode(body) != "mfa_recent" {
+		t.Fatalf("older session: %d %s", r.StatusCode, body)
+	}
+	// Their next sign-in asks for the factor.
 	b2 := &browser{t: t, base: e.srv.URL, cookies: map[string]*http.Cookie{}}
-	if _, body := b2.do("POST", "/auth/web/login", map[string]string{"api_key": e.toks["alice"]}, nil); !strings.Contains(string(body), `"mfa":"verify"`) {
+	if _, body := b2.do("POST", "/auth/web/login", map[string]string{"api_key": e.toks["admin"]}, nil); !strings.Contains(string(body), `"mfa":"verify"`) {
 		t.Fatalf("login with a factor: %s", body)
+	}
+	// Optional MFA lets them remove their last factor.
+	var m struct {
+		Factors []struct{ ID string } `json:"factors"`
+	}
+	_, body = b.do("GET", "/v1/me/mfa", nil, nil)
+	if json.Unmarshal(body, &m) != nil || len(m.Factors) != 1 {
+		t.Fatalf("factors: %s", body)
+	}
+	if r, body := b.do("DELETE", "/v1/me/mfa/factors/"+m.Factors[0].ID, nil, b.csrf()); r.StatusCode != 204 {
+		t.Fatalf("remove last factor: %d %s", r.StatusCode, body)
+	}
+}
+
+func TestMFAOff(t *testing.T) {
+	e := setup(t)
+	// The admin set up a factor while MFA was required.
+	mfaLogin(t, e, "admin")
+	e.srvCfg.Auth.MFA.Mode = config.MFAOff
+	e.srvCfg.Auth.APIKeys.AdminActions = false
+	b := &browser{t: t, base: e.srv.URL, cookies: map[string]*http.Cookie{}}
+	if r, body := b.do("POST", "/auth/web/login", map[string]string{"api_key": e.toks["admin"]}, nil); r.StatusCode != 200 ||
+		b.cookies["olh_session"] == nil || strings.Contains(string(body), `"mfa"`) {
+		t.Fatalf("login with MFA off ignores factors: %d %s", r.StatusCode, body)
+	}
+	for _, rt := range [][2]string{{"GET", "/v1/me/mfa"}, {"POST", "/v1/me/mfa/factors"}, {"GET", "/auth/mfa"}} {
+		if r, body := b.do(rt[0], rt[1], map[string]string{"kind": "totp"}, b.csrf()); r.StatusCode != 404 || errCode(body) != "mfa_off" {
+			t.Fatalf("%s %s with MFA off: %d %s", rt[0], rt[1], r.StatusCode, body)
+		}
+	}
+	if r, body := b.do("POST", "/v1/admin/teams", map[string]any{"name": "Ops"}, b.csrf()); r.StatusCode != 201 {
+		t.Fatalf("no re-checks with MFA off: %d %s", r.StatusCode, body)
+	}
+	if c := e.call(t, "admin", "POST", "/v1/admin/teams", map[string]any{"name": "Ops2"}, nil); c != 201 {
+		t.Fatalf("admin with a key, MFA off: %d", c)
+	}
+	// Admins can still clear factors set up earlier.
+	u, _ := e.st.GetUserByEmail(context.Background(), "admin@example.com")
+	if r, body := b.do("DELETE", "/v1/admin/users/"+u.ID+"/mfa", nil, b.csrf()); r.StatusCode != 204 {
+		t.Fatalf("reset with MFA off: %d %s", r.StatusCode, body)
 	}
 }
 
@@ -419,6 +474,18 @@ func TestMFANext(t *testing.T) {
 				t.Fatalf("got done=%v setup=%v method=%q err=%v", done, setup, method, err)
 			}
 		})
+	}
+	// Optional: no factor, no challenge; off: never, whatever the token says.
+	e.srvCfg.Auth.MFA.Mode = config.MFAOptional
+	if done, _, method, _, err := e.server.mfaNext(ctx, firstFactor{user: u, source: "sso:okta", mode: config.MFAAuto}); !done || method != "" || err != nil {
+		t.Fatalf("optional without a factor: done=%v method=%q err=%v", done, method, err)
+	}
+	e.srvCfg.Auth.MFA.Mode = config.MFAOff
+	_ = e.st.AddMFAFactor(ctx, &store.MFAFactor{UserID: u.ID, Kind: store.FactorTOTP, Secret: auth.NewTOTPSecret()}, 10)
+	for _, mode := range []string{config.MFAAuto, config.MFAToken} {
+		if done, _, method, _, err := e.server.mfaNext(ctx, firstFactor{user: u, source: "sso:okta", mode: mode, tokenMFA: true, authTime: at}); !done || method != "" || err != nil {
+			t.Fatalf("off (%s): done=%v method=%q err=%v", mode, done, method, err)
+		}
 	}
 }
 
