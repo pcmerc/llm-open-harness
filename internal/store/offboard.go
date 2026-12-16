@@ -136,6 +136,10 @@ func (s *Store) DeleteUser(ctx context.Context, id, keepSharedFor string) ([]str
 		`DELETE FROM mail_optouts WHERE user_id=?`,
 		`DELETE FROM usage_models WHERE user_id=?`,
 		`DELETE FROM usage_daily WHERE user_id=?`,
+		`DELETE FROM mfa_factors WHERE user_id=?`,
+		`DELETE FROM mfa_recovery_codes WHERE user_id=?`,
+		`DELETE FROM mfa_challenges WHERE user_id=?`,
+		`DELETE FROM mfa_state WHERE user_id=?`,
 		`DELETE FROM tokens WHERE user_id=?`,
 	} {
 		if _, err := s.exec(ctx, q, id); err != nil {

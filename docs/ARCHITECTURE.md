@@ -51,7 +51,7 @@
 | `internal/sandbox/fcproto` | Host↔guest protocol for Firecracker (framed JSON + tar over vsock), and the guest's egress relay (`Forward`). |
 | `cmd/fc-agent` | Guest init for the Firecracker rootfs: runs one command (relaying its proxy connections over vsock with `network: proxy`) and powers off. |
 | `internal/policy` | Ordered allow/ask/deny rules scoped by tool, argument regex and role. |
-| `internal/auth` | RBAC, API keys and login sessions (hashed opaque tokens), and OIDC SSO (Okta, Entra, Google, any compliant IdP). |
+| `internal/auth` | RBAC, API keys and login sessions (hashed opaque tokens, with the time and method of their MFA), OIDC SSO (Okta, Entra, Google, any compliant IdP; reads `amr`/`acr`/`auth_time`), TOTP and recovery codes, and passkeys (WebAuthn). |
 | `internal/store` | Portable SQL persistence and migrations, users, tokens, sessions, messages, events, approvals, usage, and the audit log with its HMAC chain, stream cursors and job leases; consistent snapshots and portable row import for backups. |
 | `internal/auditstream` | Delivers audit entries to the configured streams (HTTPS webhook in JSON, NDJSON or Splunk HEC; syslog over TLS; JSON-lines file; stdout) from a leased cursor per stream, in order and at least once, with backoff. |
 | `internal/backup` | Encrypted backups: database rows, library, baselines and optional workspaces as a tar.gz sealed with the backup key, to a directory or S3 (its own SigV4 signer and multipart uploads); retention, scheduling with a job lease, and restore into a new database of any driver. |

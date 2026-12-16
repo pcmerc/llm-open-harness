@@ -110,6 +110,7 @@ const ICONS = {
   mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3M8 21h8",
   speaker: "M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12",
   waves: "M3 11v2M7 8v8M11 4v16M15 8v8M19 11v2",
+  lock: "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4M12 15v2",
 };
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -143,8 +144,23 @@ export class APIError extends Error {
 let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 
+// onRecheck asks the user to confirm it's them (an MFA check) when the
+// server answers that an action needs a recent one; it resolves true when
+// they did, and the request is sent again once.
+let onRecheck = async () => false;
+export function setRecheckHandler(fn) { onRecheck = fn; }
+
 // api sends JSON (or a raw Blob/File body) and returns parsed JSON.
 export async function api(method, path, body, opts = {}) {
+  const res0 = await send(method, path, body);
+  if (res0.status === 403 && !opts.noRecheck) {
+    const data = await res0.clone().json().catch(() => null);
+    if (data && data.code === "mfa_recent" && await onRecheck()) return finish(await send(method, path, body), opts);
+  }
+  return finish(res0, opts);
+}
+
+async function send(method, path, body) {
   const init = { method, credentials: "same-origin", headers: { "Accept": "application/json" } };
   if (method !== "GET") init.headers["X-CSRF-Token"] = csrfToken();
   if (body instanceof Blob) {
@@ -161,6 +177,10 @@ export async function api(method, path, body, opts = {}) {
     await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
     res = await fetch(path, init);
   }
+  return res;
+}
+
+async function finish(res, opts) {
   if (res.status === 204) return null;
   let data = null;
   try { data = await res.json(); } catch (_) { /* non-JSON */ }

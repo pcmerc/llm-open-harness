@@ -139,10 +139,7 @@ func TestCookieLoginAndCSRF(t *testing.T) {
 		map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}); resp.StatusCode != 403 {
 		t.Fatalf("cross-site login (login CSRF): %d", resp.StatusCode)
 	}
-	resp, _ := b.do("POST", "/auth/web/login", map[string]string{"api_key": e.toks["alice"]}, nil)
-	if resp.StatusCode != 200 {
-		t.Fatalf("login: %d", resp.StatusCode)
-	}
+	b = mfaLogin(t, e, "alice")
 	sc, cc := b.cookies["olh_session"], b.cookies["olh_csrf"]
 	if sc == nil || cc == nil {
 		t.Fatalf("cookies not set: %v", b.cookies)

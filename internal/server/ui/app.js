@@ -18,6 +18,7 @@ import "./views/chat.js";
 import "./views/artifacts.js";
 import "./views/chatprojects.js";
 import "./views/assistants.js";
+import "./views/security.js";
 import "./views/chatmemory.js";
 import "./views/help.js";
 

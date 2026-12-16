@@ -513,6 +513,18 @@ type OIDCProvider struct {
 	GroupsClaim     string            `yaml:"groups_claim"`
 	RoleMapping     map[string]string `yaml:"role_mapping"` // group -> role
 	DefaultRole     string            `yaml:"default_role"` // "" = deny users with no mapped group
+	// MFA is how this provider's sign-ins meet auth.mfa: auto (default)
+	// accepts an MFA the ID token reports and otherwise asks for the
+	// harness's own factor; token refuses sign-ins whose token reports no
+	// MFA; harness always asks for the harness's own factor.
+	MFA string `yaml:"mfa"`
+	// MFAAMR lists the amr claim values that mean MFA happened (default
+	// [mfa]); MFAACR lists acr values that do (default none).
+	MFAAMR []string `yaml:"mfa_amr"`
+	MFAACR []string `yaml:"mfa_acr"`
+	// MFAACRValues is sent to the provider as acr_values, to ask it for
+	// MFA (for example a phishing-resistant policy).
+	MFAACRValues string `yaml:"mfa_acr_values"`
 }
 
 type Auth struct {
@@ -524,6 +536,10 @@ type Auth struct {
 	// to HMAC tokens before storage. Default HARNESS_TOKEN_PEPPER. Changing
 	// it invalidates all API keys and sessions.
 	TokenPepperEnv string `yaml:"token_pepper_env"`
+	// MFA is multi-factor authentication for sign-ins.
+	MFA MFA `yaml:"mfa"`
+	// APIKeys controls API keys.
+	APIKeys APIKeys `yaml:"api_keys"`
 }
 
 type ProviderConfig struct {
@@ -931,6 +947,7 @@ func (c *Config) applyDefaults() {
 	c.defaultCode()
 	c.defaultResearch()
 	c.defaultAssistants()
+	c.defaultMFA()
 	if c.Usage.Currency == "" {
 		c.Usage.Currency = "USD"
 	}
@@ -1324,6 +1341,9 @@ func (c *Config) Validate() error {
 	}
 	if len(c.Auth.OIDC) > 0 && c.Server.PublicURL == "" {
 		return fmt.Errorf("config: server.public_url is required for OIDC redirects")
+	}
+	if err := c.validateMFA(); err != nil {
+		return err
 	}
 	if err := c.validateMCP(); err != nil {
 		return err

@@ -27,6 +27,10 @@ type Principal struct {
 	User      *store.User
 	TokenHash string
 	TokenKind string
+	// MFAAt and MFAMethod: when and how a login session passed MFA (zero
+	// for API keys and sessions without MFA).
+	MFAAt     time.Time
+	MFAMethod string
 }
 
 func (p *Principal) Can(perm Permission) bool { return p != nil && Can(p.User.Role, perm) }
@@ -52,6 +56,10 @@ type Tokens struct {
 	Store      *store.Store
 	SessionTTL time.Duration
 	pepper     []byte
+	// KeyAllowed reports whether people in a role may use API keys (nil:
+	// all may); KeyMaxAge caps a key's age (0: no cap).
+	KeyAllowed func(role string) bool
+	KeyMaxAge  time.Duration
 }
 
 // NewTokens returns a token service keyed with pepper (at least 32 bytes).
@@ -73,13 +81,47 @@ func (t *Tokens) Hash(tok string) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 
-// IssueSession creates a login session token for a user.
-func (t *Tokens) IssueSession(ctx context.Context, userID string) (string, time.Time, error) {
+// IssueSession creates a login session token for a user. mfaAt and
+// mfaMethod record when and how the sign-in passed MFA (zero: it didn't).
+func (t *Tokens) IssueSession(ctx context.Context, userID string, mfaAt time.Time, mfaMethod string) (string, time.Time, error) {
 	tok := randomToken(PrefixSession)
 	exp := time.Now().Add(t.SessionTTL).UTC()
-	err := t.Store.CreateToken(ctx, &store.Token{Hash: t.Hash(tok), UserID: userID, Kind: "session", Prefix: tok[:10], ExpiresAt: exp})
+	err := t.Store.CreateToken(ctx, &store.Token{Hash: t.Hash(tok), UserID: userID, Kind: "session", Prefix: tok[:10], ExpiresAt: exp,
+		MFAAt: mfaAt, MFAMethod: mfaMethod})
 	return tok, exp, err
 }
+
+// IssueLoginCode creates a one-time, 2-minute code a CLI trades for a
+// login session (with the sign-in's MFA).
+func (t *Tokens) IssueLoginCode(ctx context.Context, userID string, mfaAt time.Time, mfaMethod string) (string, error) {
+	code := randomToken("olh_c_")
+	err := t.Store.CreateToken(ctx, &store.Token{Hash: t.Hash(code), UserID: userID, Kind: "login_code",
+		Prefix: code[:10], ExpiresAt: time.Now().Add(2 * time.Minute), MFAAt: mfaAt, MFAMethod: mfaMethod})
+	return code, err
+}
+
+// ExchangeCode trades a one-time login code for a session token.
+func (t *Tokens) ExchangeCode(ctx context.Context, code string) (string, time.Time, error) {
+	if !strings.HasPrefix(code, "olh_c_") || len(code) > 128 {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	h := t.Hash(code)
+	rec, err := t.Store.GetTokenByHash(ctx, h)
+	if err != nil || rec.Kind != "login_code" {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	// Single use: whoever deletes the row wins.
+	if err := t.Store.DeleteToken(ctx, rec.ID, rec.UserID); err != nil {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	if time.Now().After(rec.ExpiresAt) {
+		return "", time.Time{}, ErrUnauthenticated
+	}
+	return t.IssueSession(ctx, rec.UserID, rec.MFAAt, rec.MFAMethod)
+}
+
+// NewChallengeToken returns a random token for an MFA challenge.
+func NewChallengeToken() string { return randomToken("olh_m_") }
 
 // IssueAPIKey creates a long-lived API key. The plaintext is returned once.
 func (t *Tokens) IssueAPIKey(ctx context.Context, userID, name string, ttl time.Duration) (string, *store.Token, error) {
@@ -115,9 +157,23 @@ func (t *Tokens) Verify(ctx context.Context, tok string) (*Principal, error) {
 	if err != nil || u.Disabled || !ValidRole(u.Role) {
 		return nil, ErrUnauthenticated
 	}
+	if rec.Kind == "api_key" {
+		// Keys stop working when turned off for the role or past the cap,
+		// also keys made before the setting changed.
+		if t.KeyAllowed != nil && !t.KeyAllowed(u.Role) {
+			return nil, ErrUnauthenticated
+		}
+		if t.KeyMaxAge > 0 && time.Since(rec.CreatedAt) > t.KeyMaxAge {
+			return nil, ErrUnauthenticated
+		}
+	}
 	// Throttle last-used writes to once a minute.
 	if time.Since(rec.LastUsedAt) > time.Minute {
 		_ = t.Store.TouchToken(ctx, h)
 	}
-	return &Principal{User: u, TokenHash: h, TokenKind: rec.Kind}, nil
+	p := &Principal{User: u, TokenHash: h, TokenKind: rec.Kind}
+	if rec.Kind == "session" {
+		p.MFAAt, p.MFAMethod = rec.MFAAt, rec.MFAMethod
+	}
+	return p, nil
 }

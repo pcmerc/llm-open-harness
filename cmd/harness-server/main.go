@@ -179,7 +179,7 @@ func run(cfgPath string, args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
 		case "bootstrap":
-			return bootstrap(ctx, st, tokens, args[1:])
+			return bootstrap(ctx, st, tokens, cfg.Auth.APIKeys, args[1:])
 		case "audit":
 			return auditCmd(ctx, st, args[1:])
 		case "backup", "backups":
@@ -513,7 +513,7 @@ func isLoopback(addr string) bool {
 	return strings.HasPrefix(addr, "127.") || strings.HasPrefix(addr, "localhost:") || strings.HasPrefix(addr, "[::1]")
 }
 
-func bootstrap(ctx context.Context, st *store.Store, tokens *auth.Tokens, args []string) error {
+func bootstrap(ctx context.Context, st *store.Store, tokens *auth.Tokens, keys config.APIKeys, args []string) error {
 	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	email := fs.String("email", "", "admin email")
 	keyName := fs.String("key-name", "bootstrap", "API key name")
@@ -524,6 +524,10 @@ func bootstrap(ctx context.Context, st *store.Store, tokens *auth.Tokens, args [
 	if !strings.Contains(e, "@") {
 		return errors.New("bootstrap: -email is required")
 	}
+	if !keys.RoleAllowed(auth.RoleAdmin) {
+		return errors.New("bootstrap: auth.api_keys turns API keys off for admins; sign in with SSO (auth.bootstrap_admin_emails) instead")
+	}
+	ttl := min(30*24*time.Hour, keys.MaxAge())
 	u, err := st.GetUserByEmail(ctx, e)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -536,12 +540,12 @@ func bootstrap(ctx context.Context, st *store.Store, tokens *auth.Tokens, args [
 	case u.Role != auth.RoleAdmin:
 		return fmt.Errorf("bootstrap: %s exists with role %s; refusing to escalate", e, u.Role)
 	}
-	key, rec, err := tokens.IssueAPIKey(ctx, u.ID, *keyName, 30*24*time.Hour)
+	key, rec, err := tokens.IssueAPIKey(ctx, u.ID, *keyName, ttl)
 	if err != nil {
 		return err
 	}
 	_ = st.Audit(ctx, u.ID, "apikey.bootstrap", rec.ID, "local", nil)
-	fmt.Fprintf(os.Stderr, "Admin %s ready. API key (shown once, expires in 30 days):\n", e)
+	fmt.Fprintf(os.Stderr, "Admin %s ready. API key (shown once, expires in %d days):\n", e, int(ttl.Hours()/24))
 	fmt.Println(key)
 	return nil
 }

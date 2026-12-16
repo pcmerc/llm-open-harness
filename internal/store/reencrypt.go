@@ -94,6 +94,8 @@ var sealedTables = []struct {
 	{"chat_summaries", []string{"summary"}, 50},
 	{"assistants", []string{"spec", "draft", "review_note"}, 0},
 	{"assistant_files", []string{"name", "content"}, 20},
+	{"mfa_factors", []string{"name", "secret"}, 0},
+	{"mfa_challenges", []string{"data"}, 0},
 }
 
 // reencryptTable re-seals cols of every row of table, batch rows at a time.

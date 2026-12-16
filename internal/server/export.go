@@ -194,9 +194,17 @@ func (x *exporter) account() error {
 			git = append(git, map[string]any{"host": a.Host, "login": a.Login, "kind": a.Kind, "connected_at": a.CreatedAt})
 		}
 	}
+	// Which second factors are set up, never their secrets.
+	factors := []map[string]any{}
+	if fs, err := st.ListMFAFactors(ctx, uid, ""); err == nil {
+		for _, f := range fs {
+			factors = append(factors, map[string]any{"kind": f.Kind, "name": f.Name, "created_at": f.CreatedAt, "last_used_at": f.LastUsedAt})
+		}
+	}
 	acct := map[string]any{
 		"teams":        teams,
 		"git_accounts": git,
+		"mfa_factors":  factors,
 		"user": map[string]any{"id": uid, "email": x.user.Email, "name": x.user.Name, "role": x.user.Role,
 			"created_at": x.user.CreatedAt, "last_login_at": x.user.LastLoginAt},
 		"preferences":         json.RawMessage(orJSON(prefs)),

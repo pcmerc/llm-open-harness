@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -40,6 +41,48 @@ func TestValidation(t *testing.T) {
 		"mcp bad network":    "mcp_servers: [{name: a, transport: stdio, image: i, command: [s], network: host}]\n",
 		"mcp bad role":       "mcp_servers: [{name: a, transport: http, url: 'https://x', allowed_roles: [root]}]\n",
 		"mcp transport":      "mcp_servers: [{name: a, transport: sse, url: 'https://x'}]\n",
+	}
+	for name, y := range bad {
+		if _, err := Parse([]byte(y)); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+func TestMFAConfig(t *testing.T) {
+	c, err := Parse([]byte("sandbox: {mode: local}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, k := c.Auth.MFA, c.Auth.APIKeys
+	if !m.IsRequired() || !m.TOTPOn() || !m.PasskeysOn() || m.Recent != 15*time.Minute || m.Issuer == "" || m.MaxFactors != 10 ||
+		k.MaxDays != 90 || k.AdminActions || !k.RoleAllowed("viewer") {
+		t.Fatalf("defaults: %+v %+v", m, k)
+	}
+	sso := "server: {public_url: 'https://h.example.com'}\nauth: {oidc: [{name: a, issuer: 'https://idp', client_id: c%s}]%s}\n"
+	good := []string{
+		fmt.Sprintf(sso, ", mfa: token", ", mfa: {totp: false, passkeys: false}"), // only the provider's MFA
+		fmt.Sprintf(sso, ", mfa: harness, mfa_amr: [mfa, hwk], mfa_acr: [phr]", ", api_keys: {roles: [admin], max_days: 30}"),
+		fmt.Sprintf(sso, "", ", api_keys: {disabled: true}"),                          // SSO admins don't need keys
+		"server: {public_url: 'https://h.example.com'}\nauth: {mfa: {totp: false}}\n", // passkeys only
+	}
+	for _, y := range good {
+		if _, err := Parse([]byte(y)); err != nil {
+			t.Errorf("%s: %v", y, err)
+		}
+	}
+	bad := map[string]string{
+		"recent too short":       "auth: {mfa: {recent: 10s}}\n",
+		"recent too long":        "auth: {mfa: {recent: 48h}}\n",
+		"issuer colon":           "auth: {mfa: {issuer: 'a:b'}}\n",
+		"max factors":            "auth: {mfa: {max_factors: 99}}\n",
+		"no own factor":          "auth: {mfa: {totp: false}}\n", // passkeys need public_url
+		"provider mode":          fmt.Sprintf(sso, ", mfa: sometimes", ""),
+		"own factors off, auto":  fmt.Sprintf(sso, "", ", mfa: {totp: false, passkeys: false}"),
+		"key days":               "auth: {api_keys: {max_days: 5000}}\n",
+		"key role":               "auth: {api_keys: {roles: [root]}}\n",
+		"keys off without sso":   "auth: {api_keys: {disabled: true}}\n",
+		"admin keys off w/o sso": "auth: {api_keys: {roles: [operator]}}\n",
 	}
 	for name, y := range bad {
 		if _, err := Parse([]byte(y)); err == nil {

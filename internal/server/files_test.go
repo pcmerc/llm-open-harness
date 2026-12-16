@@ -357,12 +357,8 @@ func TestFileUploadNeedsCSRFWithCookies(t *testing.T) {
 	}
 }
 
-// login returns a cookie session for who.
+// login returns a cookie session for who (passing MFA).
 func login(t *testing.T, e *env, who string) *browser {
 	t.Helper()
-	b := &browser{t: t, base: e.srv.URL, cookies: map[string]*http.Cookie{}}
-	if resp, _ := b.do("POST", "/auth/web/login", map[string]string{"api_key": e.toks[who]}, nil); resp.StatusCode != 200 {
-		t.Fatalf("login: %d", resp.StatusCode)
-	}
-	return b
+	return mfaLogin(t, e, who)
 }

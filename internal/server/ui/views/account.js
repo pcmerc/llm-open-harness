@@ -16,8 +16,10 @@ route(/^#\/login$/, async () => {
     el("p", { class: "muted", text: "Sign in to run and review agent sessions." }),
     providers,
     form({}, async (f) => {
-      await api("POST", "/auth/web/login", { api_key: f.elements.key.value }, { quiet401: true });
+      const r = await api("POST", "/auth/web/login", { api_key: f.elements.key.value }, { quiet401: true });
       f.reset();
+      // A second factor is needed: the server set a short-lived cookie for it.
+      if (r && r.mfa) { go("#/mfa"); return; }
       state.me = await api("GET", "/v1/me");
       await loadPrefs();
       refreshRecents();
@@ -68,11 +70,13 @@ route(/^#\/keys$/, async () => {
   const rows = el("tbody");
   const created = el("div");
   const name = el("input", { name: "name", required: true, maxlength: 100, placeholder: "e.g. laptop CLI" });
-  const ttl = el("input", { name: "ttl", type: "number", min: 1, max: 365, placeholder: "90" });
+  const keys = (state.me && state.me.api_keys) || { allowed: true, max_days: 365 };
+  const ttl = el("input", { name: "ttl", type: "number", min: 1, max: keys.max_days, placeholder: String(Math.min(90, keys.max_days)) });
   setMain(page(el("div", { class: "title-row" }, el("h1", { text: "API keys" }), helpLink("keys")), null,
     el("p", { class: "lead", text: "API keys let the CLI and scripts act as you. Each key is shown once; revoke any you no longer use." }),
     created,
-    el("div", { class: "card" }, el("h2", { text: "Create a key" }), form({ class: "inline-form" }, async (f) => {
+    keys.allowed ? null : el("div", { class: "card callout" }, el("p", { text: "Your administrator has turned off API keys for your role. Keys you already have stop working too." })),
+    !keys.allowed ? null : el("div", { class: "card" }, el("h2", { text: "Create a key" }), form({ class: "inline-form" }, async (f) => {
       const r = await api("POST", "/v1/apikeys", { name: f.elements.name.value, ttl_days: Number(f.elements.ttl.value) || 0 });
       f.reset();
       const secret = el("code", { class: "secret", text: r.key });
@@ -80,7 +84,7 @@ route(/^#\/keys$/, async () => {
         el("strong", { text: "Copy your new key now. It won't be shown again." }), secret,
         el("button", { type: "button", class: "btn sm", onclick: async () => { try { await navigator.clipboard.writeText(r.key); toast("Copied"); } catch (_) { toast("Select the key and copy it", "error"); } } }, icon("copy"), el("span", { text: "Copy" }))));
       await load();
-    }, field("Name", name), field("Lifetime (days, 1–365)", ttl), el("button", { type: "submit", class: "btn primary", text: "Create key" }))),
+    }, field("Name", name), field(`Lifetime (days, 1–${keys.max_days})`, ttl), el("button", { type: "submit", class: "btn primary", text: "Create key" }))),
     el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Name", "Prefix", "Created", "Expires", "Last used", ""].map((h) => el("th", { text: h })))), rows))));
   async function load() {
     const ks = await api("GET", "/v1/apikeys");
@@ -173,6 +177,11 @@ route(/^#\/admin$/, async (_, q) => {
         try { const x = await api("DELETE", `/v1/admin/users/${seg(u.id)}`); toast(`Scheduled for deletion on ${fmtTime(x.delete_after)}`); } catch (e) { toast(errorText(e), "error"); }
         await load();
       };
+      const resetMFA = async (u) => {
+        if (!await confirmDialog(`Reset two-step sign-in for ${u.email}?`, "Their passkeys, authenticator apps and recovery codes are removed and they are signed out. They set up a new factor at their next sign-in. Confirm who is asking first: this is how an attacker would take over an account.", "Reset", true)) return;
+        try { await api("DELETE", `/v1/admin/users/${seg(u.id)}/mfa`); toast("Two-step sign-in reset"); } catch (e) { toast(errorText(e), "error"); }
+        await load();
+      };
       const restore = async (u) => {
         try { await api("POST", `/v1/admin/users/${seg(u.id)}/restore`); toast("Account restored and enabled"); } catch (e) { toast(errorText(e), "error"); }
         await load();
@@ -187,6 +196,9 @@ route(/^#\/admin$/, async (_, q) => {
           el("td", {}, roleSelect(u.role, { "aria-label": `Role for ${u.email}`, disabled: pending, onchange: (ev) => patch(u, { role: ev.target.value }) })),
           el("td", {}, el("label", { class: "switch" }, el("input", { type: "checkbox", checked: u.disabled, disabled: pending, "aria-label": `Disable ${u.email}`, onchange: (ev) => patch(u, { disabled: ev.target.checked }) }), el("span", {}))),
           el("td", { text: relTime(u.last_login_at) }),
+          el("td", {}, u.mfa_factors ? el("span", { class: "mfa-count" }, el("span", { text: String(u.mfa_factors) }),
+            u.id === me || pending ? null : el("button", { type: "button", class: "btn sm ghost", text: "Reset", "aria-label": `Reset two-step sign-in for ${u.email}`, onclick: () => resetMFA(u) }))
+            : el("span", { class: "muted", text: "None" })),
           el("td", { class: "right" }, u.id === me ? null : pending
             ? el("button", { type: "button", class: "btn sm", text: "Restore", onclick: () => restore(u) })
             : el("button", { type: "button", class: "btn sm danger-ghost", text: "Delete", "aria-label": `Delete ${u.email}`, onclick: () => del(u) })));
@@ -203,7 +215,7 @@ route(/^#\/admin$/, async (_, q) => {
         await load();
       }, field("Email", el("input", { name: "email", type: "email", required: true })), field("Name", el("input", { name: "uname" })),
       field("Role", roleSelect("viewer", { name: "role" })), invite, el("button", { type: "submit", class: "btn primary", text: "Add user" }))),
-      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Email", "Name", "Role", "Disabled", "Last sign-in", ""].map((h) => el("th", { text: h })))), rows)));
+      el("div", { class: "card flush" }, el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Email", "Name", "Role", "Disabled", "Last sign-in", "MFA factors", ""].map((h) => el("th", { text: h })))), rows)));
   };
 
   // Teams: groups of users that chats, sessions, chat projects and skills

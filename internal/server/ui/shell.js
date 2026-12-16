@@ -45,7 +45,7 @@ export const skillsOn = () => !!(state.me && state.me.skills !== false);
 export const assistantsOn = () => !!(state.me && state.me.assistants !== false);
 const CHAT_ROUTE = /^#\/chat(\/|\?|$)/;
 // Pages that belong to neither mode keep the sidebar in the current one.
-const NEUTRAL_ROUTE = /^#\/(help|keys|notifications|data|admin|login)(\/|\?|$)/;
+const NEUTRAL_ROUTE = /^#\/(help|keys|security|notifications|data|admin|login|mfa)(\/|\?|$)/;
 // The last page seen in each mode, so switching returns there. Kept in
 // memory only: a reload starts each mode at its home page.
 const lastRoute = { chat: "#/chat", code: "#/new" };
@@ -319,6 +319,7 @@ export function renderSidebar() {
   const userBtn = el("button", { type: "button", class: "user-btn", "aria-haspopup": "menu", onclick: (ev) => {
     ev.stopPropagation();
     const items = [
+      { label: "Security", icon: "lock", onclick: () => go("#/security") },
       { label: "API keys", icon: "key", onclick: () => go("#/keys") },
       state.me.git ? { label: "Git accounts", icon: "git", onclick: () => go("#/git") } : null,
       { label: "Notifications", icon: "bell", onclick: () => go("#/notifications") },
@@ -445,11 +446,16 @@ export async function render() {
 
 async function renderRoute() {
   const h = location.hash || "#/new";
+  const [path, query] = h.split("?");
+  const q = new URLSearchParams(query || "");
+  if (path === "#/mfa") {
+    // The second step of a sign-in: there is no session yet.
+    document.getElementById("app").dataset.auth = "out";
+    return routes.find((r) => r.re.test("#/mfa")).view([], q);
+  }
   if (!state.me && h !== "#/login") {
     try { state.me = await api("GET", "/v1/me", undefined, { quiet401: true }); await loadPrefs(); refreshRecents(); } catch (_) { state.me = null; }
   }
-  const [path, query] = h.split("?");
-  const q = new URLSearchParams(query || "");
   if (!state.me) {
     document.getElementById("app").dataset.auth = "out";
     const login = routes.find((r) => r.re.test("#/login"));

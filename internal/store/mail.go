@@ -13,6 +13,10 @@ const (
 	MailScheduleFailed = "schedule_failed"
 	MailShare          = "share"
 	MailChatShare      = "chat_share"
+	// MailSecurity tells people that their sign-in factors changed: one
+	// was added or removed, a recovery code was used, or an
+	// administrator reset them. It can't be turned off by the user.
+	MailSecurity = "security"
 )
 
 // MailOptional lists the kinds a user can turn off. Invitations go to
@@ -38,7 +42,7 @@ type MailPolicy struct {
 // stops repeats about the same thing.
 var (
 	mailDelay    = map[string]time.Duration{MailApproval: 2 * time.Minute}
-	mailCooldown = map[string]time.Duration{MailApproval: 15 * time.Minute, MailScheduleFailed: time.Hour}
+	mailCooldown = map[string]time.Duration{MailApproval: 15 * time.Minute, MailScheduleFailed: time.Hour, MailSecurity: 10 * time.Minute}
 )
 
 // OutboxMail is one queued notification. It holds no address and no text:
@@ -68,7 +72,7 @@ func (s *Store) EnqueueMail(ctx context.Context, userID, kind, ref string) {
 
 func (s *Store) enqueueMail(ctx context.Context, p *MailPolicy, userID, kind, ref string) error {
 	ctx = context.WithoutCancel(ctx)
-	if kind != MailInvite {
+	if kind != MailInvite && kind != MailSecurity {
 		var n int
 		if err := s.queryRow(ctx, `SELECT COUNT(*) FROM mail_optouts WHERE user_id=? AND kind=?`, userID, kind).Scan(&n); err != nil {
 			return err
@@ -238,6 +242,8 @@ func (s *Store) MailRelevant(ctx context.Context, m OutboxMail) (bool, error) {
 		q = `SELECT COUNT(*) FROM schedules WHERE id=? AND user_id=? AND last_status IN ('failed', 'disabled')`
 	case MailInvite:
 		q = `SELECT COUNT(*) FROM users WHERE id=? AND id=? AND last_login_at=0`
+	case MailSecurity:
+		q = `SELECT COUNT(*) FROM users WHERE id=? AND id=? AND disabled=0`
 	default:
 		return false, nil
 	}

@@ -10,8 +10,8 @@ import (
 )
 
 // MailEvents are the notifications the server can send by email. Users can
-// turn off each one except "invite" for themselves.
-var MailEvents = []string{"invite", "approval", "schedule_failed", "share", "chat_share"}
+// turn off each one except "invite" and "security" for themselves.
+var MailEvents = []string{"invite", "approval", "schedule_failed", "share", "chat_share", "security"}
 
 // Mail sends notification emails through an SMTP server. It is off unless
 // smtp_host is set. Emails carry only the kind of event and a link back to
