@@ -52,6 +52,25 @@ Strands, and runs as a scalable server with RBAC and SSO.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SECURITY.md](docs/SECURITY.md).
 
+## Demo in one command
+
+```bash
+scripts/demo.sh            # one server binary with SQLite: Chat (needs Go)
+```
+
+```bash
+scripts/demo.sh --docker   # the Docker Compose quick start: sandboxes for coding sessions
+```
+
+It finds a model (Claude when `ANTHROPIC_API_KEY` is set, OpenAI when
+`OPENAI_API_KEY` is set, otherwise Ollama: a local one with a model pulled,
+or with `--docker` one it starts and pulls `qwen3:8b` into), makes an admin
+account and prints its API key, then serves <http://localhost:8080>. Its
+data, secrets and key stay in `.demo/` (owner-only); `--reset` deletes them.
+`--mfa required` shows two-step sign-in, `--help` lists the options. It is
+for demos: plain http on 127.0.0.1, and without `--docker` coding sessions
+can't run commands.
+
 ## Quick start (local, no SSO)
 
 ```bash
