@@ -9,3 +9,4 @@ harness.yaml
 __pycache__/
 /harness-server
 /harness
+/.demo/

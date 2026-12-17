@@ -1647,6 +1647,9 @@
    "title": "Running the server",
    "blocks": [
     {
+     "p": "For a demo, `scripts/demo.sh` runs one server binary with SQLite (Chat; coding sessions can't run commands), and `scripts/demo.sh --docker` runs the Docker Compose quick start with sandboxes. It finds a model (Claude or OpenAI from `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`, otherwise Ollama), creates an admin and prints its API key, and keeps its data and secrets in `.demo/` with owner-only permissions (`--reset` deletes them; `--mfa required` turns on two-step sign-in). It serves plain http on 127.0.0.1 only: don't use it for real deployments."
+    },
+    {
      "code": "export HARNESS_TOKEN_PEPPER=$(openssl rand -hex 32)\nharness-server -config harness.yaml            # serve\nharness-server -config harness.yaml migrate    # run migrations and exit\nharness-server -config harness.yaml bootstrap -email you@example.com [-key-name NAME]\nharness-server -config harness.yaml reencrypt  # re-seal stored data with the current key\nharness-server -config harness.yaml audit verify  # check the audit log's hash chain\nharness-server -config harness.yaml backup    # take a backup now (backup.key_env)\nharness-server -config harness.yaml backups   # list stored backups\nharness-server -config harness.yaml restore -name NAME [-yes]  # restore into a new, empty database\nharness-server -version                        # print the version and exit\nharness-server healthcheck [-url URL]          # exit 0 if the server answers (for container health checks)"
     },
     {
