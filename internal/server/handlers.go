@@ -9,7 +9,6 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,7 +50,7 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		port = p
 	}
-	u, err := s.OIDC.LoginURL(r.Context(), r.PathValue("provider"), port)
+	u, err := s.OIDC.LoginURL(r.Context(), r.PathValue("provider"), port, false)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -89,14 +88,60 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		s.finishWebOIDC(w, r, q.Get("state"), res)
 		return
 	}
-	if res.CLIPort > 0 {
-		// Loopback redirect (RFC 8252). Only a one-time, 2-minute code travels in the URL.
-		target := fmt.Sprintf("http://127.0.0.1:%d/callback?code=%s", res.CLIPort, url.QueryEscape(res.LoginCode))
-		http.Redirect(w, r, target, http.StatusFound)
+	s.afterFirstFactor(w, r, ssoFactor(res), true)
+}
+
+func ssoFactor(res *auth.CallbackResult) firstFactor {
+	return firstFactor{user: res.User, source: "sso:" + res.Provider, cliPort: res.CLIPort, mode: res.MFAMode,
+		tokenMFA: res.TokenMFA, authTime: res.AuthTime}
+}
+
+// afterFirstFactor goes on with a sign-in whose first step passed: to a
+// session or login code when MFA is met or not needed, else to an MFA
+// challenge. nav: the request is a browser navigation (SSO callback),
+// answered with redirects and pages; otherwise JSON (API key sign-in).
+func (s *Server) afterFirstFactor(w http.ResponseWriter, r *http.Request, f firstFactor, nav bool) {
+	ctx := r.Context()
+	done, at, method, setup, err := s.mfaNext(ctx, f)
+	if errors.Is(err, errNoTokenMFA) {
+		s.auditAs(r, f.user.ID, "auth.mfa_missing", f.user.ID, map[string]any{"source": f.source})
+		writeErr(w, 403, "login failed: "+err.Error())
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = codePage.Execute(w, map[string]string{"Email": res.User.Email, "Code": res.LoginCode})
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if !done {
+		if err := s.startChallenge(ctx, w, f); err != nil {
+			s.internal(w, r, err)
+			return
+		}
+		if nav {
+			http.Redirect(w, r, "/ui/#/mfa", http.StatusFound)
+			return
+		}
+		next := "verify"
+		if setup {
+			next = "setup"
+		}
+		writeJSON(w, 200, map[string]any{"mfa": next})
+		return
+	}
+	out, err := s.signInDone(ctx, w, f.user.ID, f.cliPort, at, method)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	switch {
+	case !nav:
+		writeJSON(w, 200, map[string]any{"user": f.user})
+	case out["code"] != nil:
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = codePage.Execute(w, map[string]string{"Email": f.user.Email, "Code": out["code"].(string)})
+	default:
+		http.Redirect(w, r, out["redirect"].(string), http.StatusFound)
+	}
 }
 
 func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +186,10 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		"assistants":    !s.Cfg.Chat.Disabled && !s.Cfg.Chat.Assistants.Disabled,
 		"skill_scripts": s.skillScripts != nil, "skills_github": !s.Cfg.Skills.Disabled && !s.Cfg.Skills.GitHub.Disabled,
 		"git": s.Cfg.Git.Enabled, "voice": s.voiceSettings(p.User.Role),
+		// mfa: off, optional or required, and how this sign-in met it.
+		"mfa": map[string]any{"mode": s.Cfg.Auth.MFA.Mode, "required": s.Cfg.Auth.MFA.IsRequired(), "method": p.MFAMethod},
+		// api_keys: whether this person may create keys, and the longest lifetime.
+		"api_keys": map[string]any{"allowed": s.Cfg.Auth.APIKeys.RoleAllowed(p.User.Role), "max_days": s.Cfg.Auth.APIKeys.MaxDays},
 		// Users see how long their chats and sessions are kept (0 = kept).
 		"retention": map[string]int{"chat_days": s.Cfg.Retention.ChatDays, "session_days": s.Cfg.Retention.SessionDays}})
 }
@@ -203,14 +252,19 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "name is required (max 100 chars)")
 		return
 	}
-	if in.TTLDays < 0 || in.TTLDays > 365 {
-		writeErr(w, 400, "ttl_days must be 0..365")
+	p := principal(r)
+	keys := s.Cfg.Auth.APIKeys
+	if !keys.RoleAllowed(p.User.Role) {
+		writeErr(w, 403, "API keys are turned off for your role")
+		return
+	}
+	if in.TTLDays < 0 || in.TTLDays > keys.MaxDays {
+		writeErr(w, 400, fmt.Sprintf("ttl_days must be 0..%d", keys.MaxDays))
 		return
 	}
 	if in.TTLDays == 0 {
-		in.TTLDays = 90
+		in.TTLDays = min(90, keys.MaxDays)
 	}
-	p := principal(r)
 	tok, rec, err := s.Tokens.IssueAPIKey(r.Context(), p.User.ID, in.Name, time.Duration(in.TTLDays)*24*time.Hour)
 	if err != nil {
 		s.internal(w, r, err)
@@ -729,7 +783,21 @@ func (s *Server) adminListUsers(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	writeJSON(w, 200, us)
+	counts, err := s.Store.MFAFactorCounts(r.Context())
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	// Each user with how many second factors they have set up.
+	type row struct {
+		*store.User
+		MFAFactors int `json:"mfa_factors"`
+	}
+	out := make([]row, len(us))
+	for i, u := range us {
+		out[i] = row{u, counts[u.ID]}
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) adminCreateUser(w http.ResponseWriter, r *http.Request) {

@@ -110,17 +110,21 @@ type Token struct {
 	CreatedAt  time.Time `json:"created_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	LastUsedAt time.Time `json:"last_used_at"`
+	// MFAAt and MFAMethod: when and how a login session (or the login
+	// code it comes from) passed MFA; zero when it didn't.
+	MFAAt     time.Time `json:"-"`
+	MFAMethod string    `json:"-"`
 }
 
-const tokenCols = `hash, id, user_id, kind, name, prefix, created_at, expires_at, last_used_at`
+const tokenCols = `hash, id, user_id, kind, name, prefix, created_at, expires_at, last_used_at, mfa_at, mfa_method`
 
 func scanToken(sc interface{ Scan(...any) error }) (*Token, error) {
 	var t Token
-	var c, e, l int64
-	if err := sc.Scan(&t.Hash, &t.ID, &t.UserID, &t.Kind, &t.Name, &t.Prefix, &c, &e, &l); err != nil {
+	var c, e, l, m int64
+	if err := sc.Scan(&t.Hash, &t.ID, &t.UserID, &t.Kind, &t.Name, &t.Prefix, &c, &e, &l, &m, &t.MFAMethod); err != nil {
 		return nil, notFound(err)
 	}
-	t.CreatedAt, t.ExpiresAt, t.LastUsedAt = fromMS(c), fromMS(e), fromMS(l)
+	t.CreatedAt, t.ExpiresAt, t.LastUsedAt, t.MFAAt = fromMS(c), fromMS(e), fromMS(l), fromMS(m)
 	return &t, nil
 }
 
@@ -129,8 +133,8 @@ func (s *Store) CreateToken(ctx context.Context, t *Token) error {
 		t.ID = NewID()
 	}
 	t.CreatedAt = time.Now().UTC()
-	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
-		t.Hash, t.ID, t.UserID, t.Kind, t.Name, t.Prefix, ms(t.CreatedAt), ms(t.ExpiresAt), 0)
+	_, err := s.exec(ctx, `INSERT INTO tokens (`+tokenCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		t.Hash, t.ID, t.UserID, t.Kind, t.Name, t.Prefix, ms(t.CreatedAt), ms(t.ExpiresAt), 0, ms(t.MFAAt), t.MFAMethod)
 	return err
 }
 
@@ -170,6 +174,13 @@ func (s *Store) DeleteToken(ctx context.Context, id, userID string) error {
 
 func (s *Store) DeleteTokenByHash(ctx context.Context, hash string) error {
 	_, err := s.exec(ctx, `DELETE FROM tokens WHERE hash=?`, hash)
+	return err
+}
+
+// DeleteUserTokensOfKind revokes a user's credentials of one kind
+// (session, api_key).
+func (s *Store) DeleteUserTokensOfKind(ctx context.Context, userID, kind string) error {
+	_, err := s.exec(ctx, `DELETE FROM tokens WHERE user_id=? AND kind=?`, userID, kind)
 	return err
 }
 

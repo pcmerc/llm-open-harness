@@ -75,6 +75,8 @@ type Server struct {
 	gitTransport http.RoundTripper
 
 	cop *http.CrossOriginProtection
+	// passkeys runs passkey ceremonies; nil when passkeys are off.
+	passkeys *auth.Passkeys
 
 	mu      sync.Mutex
 	cancels map[string]context.CancelFunc
@@ -132,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 	s.setupVoice()
 	s.setupImages()
 	s.setupCode()
+	s.setupMFA()
 	if s.Cfg.Git.Enabled && s.Runner.Repo == nil {
 		s.Runner.Repo = s.prepareRepo
 	}
@@ -146,7 +149,10 @@ func (s *Server) Handler() http.Handler {
 		case rt.ipLimited:
 			h = s.ipLimited(h)
 		case !rt.public:
-			h = s.authed(rt.perm, h)
+			if rt.recent == "" && rt.method != "GET" && (rt.perm == auth.PermUsersManage || rt.perm == auth.PermAuditRead) {
+				rt.recent = recentAdmin // administration needs a recent MFA check
+			}
+			h = s.authed(rt.perm, rt.recent, h)
 		}
 		mux.HandleFunc(rt.method+" "+rt.pattern, h)
 	}
@@ -161,7 +167,11 @@ type route struct {
 	perm            auth.Permission // "" = any signed-in user
 	public          bool            // no authentication
 	ipLimited       bool            // public, rate limited per IP
-	h               http.HandlerFunc
+	// recent: the route needs an MFA check within auth.mfa.recent
+	// (recentAdmin or recentSession). Administration (non-GET routes
+	// needing users:manage or audit:read) gets recentAdmin.
+	recent string
+	h      http.HandlerFunc
 }
 
 func (s *Server) routes() []route {
@@ -190,7 +200,7 @@ func (s *Server) routes() []route {
 		a("PUT", "/v1/me/notifications", "", s.putNotifications),
 		a("GET", "/v1/models", auth.PermModelsList, s.listModels),
 		a("GET", "/v1/apikeys", auth.PermAPIKeysOwn, s.listAPIKeys),
-		a("POST", "/v1/apikeys", auth.PermAPIKeysOwn, s.createAPIKey),
+		{method: "POST", pattern: "/v1/apikeys", perm: auth.PermAPIKeysOwn, recent: recentSession, h: s.createAPIKey},
 		a("DELETE", "/v1/apikeys/{id}", auth.PermAPIKeysOwn, s.deleteAPIKey),
 		a("GET", "/v1/search", auth.PermSessionReadOwn, s.search),
 		a("GET", "/v1/plugins", auth.PermModelsList, s.plugins),
@@ -260,7 +270,7 @@ func (s *Server) routes() []route {
 		a("GET", "/v1/admin/providers/{name}/models", auth.PermUsersManage, s.adminProviderModels),
 		a("GET", "/v1/admin/mail", auth.PermUsersManage, s.adminMailStatus),
 		a("POST", "/v1/admin/mail/test", auth.PermUsersManage, s.adminMailTest),
-	}, append(append(append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), append(s.guardRoutes(a), s.assistantRoutes(a)...)...), append(append(s.budgetRoutes(a), s.auditRoutes(a)...), s.backupRoutes(a)...)...), append(append(s.scimRoutes(), s.gitRoutes(a)...), s.voiceRoutes(a)...)...)...)
+	}, append(append(append(append(append(s.chatRoutes(a), s.skillRoutes(a)...), s.teamRoutes(a)...), append(s.guardRoutes(a), s.assistantRoutes(a)...)...), append(append(s.budgetRoutes(a), s.auditRoutes(a)...), s.backupRoutes(a)...)...), append(append(append(s.scimRoutes(), s.gitRoutes(a)...), s.voiceRoutes(a)...), s.mfaRoutes(a)...)...)...)
 }
 
 // Shutdown cancels in-flight runs and waits for them to persist state.
@@ -403,8 +413,8 @@ func (s *Server) ipLimited(h http.HandlerFunc) http.HandlerFunc {
 }
 
 // authed authenticates the bearer token, enforces perm (if non-empty) and
-// applies per-user rate limiting.
-func (s *Server) authed(perm auth.Permission, h http.HandlerFunc) http.HandlerFunc {
+// the route's re-check level (recent), and applies per-user rate limiting.
+func (s *Server) authed(perm auth.Permission, recent string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok, viaCookie := s.credentials(r)
 		if tok == "" {
@@ -435,6 +445,9 @@ func (s *Server) authed(perm auth.Permission, h http.HandlerFunc) http.HandlerFu
 		}
 		if perm != "" && !p.Can(perm) {
 			writeErr(w, 403, "forbidden")
+			return
+		}
+		if !s.recentOK(w, r, recent, p) {
 			return
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), principalKey, p)))

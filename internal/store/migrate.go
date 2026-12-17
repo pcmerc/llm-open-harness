@@ -641,6 +641,50 @@ var migrations = []string{
 	CREATE INDEX assistant_editors_user ON assistant_editors(user_id);
 	ALTER TABLE chats ADD COLUMN assistant_id {{ID}} NOT NULL DEFAULT '';
 	CREATE INDEX chats_assistant ON chats(assistant_id)`,
+	// 27: Multi-factor authentication. mfa_factors holds authenticator
+	// apps and passkeys (name and secret sealed); recovery codes are
+	// HMACs; mfa_challenges are sign-ins, re-checks and set-ups waiting
+	// for a factor (data sealed); mfa_state counts failed checks.
+	// tokens.mfa_at and mfa_method record when and how a login session
+	// passed MFA.
+	`CREATE TABLE mfa_factors (
+		id {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL,
+		kind {{ID}} NOT NULL,
+		name {{TEXT}} NOT NULL,
+		secret {{TEXT}} NOT NULL,
+		last_step {{BIG}} NOT NULL DEFAULT 0,
+		created_at {{BIG}} NOT NULL,
+		last_used_at {{BIG}} NOT NULL DEFAULT 0
+	);
+	CREATE INDEX mfa_factors_user ON mfa_factors(user_id, created_at);
+	CREATE TABLE mfa_recovery_codes (
+		hash {{ID}} PRIMARY KEY,
+		user_id {{ID}} NOT NULL,
+		created_at {{BIG}} NOT NULL
+	);
+	CREATE INDEX mfa_recovery_codes_user ON mfa_recovery_codes(user_id);
+	CREATE TABLE mfa_challenges (
+		hash {{ID}} PRIMARY KEY,
+		id {{ID}} NOT NULL,
+		user_id {{ID}} NOT NULL,
+		purpose {{ID}} NOT NULL,
+		session_hash {{ID}} NOT NULL DEFAULT '',
+		source {{STR}} NOT NULL DEFAULT '',
+		cli_port {{BIG}} NOT NULL DEFAULT 0,
+		data {{TEXT}} NOT NULL,
+		attempts {{BIG}} NOT NULL DEFAULT 0,
+		expires_at {{BIG}} NOT NULL
+	);
+	CREATE UNIQUE INDEX mfa_challenges_id ON mfa_challenges(id);
+	CREATE INDEX mfa_challenges_user ON mfa_challenges(user_id);
+	CREATE TABLE mfa_state (
+		user_id {{ID}} PRIMARY KEY,
+		failures {{BIG}} NOT NULL DEFAULT 0,
+		locked_until {{BIG}} NOT NULL DEFAULT 0
+	);
+	ALTER TABLE tokens ADD COLUMN mfa_at {{BIG}} NOT NULL DEFAULT 0;
+	ALTER TABLE tokens ADD COLUMN mfa_method {{ID}} NOT NULL DEFAULT ''`,
 }
 
 // widen turns {{WIDEN table column}} into the dialect's statement that makes

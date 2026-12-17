@@ -77,8 +77,9 @@ func (o *OIDC) Providers() []string {
 const WebLogin = -1
 
 // LoginURL starts a login. cliPort>0 means a CLI is waiting on loopback;
-// WebLogin means the web UI; 0 shows a code page.
-func (o *OIDC) LoginURL(ctx context.Context, provider string, cliPort int) (string, error) {
+// WebLogin means the web UI; 0 shows a code page. fresh asks the provider
+// to sign the person in again (prompt=login, max_age=0), for a re-check.
+func (o *OIDC) LoginURL(ctx context.Context, provider string, cliPort int, fresh bool) (string, error) {
 	p, ok := o.providers[provider]
 	if !ok {
 		return "", errors.New("unknown identity provider")
@@ -93,7 +94,14 @@ func (o *OIDC) LoginURL(ctx context.Context, provider string, cliPort int) (stri
 	}); err != nil {
 		return "", err
 	}
-	return p.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)}
+	if v := p.cfg.MFAACRValues; v != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("acr_values", v))
+	}
+	if fresh {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
+	}
+	return p.oauth.AuthCodeURL(state, opts...), nil
 }
 
 type claims struct {
@@ -103,13 +111,22 @@ type claims struct {
 	PreferredUser string   `json:"preferred_username"`
 	Nonce         string   `json:"nonce"`
 	Groups        []string `json:"-"`
+	AMR           []string `json:"amr"`
+	ACR           string   `json:"acr"`
+	AuthTime      float64  `json:"auth_time"`
 }
 
 // CallbackResult is the outcome of a completed login.
 type CallbackResult struct {
-	User      *store.User
-	LoginCode string // one-time code, exchanged for a session token
-	CLIPort   int
+	User     *store.User
+	Provider string
+	CLIPort  int
+	// MFAMode is the provider's mfa setting; TokenMFA reports that the ID
+	// token says MFA happened (amr/acr), at AuthTime (the sign-in time
+	// the provider reports, else now).
+	MFAMode  string
+	TokenMFA bool
+	AuthTime time.Time
 	// Teams the sign-in added the user to or removed them from, through
 	// teams linked to SSO groups.
 	TeamsAdded, TeamsRemoved []store.TeamChange
@@ -216,7 +233,11 @@ func (o *OIDC) Callback(ctx context.Context, state, code string) (*CallbackResul
 		}
 	}
 
-	res := &CallbackResult{User: u, CLIPort: st.CLIPort}
+	res := &CallbackResult{User: u, Provider: st.Provider, CLIPort: st.CLIPort, MFAMode: p.cfg.MFAMode(),
+		TokenMFA: tokenMFA(p.cfg, c), AuthTime: time.Now().UTC()}
+	if at := int64(c.AuthTime); at > 0 && at <= time.Now().Unix()+60 {
+		res.AuthTime = time.Unix(at, 0).UTC()
+	}
 	switch {
 	case o.scimTeams:
 		// With SCIM on, SCIM keeps teams linked to groups current.
@@ -229,13 +250,18 @@ func (o *OIDC) Callback(ctx context.Context, state, code string) (*CallbackResul
 		}
 	}
 
-	codeTok := randomToken("olh_c_")
-	if err := o.store.CreateToken(ctx, &store.Token{Hash: o.tokens.Hash(codeTok), UserID: u.ID, Kind: "login_code",
-		Prefix: codeTok[:10], ExpiresAt: time.Now().Add(2 * time.Minute)}); err != nil {
-		return nil, err
-	}
-	res.LoginCode = codeTok
 	return res, nil
+}
+
+// tokenMFA reports whether an ID token says the sign-in used MFA: an amr
+// value or the acr value the provider's settings count as MFA.
+func tokenMFA(pc config.OIDCProvider, c claims) bool {
+	for _, a := range c.AMR {
+		if slices.Contains(pc.MFAClaims(), a) {
+			return true
+		}
+	}
+	return c.ACR != "" && slices.Contains(pc.MFAACR, c.ACR)
 }
 
 // mapRole picks the most privileged role among the user's mapped groups.
@@ -252,22 +278,7 @@ func (o *OIDC) mapRole(pc config.OIDCProvider, groups []string) string {
 
 // ExchangeCode trades a one-time login code for a session token.
 func (o *OIDC) ExchangeCode(ctx context.Context, code string) (string, time.Time, error) {
-	if !strings.HasPrefix(code, "olh_c_") || len(code) > 128 {
-		return "", time.Time{}, ErrUnauthenticated
-	}
-	h := o.tokens.Hash(code)
-	rec, err := o.store.GetTokenByHash(ctx, h)
-	if err != nil || rec.Kind != "login_code" {
-		return "", time.Time{}, ErrUnauthenticated
-	}
-	// Single use: whoever deletes the row wins.
-	if err := o.store.DeleteToken(ctx, rec.ID, rec.UserID); err != nil {
-		return "", time.Time{}, ErrUnauthenticated
-	}
-	if time.Now().After(rec.ExpiresAt) {
-		return "", time.Time{}, ErrUnauthenticated
-	}
-	return o.tokens.IssueSession(ctx, rec.UserID)
+	return o.tokens.ExchangeCode(ctx, code)
 }
 
 func firstNonEmpty(v ...string) string {

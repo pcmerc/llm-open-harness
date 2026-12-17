@@ -48,6 +48,29 @@ auth:
       client_secret_env: GOOGLE_CLIENT_SECRET
       allowed_domains: [example.com] # Google ID tokens carry no groups
       default_role: viewer
+      # Two-step sign-in through this provider. auto (default): MFA the ID
+      # token reports (amr in mfa_amr, or acr in mfa_acr), else the harness's
+      # own factor; token: only the IdP's MFA (sign-ins without it are
+      # refused); harness: always the harness's factor.
+      # mfa: auto
+      # mfa_amr: [mfa]                # default; add hwk/swk/fido if your IdP sends only those
+      # mfa_acr: []
+      # mfa_acr_values: ""            # sent as acr_values to ask the IdP for MFA
+  # Two-step sign-in. Passkeys need server.public_url (https, or http://localhost).
+  mfa:
+    mode: optional                # off | optional (default: each person chooses) | required (everyone)
+    recent: 15m                   # admin changes, new API keys and factor changes need a check this recent
+    passkeys: true
+    totp: true                    # authenticator apps
+    issuer: LLM Open Harness      # name shown in authenticator apps
+    max_factors: 10
+  # API keys are a single factor. Keys that no longer fit these settings stop
+  # working (they aren't deleted).
+  api_keys:
+    disabled: false
+    roles: []                     # e.g. [admin, operator]; empty = every role
+    max_days: 90                  # longest (and default) lifetime
+    admin_actions: false          # with mfa mode required: let keys make admin changes without a recent check
 
 # SCIM 2.0 provisioning at https://<public_url>/scim/v2 (Entra ID, Okta...).
 # The identity provider creates, updates, disables and deletes accounts and

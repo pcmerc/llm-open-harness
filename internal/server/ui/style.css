@@ -910,3 +910,32 @@ pre.snippet { margin-top: 12px; }
 .starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
 .starters .chip { height: auto; min-height: 30px; padding: 6px 12px; text-align: left; white-space: normal; max-width: 320px; }
 .assistant-review .card { margin: 8px 0; }
+
+/* ---------- two-step sign-in and Security ---------- */
+.mfa-card { max-width: 440px; }
+.mfa-card .login-brand h1 { font-size: 20px; }
+.mfa-body { display: flex; flex-direction: column; gap: 12px; }
+.mfa-answer { display: flex; flex-direction: column; gap: 8px; }
+.mfa-answer .or { margin: 8px 0; }
+.mfa-alt { display: flex; justify-content: center; margin-top: 4px; }
+.mfa-setup { display: flex; flex-direction: column; gap: 10px; }
+.mfa-choice { display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel, transparent); color: var(--text); font: inherit; cursor: pointer; }
+.mfa-choice:hover, .mfa-choice:focus-visible { border-color: var(--accent); background: var(--hover); }
+.mfa-choice-text { display: flex; flex-direction: column; gap: 2px; }
+.mfa-steps { margin: 0; padding-left: 20px; color: var(--muted); font-size: 13px; }
+.mfa-qr { display: block; margin: 4px auto; width: 200px; height: 200px; image-rendering: pixelated; background: #fff; padding: 8px; border-radius: 8px; }
+.mfa-secret { display: flex; gap: 8px; align-items: center; }
+.mfa-secret code { flex: 1; padding: 6px 10px; word-break: break-all; letter-spacing: .04em; }
+input.otp { font-family: var(--mono, monospace); font-size: 18px; letter-spacing: .2em; }
+.mfa-codes { display: flex; flex-direction: column; gap: 10px; }
+.mfa-codes .lead { margin: 0; color: var(--text); font-weight: 600; }
+.codes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.codes code { display: block; text-align: center; padding: 6px; font-size: 14px; }
+.mfa-head { padding: 12px 16px 0; }
+.mfa-head h2 { flex: 1; margin: 0; }
+.mfa-factor { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.mfa-factor:last-child { border-bottom: 0; }
+.mfa-none { padding: 4px 16px 16px; }
+.mfa-recheck { display: flex; flex-direction: column; gap: 10px; min-width: min(360px, 80vw); }
+.mfa-count { display: inline-flex; align-items: center; gap: 8px; }
+.card.mfa-sec > h2:first-child { margin-top: 0; }

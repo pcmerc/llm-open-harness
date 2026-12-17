@@ -134,7 +134,7 @@
      "h": "Account menu"
     },
     {
-     "p": "Your name and role are shown at the bottom of the sidebar. Click them for API keys, Notifications, Your data, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
+     "p": "Your name and role are shown at the bottom of the sidebar. Click them for Security, API keys, Notifications, Your data, Help, the theme (System, Light, Dark) and Sign out; administrators also see Admin and Admin help."
     }
    ]
   },
@@ -1266,6 +1266,48 @@
    "blocks": [
     {
      "p": "API keys let scripts and the `harness` command-line tool act as you. Open **API keys** from the account menu, click **Create key**, and copy the key immediately: it is shown only once. Revoke keys you no longer use. Keys have the same permissions as your account."
+    },
+    {
+     "p": "When two-step sign-in is required, or on for your account, creating a key in the browser needs a recent two-step check (see **Two-step sign-in and Security**): if yours is older than a few minutes, the page asks you to confirm it's you first. When it is required, keys can't do that check, so a key can't create another key. Your administrator may limit how long keys last, allow them only for some roles or turn them off; the page then says so, and keys you already have stop working."
+    }
+   ]
+  },
+  {
+   "id": "security",
+   "title": "Two-step sign-in and Security",
+   "blocks": [
+    {
+     "p": "Two-step sign-in (MFA) asks for a second proof after your password, SSO sign-in or API key: a **passkey** (your device's fingerprint, face or PIN, or a security key) or a 6-digit code from an **authenticator app**. Your administrator chooses whether it is **off**, **optional** (the default: you turn it on for your account by adding a factor on the Security page) or **required** for everyone. If your company's SSO already asks for a second factor and reports it, the harness takes that and doesn't ask again. When it is off, the Security page isn't in the menu."
+    },
+    {
+     "h": "Signing in"
+    },
+    {
+     "ul": [
+      "When two-step sign-in is required and you have no factor yet, the page asks you to set one up after the first step: choose **Passkey** or **Authenticator app**. For an app, scan the QR code (or type the key), then enter the code it shows. When it is optional, add one on the Security page instead.",
+      "You then get 10 **recovery codes**. Each one signs you in once if you lose your passkey or phone. They are shown only once: copy or download them and keep them in a password manager.",
+      "Next time, use your passkey or enter the current code. **Use a recovery code instead** takes a recovery code.",
+      "The step lasts 10 minutes. After 5 wrong answers you start the sign-in again, and after 10 wrong answers in a row checks are paused for 15 minutes.",
+      "`harness login` opens the browser for the same steps, then hands the CLI its session."
+     ]
+    },
+    {
+     "h": "The Security page"
+    },
+    {
+     "p": "Open **Security** from the account menu at the bottom of the sidebar. It shows whether the server requires two-step sign-in, how this browser session passed it, and your factors. **Add** sets up another passkey or authenticator app (keep at least two, so losing one device doesn't lock you out). **Remove** deletes one. When it is optional, removing your last factor turns two-step sign-in off for your account (and your recovery codes stop working); when it is required, you can't remove the last. **Make new codes** replaces your recovery codes, and the old ones stop working."
+    },
+    {
+     "h": "Confirm it's you"
+    },
+    {
+     "p": "When two-step sign-in is required, or it is on for your account, some actions need a check from the last few minutes (15 by default): creating API keys, changing your factors or recovery codes, and administrators' changes such as editing users or settings. When yours is older, a **Confirm it's you** dialog asks for your passkey, code or a recovery code, then the action goes on. If your sign-in's second step came from SSO, you can **Sign in again** with your provider instead; you then come back to the start page and repeat the action."
+    },
+    {
+     "h": "Lost your factors?"
+    },
+    {
+     "p": "Use a recovery code. Without one, ask an administrator to reset your two-step sign-in: it removes your factors and codes and signs you out everywhere, and you set up a new factor at your next sign-in. You get an email (when email is set up) whenever your factors, recovery codes or a reset change, or a recovery code is used: if it wasn't you, tell your administrator."
     }
    ]
   },
@@ -2051,6 +2093,22 @@
         "Role for users with no mapped group; empty denies them."
        ],
        [
+        "auth.oidc[].mfa",
+        "How this provider's sign-ins meet two-step sign-in: `auto` (default) takes MFA the ID token reports and otherwise asks for the harness's own factor; `token` needs the token to report it and refuses the sign-in otherwise (when `auth.mfa.mode: required`); `harness` always asks for the harness's factor."
+       ],
+       [
+        "auth.oidc[].mfa_amr",
+        "`amr` values in the ID token that count as MFA. Default `mfa`. Values such as `otp` or `pwd` alone are not MFA; add `hwk`, `swk` or `fido` if your provider reports only those."
+       ],
+       [
+        "auth.oidc[].mfa_acr",
+        "`acr` values in the ID token that count as MFA, for providers that report the assurance level instead of `amr`."
+       ],
+       [
+        "auth.oidc[].mfa_acr_values",
+        "Sent as `acr_values` on every sign-in, to ask the provider for MFA (provider-specific, e.g. `http://schemas.openid.net/pape/policies/2007/06/multi-factor`)."
+       ],
+       [
         "auth.session_ttl",
         "Web and CLI session lifetime. Default 12h."
        ],
@@ -2061,6 +2119,46 @@
        [
         "auth.token_pepper_env",
         "Environment variable with the HMAC secret for stored tokens. Default `HARNESS_TOKEN_PEPPER`; the server refuses to start without it."
+       ],
+       [
+        "auth.mfa.mode",
+        "Two-step sign-in: `off` (no second factors at all: factors set up earlier are ignored, the Security page and MFA routes are gone), `optional` (default: each person turns it on by adding a factor; re-checks apply to them) or `required` (every sign-in needs a second factor). Set in the config file only, so a taken-over admin session can't turn it off."
+       ],
+       [
+        "auth.mfa.recent",
+        "How recent a check must be for sensitive actions (creating API keys, changing factors, admin changes), for everyone when `mode: required` and for people who turned it on when `optional`. Default 15m; 1m to 24h."
+       ],
+       [
+        "auth.mfa.passkeys",
+        "Allow passkeys (WebAuthn). Default true; they also need `server.public_url` (https, or http on localhost), whose host is the passkeys' relying party: changing it later makes existing passkeys stop working."
+       ],
+       [
+        "auth.mfa.totp",
+        "Allow authenticator apps (TOTP, RFC 6238: 6 digits, 30 seconds). Default true."
+       ],
+       [
+        "auth.mfa.issuer",
+        "Name authenticator apps show for the account. Default `LLM Open Harness`."
+       ],
+       [
+        "auth.mfa.max_factors",
+        "Most factors per person. Default 10."
+       ],
+       [
+        "auth.api_keys.disabled",
+        "Turn API keys off: no new keys, and existing keys stop working (they aren't deleted). The CLI then signs in with `harness login`. Needs SSO for admins."
+       ],
+       [
+        "auth.api_keys.roles",
+        "Roles that may use API keys, e.g. `[admin, operator]`. Empty: every role. Keys of other roles stop working."
+       ],
+       [
+        "auth.api_keys.max_days",
+        "Longest lifetime of a new key, in days. Default 90 (also the default lifetime). Older keys stop working once they pass it."
+       ],
+       [
+        "auth.api_keys.admin_actions",
+        "Let API keys make admin changes (users, settings, audit) although they can't do a recent MFA check. Only matters with `auth.mfa.mode: required`. Default false: admin changes need a browser or `harness login` session with a recent check. Turn on for automation that manages users."
        ],
        [
         "scim.enabled",
@@ -2968,7 +3066,7 @@
        ],
        [
         "mail.events",
-        "Which emails the server sends: invite, approval, schedule_failed, share, chat_share. Default all."
+        "Which emails the server sends: invite, approval, schedule_failed, share, chat_share. Default all. Security emails (factors, recovery codes and MFA resets) are always sent when email is set up, and people can't turn them off."
        ],
        [
         "mail.max_per_user_hour",
@@ -3991,6 +4089,74 @@
    ]
   },
   {
+   "id": "mfa-admin",
+   "title": "Two-step sign-in (MFA)",
+   "blocks": [
+    {
+     "p": "`auth.mfa.mode` turns two-step sign-in **off**, makes it **optional** (the default) or **required**. With `required`, every sign-in needs a second factor: through SSO when the provider reports one, otherwise the harness's own passkey or authenticator app. With `optional`, people turn it on for their account on the Security page; from then on their sign-ins ask for it and their sensitive actions are re-checked, and removing their last factor turns it off again. With `off`, nobody is asked, factors set up earlier are ignored (and kept: an admin reset clears them), and the Security page and MFA routes are gone. The mode is set only in the config file, so a taken-over admin session can't lower it. Recovery codes stand in for a lost factor."
+    },
+    {
+     "h": "Where the second factor comes from"
+    },
+    {
+     "table": {
+      "head": [
+       "auth.oidc[].mfa",
+       "What happens"
+      ],
+      "rows": [
+       [
+        "auto (default)",
+        "If the ID token's `amr` has a value from `mfa_amr` (default `mfa`) or its `acr` one from `mfa_acr`, that is the MFA and the time is its `auth_time`. Otherwise the person answers with their harness factor (or sets one up)."
+       ],
+       [
+        "token",
+        "Only the provider's MFA counts; sign-ins without it are refused and audited as `auth.mfa_missing`. Use it when your IdP enforces MFA for this app."
+       ],
+       [
+        "harness",
+        "Always the harness's factor, whatever the token says."
+       ]
+      ]
+     }
+    },
+    {
+     "p": "Sign-ins with an API key in the browser always use the harness's factor. Check with your provider which `amr`/`acr` values it sends: many send `mfa`, some only `hwk`, `swk`, `otp` or a policy URI in `acr`. `mfa_acr_values` asks it for MFA."
+    },
+    {
+     "h": "First factor and recovery"
+    },
+    {
+     "ul": [
+      "With `mode: required`, someone with no factor sets one up right after their first step, so whoever has that first step (an SSO account or an API key) can claim it. Before requiring MFA on a server with existing users, consider letting it run as `optional` for a while so people set up a factor first, or let SSO provide MFA.",
+      "Passkeys need `server.public_url`; its host is the relying party ID, so keep it stable. Over http they work only on localhost.",
+      "TOTP secrets and passkey data are sealed with the data key (`encryption.key_env`); recovery codes are stored as HMACs (`auth.token_pepper_env`), never as text.",
+      "A code can't be used twice, and the TOTP window allows one step of clock drift either way.",
+      "5 wrong answers end a sign-in step; 10 in a row pause that person's checks for 15 minutes (audited as `auth.mfa_locked`).",
+      "People get a security email (when email is set up, and they can't turn it off) when factors or recovery codes change, a recovery code is used, or an admin resets them."
+     ]
+    },
+    {
+     "h": "Re-checks"
+    },
+    {
+     "p": "With `mode: required`, admin changes (any non-GET route that needs users:manage or audit:read), creating API keys and changes to one's own factors need a check from the last `auth.mfa.recent` (default 15 minutes). With `optional`, the same applies to browser and CLI sessions of people who have a factor (including sessions from before they added it), and adding a first factor counts as a check; API keys aren't re-checked. The browser asks with a **Confirm it's you** dialog; the CLI says to run `harness login` again. With `required`, API keys get `mfa_sign_in` for these unless `auth.api_keys.admin_actions` allows admin changes. With `off` there are no re-checks."
+    },
+    {
+     "h": "Resetting someone"
+    },
+    {
+     "p": "In **Admin → Users**, the MFA factors column shows how many each person has; **Reset** removes them with their recovery codes and signs the person out. Confirm the request through another channel first: a reset is how an attacker would take over an account. SCIM provisioning doesn't touch factors."
+    },
+    {
+     "h": "API keys"
+    },
+    {
+     "p": "`auth.api_keys` limits keys: `disabled` turns them off, `roles` allows them only for some roles, and `max_days` caps their lifetime (default 90). Keys that no longer fit stop working at once and are kept, so changing the setting back restores them. `harness-server bootstrap` refuses when keys are off for admins and issues keys for at most 30 days."
+    }
+   ]
+  },
+  {
    "id": "security",
    "title": "Security model",
    "blocks": [
@@ -4030,7 +4196,8 @@
       "Image generation keeps only PNG, JPEG or WebP pictures checked from their bytes and within the size limits, never fetches image links or follows redirects, passes prompts through the sensitive-data policy, and stores pictures sealed with the chat. Provider responses are never shown or logged, and a cloud image model isn't used for chats with a local model unless allowed.",
       "Code execution in Chat runs only in a sandbox (local mode only with `chat.code.allow_unsandboxed`), always with no network, on a copy of the chat's files in a workspace deleted after the run; the code goes in a file, never on a command line. Files a run saves are read without following links, stay inside the workspace, are capped in number and size and stored sealed; only checked PNG, JPEG or WebP is shown as a picture. Runs are audited without their code or output.",
       "Deep research reads only `http(s)` search results on public addresses, frames pages and files as untrusted data, gives the model no tools, removes citations of sources it didn't read and links to anything else, and writes the list of sources itself. Searches go to the search service as written: plans whose searches the sensitive-data policy flags are refused and flagged follow-up searches aren't run.",
-      "Chat assistants: private and team assistants are visible only to their owner, co-editors and teams (not to administrators). Sharing one with the organization, and every later change to it, needs an administrator's approval of the exact version (a hash of its settings and files). Knowledge file contents are shown only to editors and reviewing administrators. Hidden modes, a fixed model, tool and skill lists and access are enforced by the server on every answer."
+      "Chat assistants: private and team assistants are visible only to their owner, co-editors and teams (not to administrators). Sharing one with the organization, and every later change to it, needs an administrator's approval of the exact version (a hash of its settings and files). Knowledge file contents are shown only to editors and reviewing administrators. Hidden modes, a fixed model, tool and skill lists and access are enforced by the server on every answer.",
+      "Two-step sign-in is optional by default (`auth.mfa.mode`: off, optional or required, set only in the config file): SSO MFA from the ID token or the harness's passkeys and authenticator apps, with re-checks for admin changes, API key creation and factor changes for everyone when required and for people who turned it on when optional. API keys can be limited by role and lifetime or turned off. See Two-step sign-in (MFA)."
      ]
     }
    ]
@@ -4070,6 +4237,7 @@
      "ul": [
       "`apikey.bootstrap`, `apikey.create`, `apikey.revoke`",
       "`auth.web_login`, `auth.sso_login`, `auth.sso_state_mismatch`, `auth.logout`",
+      "`auth.mfa_passed` (method and purpose: login or step_up), `auth.mfa_failed`, `auth.mfa_locked` (checks paused after 10 wrong answers in a row), `auth.mfa_missing` (the provider reported no MFA and `mfa: token` refused the sign-in), `mfa.factor_add`, `mfa.factor_remove`, `mfa.recovery_new`, `mfa.recovery_used`, `mfa.reset` (an admin reset someone's factors)",
       "`approval.approved`, `approval.denied`, `tool.denied` (blocked by policy, or needing approval in an unattended run)",
       "`session.create`, `session.update` (includes model switches, the effort level and compact_at), `session.delete`, `session.run`, `session.queue`, `session.cancel`, `session.changes_reviewed`, `session.compact` (the owner or an admin summarized older messages now: tokens before and after)",
       "`session.share`, `session.unshare` (with the user affected)",
@@ -4125,7 +4293,7 @@
       "rows": [
        [
         "POST /auth/web/login",
-        "Sign in to the web UI with an API key; sets the session and CSRF cookies. Rate-limited per IP."
+        "Sign in to the web UI with an API key; sets the session and CSRF cookies. Rate-limited per IP. When a second factor is needed, answers `{\"mfa\": \"setup\"|\"verify\"}` and sets the short-lived `olh_mfa` cookie instead; the browser continues at `#/mfa`."
        ],
        [
         "GET /healthz",
@@ -4141,7 +4309,7 @@
        ],
        [
         "GET /auth/oidc/{provider}/login",
-        "Start an OIDC sign-in. Rate-limited per IP."
+        "Start an OIDC sign-in. Rate-limited per IP. `fresh=1` makes the provider ask again (`prompt=login`, `max_age=0`), for a re-check. When a second factor is needed, the callback goes to `#/mfa`."
        ],
        [
         "GET /auth/oidc/callback",
@@ -4152,12 +4320,36 @@
         "Exchange a one-time CLI code for a token. Rate-limited per IP."
        ],
        [
+        "GET /auth/mfa",
+        "The sign-in's second step (needs the `olh_mfa` cookie): `{email, setup, have: {totp, passkey}, allowed, cli, expires_at}`. 401 `mfa_expired` when it ended. Rate-limited per IP. All `/auth/mfa` and `/v1/me/mfa` routes answer 404 `mfa_off` when `auth.mfa.mode` is off."
+       ],
+       [
+        "POST /auth/mfa/passkey",
+        "Passkey options (WebAuthn `publicKey`) for the second step. Rate-limited per IP."
+       ],
+       [
+        "POST /auth/mfa/verify",
+        "Answer the second step: `{method: totp|recovery|passkey, code | credential}`. On success: `{redirect}` (a browser session, or the CLI's loopback), or `{code}` for `harness login --code`. 401 `mfa_wrong`; after 5 wrong answers the step ends; 429 `mfa_locked` after 10 in a row. Rate-limited per IP."
+       ],
+       [
+        "POST /auth/mfa/setup",
+        "Set up the first factor during sign-in, only for people with none: `{kind: totp|passkey}`; returns the TOTP `secret`, `uri` and `qr`, or passkey `options`. Rate-limited per IP."
+       ],
+       [
+        "POST /auth/mfa/setup/finish",
+        "Finish that: `{kind, name, code | credential}`. Signs in like verify and returns `recovery_codes` once. Rate-limited per IP."
+       ],
+       [
+        "POST /auth/mfa/cancel",
+        "End the second step and clear its cookie. Rate-limited per IP."
+       ],
+       [
         "POST /auth/logout",
         "Revoke the current token."
        ],
        [
         "GET /v1/me",
-        "Current user, auth method, token usage today, which features are on (chat, skills, skill_scripts, skills_github, assistants), `voice` (`transcription`, `speech`, `browser_recognition`, `transcription_cloud`, `speech_cloud`, `transcription_not_for_local`, `speech_not_for_local`, `max_seconds`, `speech_max_chars`; null when voice is disabled) and `retention` (`chat_days`, `session_days`)."
+        "Current user, auth method, token usage today, which features are on (chat, skills, skill_scripts, skills_github, assistants), `voice` (`transcription`, `speech`, `browser_recognition`, `transcription_cloud`, `speech_cloud`, `transcription_not_for_local`, `speech_not_for_local`, `max_seconds`, `speech_max_chars`; null when voice is disabled) and `retention` (`chat_days`, `session_days`). Also `mfa` (`mode`: off, optional or required; `required`; `method`: how this session met MFA) and `api_keys` (`allowed`, `max_days`)."
        ],
        [
         "GET /v1/me/prefs",
@@ -4173,7 +4365,7 @@
        ],
        [
         "GET /v1/me/export",
-        "Download everything the caller owns as a zip: account and settings, chats (JSON and Markdown, with their files), chat projects, assistants you own (with their knowledge files), memories, coding sessions (full history), projects, schedules, library, own skills and token usage. No workspace files and nothing shared with the caller. One export at a time per user and one per 5 minutes, otherwise 429 with `Retry-After`."
+        "Download everything the caller owns as a zip: account and settings, chats (JSON and Markdown, with their files), chat projects, assistants you own (with their knowledge files), memories, coding sessions (full history), projects, schedules, library, own skills and token usage. No workspace files and nothing shared with the caller. One export at a time per user and one per 5 minutes, otherwise 429 with `Retry-After`. Includes your MFA factors (kind, name, dates), never their secrets."
        ],
        [
         "GET /v1/me/teams",
@@ -4186,6 +4378,34 @@
        [
         "GET /v1/me/budget",
         "The monthly budgets that apply to the caller: `{currency, resets_at, warn_at, state: ok|warn|over, budgets: [{kind: team|user, team_id?, name?, limit, spent}]}`. `kind: user` is the server default (`budgets.default_monthly`)."
+       ],
+       [
+        "GET /v1/me/mfa",
+        "Your MFA state: `mode`, `required`, `recent_minutes`, `factors` (id, kind, name, dates), `recovery_left`, `allowed`, `max_factors`, and for a session `method`, `at`, `fresh_until`, `sso` (re-check by signing in there) and `locked_until`."
+       ],
+       [
+        "POST /v1/me/mfa/passkey",
+        "Passkey options for a re-check. Sessions only."
+       ],
+       [
+        "POST /v1/me/mfa/verify",
+        "Re-check: `{method, code | credential}` moves the session's MFA time to now. Returns `at`, `fresh_until`. Sessions only; same lockout as sign-in."
+       ],
+       [
+        "POST /v1/me/mfa/factors",
+        "Start adding a factor: `{kind}`. Needs a recent check. Sessions only; 409 at `auth.mfa.max_factors`."
+       ],
+       [
+        "POST /v1/me/mfa/factors/finish",
+        "Finish it: `{kind, name, code | credential}`. Returns `factor`, and `recovery_codes` for a first factor. Needs a recent check. A first factor counts as this session's check."
+       ],
+       [
+        "DELETE /v1/me/mfa/factors/{id}",
+        "Remove one of your factors. 409 for the last one while MFA is required (with optional MFA, removing the last turns it off for you and deletes your recovery codes). Needs a recent check."
+       ],
+       [
+        "POST /v1/me/mfa/recovery",
+        "Replace your recovery codes; returns the 10 new ones once. Needs a recent check."
        ],
        [
         "PUT /v1/me/notifications",
@@ -4209,7 +4429,7 @@
        ],
        [
         "POST /v1/apikeys",
-        "Create an API key (returned once)."
+        "Create an API key (returned once): `{name, ttl_days}`, 1 to `auth.api_keys.max_days` (0: the default). 403 when keys are off for your role. With MFA required: needs a browser or CLI session with a recent MFA check (`code: mfa_recent`), never another key. With optional MFA, people who turned it on need a recent check in the browser."
        ],
        [
         "DELETE /v1/apikeys/{id}",
@@ -4765,7 +4985,7 @@
        ],
        [
         "GET /v1/admin/users",
-        "List users."
+        "List users, each with `mfa_factors` (how many factors they have)."
        ],
        [
         "POST /v1/admin/users",
@@ -4782,6 +5002,10 @@
        [
         "POST /v1/admin/users/{id}/restore",
         "Cancel a scheduled deletion and enable the account again (its old tokens stay revoked). 404 if no deletion is scheduled. Needs users:manage."
+       ],
+       [
+        "DELETE /v1/admin/users/{id}/mfa",
+        "Reset a user's two-step sign-in: removes their factors and recovery codes and ends their browser and CLI sessions; they set up a new factor at their next sign-in. Needs users:manage and a recent check. Audited as `mfa.reset`. Works with MFA off too."
        ],
        [
         "GET /v1/admin/teams",

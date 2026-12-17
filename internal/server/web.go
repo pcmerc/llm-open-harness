@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/pcmerc/llm-open-harness/internal/auth"
+	"github.com/pcmerc/llm-open-harness/internal/config"
 )
 
 //go:embed ui
@@ -166,20 +167,16 @@ func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "invalid API key")
 		return
 	}
-	tok, exp, err := s.Tokens.IssueSession(r.Context(), p.User.ID)
-	if err != nil {
-		s.internal(w, r, err)
-		return
-	}
 	_ = s.Store.Audit(r.Context(), p.User.ID, "auth.web_login", p.User.ID, s.clientIP(r), nil)
-	s.setLoginCookies(w, tok, exp)
-	writeJSON(w, 200, map[string]any{"user": p.User})
+	// The key is the first factor; the harness's own factors are the second.
+	s.afterFirstFactor(w, r, firstFactor{user: p.User, source: "api_key", cliPort: auth.WebLogin, mode: config.MFAHarness}, false)
 }
 
 // startWebOIDC binds the OIDC state to this browser so a login started by
 // someone else cannot be completed here (login CSRF).
 func (s *Server) startWebOIDC(w http.ResponseWriter, r *http.Request) {
-	u, err := s.OIDC.LoginURL(r.Context(), r.PathValue("provider"), auth.WebLogin)
+	// fresh=1 signs the person in again at the provider, for a re-check.
+	u, err := s.OIDC.LoginURL(r.Context(), r.PathValue("provider"), auth.WebLogin, r.URL.Query().Get("fresh") == "1")
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -204,13 +201,7 @@ func (s *Server) finishWebOIDC(w http.ResponseWriter, r *http.Request, state str
 		writeErr(w, 403, "login was not started in this browser")
 		return
 	}
-	tok, exp, err := s.OIDC.ExchangeCode(r.Context(), res.LoginCode)
-	if err != nil {
-		writeErr(w, 401, "login expired")
-		return
-	}
-	s.setLoginCookies(w, tok, exp)
-	http.Redirect(w, r, "/ui/", http.StatusFound)
+	s.afterFirstFactor(w, r, ssoFactor(res), true)
 }
 
 // uiHandler serves the embedded UI with its own CSP.

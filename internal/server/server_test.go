@@ -101,6 +101,9 @@ type env struct {
 	srvCfg *config.Config
 	runner *agent.Runner
 	server *Server
+	// mfa holds each person's authenticator secret and unused recovery
+	// codes once a browser sign-in set them up (see mfaLogin).
+	mfa map[string]*mfaCreds
 }
 
 func setup(t *testing.T) *env {
@@ -117,6 +120,11 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	cfg.Agent.ApprovalTimeout = 20 * time.Second
+	// The tests act as administrators with API keys; MFA tests turn this
+	// off to check the default.
+	cfg.Auth.APIKeys.AdminActions = true
+	// The tests sign in with MFA required (the default is optional).
+	cfg.Auth.MFA.Mode = config.MFARequired
 	model := &scripted{}
 	reg := registry.New([]registry.Model{
 		{ModelConfig: config.ModelConfig{Alias: "fake", Provider: "fake", Model: "m", MaxTokens: 100, ContextWindow: 100000}, Provider: model},
@@ -137,7 +145,7 @@ func setup(t *testing.T) *env {
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 
-	e := &env{srv: srv, st: st, model: model, ws: cfg.Sandbox.WorkspaceRoot, toks: map[string]string{}, srvCfg: cfg, runner: runner, server: s}
+	e := &env{srv: srv, st: st, model: model, ws: cfg.Sandbox.WorkspaceRoot, toks: map[string]string{}, srvCfg: cfg, runner: runner, server: s, mfa: map[string]*mfaCreds{}}
 	for _, u := range []struct{ name, role string }{{"admin", "admin"}, {"alice", "operator"}, {"bob", "operator"}, {"viewer", "viewer"}} {
 		user := &store.User{Email: u.name + "@example.com", Role: u.role}
 		if err := st.CreateUser(ctx, user); err != nil {

@@ -44,6 +44,11 @@ func Compose(base, kind, ref string) (subject, body string, ok bool) {
 	case store.MailShare:
 		return "A session was shared with you",
 			"Someone shared a session with you. You can read it but not change it.\n\nOpen it:\n" + session + settings, true
+	case store.MailSecurity:
+		return "Your sign-in security changed",
+			"The second factors of your " + Product + " account changed: a passkey or authenticator app was added or removed, " +
+				"a recovery code was used, or an administrator reset them.\n\nIf this wasn't you, tell your administrator now.\n\n" +
+				"See your factors:\n" + ui + "#/security\n", true
 	case store.MailChatShare:
 		return "A chat was shared with you",
 			"Someone shared a chat with you. You can read it but not change it.\n\nOpen it:\n" + ui + "#/chat/c/" + url.PathEscape(ref) + settings, true

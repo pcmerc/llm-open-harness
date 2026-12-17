@@ -225,11 +225,74 @@ Firecracker) lets commands reach only `sandbox.egress.allowed_hosts` on
   tokens offline. A slow password KDF isn't used: tokens already carry 256
   bits of entropy, and every request would pay for it. Rotating the pepper
   invalidates every token.
-  API keys expire (90 days by default, 365 at most). Disabling a user or
-  changing their role revokes all of their tokens immediately.
+  API keys expire (90 days by default and at most, `auth.api_keys.max_days`).
+  Disabling a user or changing their role revokes all of their tokens
+  immediately.
 * **RBAC:** permissions are checked for every route. A resource owned by
   someone else returns **404, not 403**, so its existence doesn't leak. Admins
   can't change their own role or disable themselves.
+
+### Two-step sign-in (MFA)
+* **Modes** (`auth.mfa.mode`, config file only, so a taken-over admin
+  session can't lower it): `off` (no second factors: earlier factors are
+  ignored, the MFA routes answer 404), `optional` (the default: people
+  turn it on by adding a factor, after which their sign-ins ask for it and
+  their sessions are re-checked) or `required` (everyone). A sign-in's
+  second factor comes from the identity provider or from the harness:
+  * **SSO:** with `mfa: auto` (default) a sign-in whose ID token lists an
+    `amr` value from `mfa_amr` (default `mfa`) or an `acr` value from
+    `mfa_acr` counts, at its `auth_time` (a future `auth_time` is ignored).
+    `otp` or `pwd` alone don't count. `mfa: token` refuses sign-ins without
+    it (audited as `auth.mfa_missing`); `mfa: harness` always asks for the
+    harness's factor. `mfa_acr_values` asks the IdP for MFA.
+  * **The harness's own factors:** passkeys (WebAuthn via go-webauthn; the
+    relying party is the host of `server.public_url`, which must be https or
+    localhost; a sign-in counter that goes backwards is refused as a cloned
+    authenticator) and authenticator apps (TOTP, RFC 6238, SHA-1, 6 digits,
+    30 s, one step of drift each way; a code's time step can't be used
+    again). TOTP secrets and passkey credentials are sealed with the data
+    key; give `encryption.key_env` in production.
+  * **Recovery codes:** 10 single-use codes (50 bits each), stored as
+    HMAC(pepper, user, code), shown once.
+* **Challenge:** after the first step the browser gets a 10-minute,
+  single-use challenge in an HttpOnly, `SameSite=Strict` cookie
+  (`__Host-olh_mfa` over https). Only its HMAC is stored. POSTs to it are
+  rate-limited per IP and checked for a same-origin `Origin`. The
+  challenge remembers where the sign-in came from (browser, CLI loopback
+  port or code page) so the session or login code is issued only after the
+  second step.
+* **Lockout:** 5 wrong answers end a challenge; 10 wrong answers in a row
+  pause the person's checks for 15 minutes (`auth.mfa_locked`). Successes
+  reset the count.
+* **First factor, trust on first use:** someone with no factor sets one up
+  right after the first step (`required`) or from any of their sessions
+  (`optional`), so whoever controls a first step (an SSO account or a
+  leaked API key) at that point can claim it. After that, adding a factor
+  needs a recent check. Require MFA before handing out access, or let the
+  IdP provide MFA.
+* **Re-checks:** sessions record when and how MFA was met. With `required`,
+  admin changes (non-GET routes needing `users:manage` or `audit:read`), creating API keys
+  and changes to one's own factors or recovery codes need a check from the
+  last `auth.mfa.recent` (15 minutes). API keys can't do a check: they get
+  `mfa_sign_in` for these, except admin changes when
+  `auth.api_keys.admin_actions` is on. The web UI re-checks with a dialog;
+  an SSO sign-in can re-check with `prompt=login&max_age=0`.
+  With `optional`, the same re-checks apply to the sessions of people who
+  have a factor, including sessions opened before they added it (adding a
+  first factor counts as that session's check); API keys aren't
+  re-checked. With `off` there are none.
+* **API keys:** a key is a single factor, so `auth.api_keys` can turn keys
+  off, limit them to roles and cap their lifetime (90 days by default).
+  Keys that no longer fit are refused at use, not deleted. Signing in to
+  the web UI with a key still needs the second factor when MFA is required
+  or on for that person.
+* **Resets:** an admin reset (`DELETE /v1/admin/users/{id}/mfa`, itself
+  re-checked) removes factors and recovery codes and ends the person's
+  sessions. Changes to factors, recovery codes and resets send a security
+  email people can't turn off. SCIM doesn't change factors.
+* The last factor can't be removed while MFA is required; with `optional`
+  removing it turns MFA off for that person and deletes their recovery
+  codes. Exports list factors without their secrets.
 
 ### Web UI
 * Static files embedded in the binary with their own CSP: `script-src 'self'`,
