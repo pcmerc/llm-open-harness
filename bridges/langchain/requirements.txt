@@ -1,6 +1,6 @@
 langchain>=0.3
 fastapi>=0.115
-uvicorn>=0.30
+uvicorn>=0.58.0
 # Install the integration package(s) for the providers you use, e.g.:
 # langchain-mistralai
 # langchain-cohere
