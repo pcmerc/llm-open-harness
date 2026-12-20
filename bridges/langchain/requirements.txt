@@ -1,5 +1,5 @@
 langchain>=0.3
-fastapi>=0.115
+fastapi>=0.168.1
 uvicorn>=0.30
 # Install the integration package(s) for the providers you use, e.g.:
 # langchain-mistralai
