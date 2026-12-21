@@ -37,7 +37,7 @@ ARG VERSION=""
 LABEL org.opencontainers.image.title="llm-open-harness server (minimal)" \
       org.opencontainers.image.description="Agent harness server without the docker CLI (sandbox.mode kubernetes, firecracker or none)" \
       org.opencontainers.image.source="https://github.com/pcmerc/llm-open-harness" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.version="${VERSION}"
 COPY --from=build /out/harness-server /out/harness /usr/local/bin/
 COPY --from=build --chown=65532:65532 /out/data /data
@@ -55,7 +55,7 @@ ARG VERSION=""
 LABEL org.opencontainers.image.title="llm-open-harness server" \
       org.opencontainers.image.description="Agent harness server with the docker CLI (sandbox.mode docker)" \
       org.opencontainers.image.source="https://github.com/pcmerc/llm-open-harness" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.version="${VERSION}"
 RUN addgroup -S -g 10001 harness && adduser -S -u 10001 -G harness harness && \
     mkdir -p /data/workspaces && chown -R harness:harness /data

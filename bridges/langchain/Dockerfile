@@ -19,7 +19,7 @@ ARG VERSION=""
 LABEL org.opencontainers.image.title="llm-open-harness LangChain bridge" \
       org.opencontainers.image.description="Exposes LangChain chat models to llm-open-harness (provider type langchain)" \
       org.opencontainers.image.source="https://github.com/pcmerc/llm-open-harness" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.version="${VERSION}"
 RUN groupadd -r -g 10001 bridge && useradd -r -u 10001 -g bridge -d /app -s /usr/sbin/nologin bridge
 COPY --from=build /venv /venv
