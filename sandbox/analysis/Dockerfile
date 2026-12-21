@@ -20,7 +20,7 @@ ARG VERSION=""
 LABEL org.opencontainers.image.title="llm-open-harness analysis sandbox" \
       org.opencontainers.image.description="Python data-analysis image for code execution in llm-open-harness Chat (chat.code.image)" \
       org.opencontainers.image.source="https://github.com/pcmerc/llm-open-harness" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.version="${VERSION}"
 COPY --from=build /venv /venv
 # Matplotlib draws to files only and keeps its font cache in /tmp (the

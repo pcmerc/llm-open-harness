@@ -7,7 +7,7 @@ ARG VERSION=""
 LABEL org.opencontainers.image.title="llm-open-harness sandbox" \
       org.opencontainers.image.description="Tool-execution image for llm-open-harness sandboxes (sandbox.image)" \
       org.opencontainers.image.source="https://github.com/pcmerc/llm-open-harness" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later" \
       org.opencontainers.image.version="${VERSION}"
 RUN apk add --no-cache bash git make python3 py3-pip nodejs npm ripgrep
 ENV GOCACHE=/tmp/go-cache GOPATH=/tmp/go GOFLAGS=-mod=mod
